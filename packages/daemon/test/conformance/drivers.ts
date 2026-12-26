@@ -9,6 +9,8 @@ import type { Engine } from "../../src/engine.ts";
 import type { ForkSpec, InlineResult } from "../../src/inline-types.ts";
 import { CLAUDE_SUPPORT, claudeEngine } from "../../src/claude-engine.ts";
 import { CODEX_SUPPORT, createCodexEngine } from "../../src/codex-engine.ts";
+import { createDaemonMcp } from "../../src/daemon-mcp.ts";
+import { createForkGroups } from "../../src/fork-guidance.ts";
 import { createCodexServer } from "../../src/codex-server.ts";
 import { START_POLICY, THREAD_CONFIG } from "../../src/codex-modes.ts";
 import { createOpenCodeEngine, OPENCODE_SUPPORT } from "../../src/opencode-engine.ts";
@@ -151,8 +153,8 @@ function runOf(adapter: AdapterName, engine: Engine, session: Session, cleanup: 
       return run.requests(/\/revert(\/stage)?$/).flatMap((b) => { const r = b as { messageID: string; files?: boolean }; return adapter === "opencode1" || r.files ? [r.messageID] : []; });
     },
     async fork(spec) {
-      // Claude's CLI forks by itself: the fork card ends when the recording's fork turn is played.
-      if (adapter === "claude") return until("the fork run to end", () => events.some((e) => e.part.type === "subagent" && e.part.agentType === "fork" && e.part.status === "done"));
+      // Claude's CLI forks by itself: the fork card ends when the recording's fork turn is played. In a Codex session the recorded call of the tool runs it.
+      if (adapter === "claude" || adapter === "codex") return until("the fork run to end", () => events.some((e) => e.part.type === "subagent" && e.part.agentType === "fork" && e.part.status === "done"));
       const r = await session.run.forkRun(spec, { signal: new AbortController().signal, input: { description: spec.description, prompt: spec.prompt } });
       if (r.status !== "done") throw new Error(`the fork run ended ${r.status}: ${r.error ?? r.text}`);
     },
@@ -259,7 +261,10 @@ const codex: Driver = {
     const server = createCodexServer({ path: () => "", command: [process.execPath, CODEX_BIN], env: { FAKE_CODEX_SCRIPT: fixtures.codex ?? "plain", FAKE_CODEX_LOG: join(dir, "fake.log") } });
     const engine = createCodexEngine(server);
     const { thread } = await server.request<{ thread: { id: string } }>("thread/start", { cwd: dir, ...START_POLICY, config: THREAD_CONFIG });
-    const session = new Session(dir, { engine }, { id: thread.id });
+    // The daemon's `fork` tool, as server.ts wires it.
+    const groups = createForkGroups(() => true, (_id, spec, signal, input, toolUseId) => session.run.forkRun(spec, { signal: signal!, input, toolUseId }));
+    const mcp = createDaemonMcp({ groups, session: () => session });
+    const session: Session = new Session(dir, { engine, mcpServers: mcp.mcpServers, toolPolicy: mcp.toolPolicy, daemonTools: { definitions: () => ({}), tools: (id) => mcp.toolsFor(id, "codex") } }, { id: thread.id });
     return runOf("codex", engine, session, async () => {
       await server.close();
       rmSync(dir, { recursive: true, force: true });

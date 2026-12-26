@@ -5,6 +5,7 @@ import { EngineError, isModel, type CatalogueContext, type EngineCatalogue, type
 import { createCodexAccounts } from "./codex-account.ts";
 import { createCodexConfig } from "./codex-config.ts";
 import { CHILD_KINDS, CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, EMPTY, FORKED, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, promptsOf, readChildren, readTurns, type CodexEngine, type CodexHistory } from "./codex-engine.ts";
+import { validLinks, type ForkLinks } from "./codex-run.ts";
 import { createCodexUsage } from "./codex-usage.ts";
 import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
 import { CodexError, type CodexServer } from "./codex-server.ts";
@@ -26,8 +27,12 @@ const PAGE = 100;
 /** Newest first: older sessions than these are not listed. */
 const MAX_PAGES = 20;
 
-type Thread = { id: string; cwd: string; name?: string | null; preview?: string; updatedAt: number; forkedFromId?: string | null; parentThreadId?: string | null; modelProvider?: string };
+type Thread = { id: string; cwd: string; name?: string | null; preview?: string; updatedAt: number; forkedFromId?: string | null; attachedToThreadId?: string | null; parentThreadId?: string | null; modelProvider?: string };
 type Row = { id: string; cwd: string; title: string; updated: number; archived: boolean };
+
+/** `thread/delete` of a thread with an attached one: Codex says this before it looks at anything else. */
+const ATTACHED = /while attached thread/i;
+const FOREIGN = "Codex cannot delete this session: a thread is attached to it, and claude-ui has no proof that it made all of that thread. It can be of another Codex. Archive this session instead.";
 
 /** `owns`: the id is a Codex one: it has the shape, and no Claude transcript has it. `isOff`: Codex is turned off with these settings (default: the ones of now). */
 export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer, owns: (id: string) => boolean, isOff: (settings?: Settings) => boolean): EngineCatalogue {
@@ -58,6 +63,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     },
     { get: (id) => ctx.settings.get(id)?.codexSubagents, set: (id, codexSubagents) => ctx.saveSettings(() => ctx.settings.set(id, { codexSubagents })) },
     accounts,
+    { get: (id) => ctx.settings.get(id)?.codexForks, set: (id, codexForks) => ctx.saveSettings(() => ctx.settings.set(id, { codexForks })), all: allForks },
   );
   const config = createCodexConfig(server, { changed: (kind, cwd) => ctx.broadcast({ type: "config.changed", kind, cwd }), runsIn: (id, cwd) => ctx.session(id)?.cwd === cwd });
   /** Created here, without a turn that Codex took: a prompt it refused counts for nothing. */
@@ -78,9 +84,43 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
   /** A level that the model lacks is told and dropped by the next prompt. */
   const effortOf = (saved: string | undefined): Effort => EFFORTS.find((e) => e === saved) ?? "default";
 
+  function allForks(): ForkLinks {
+    return Object.assign({}, ...ctx.settings.entries().map(([, l]) => validLinks(l.codexForks)));
+  }
+
+  const every = async (params: object) => (await Promise.all([false, true].map((archived) => pages(server, "thread/list", { archived, modelProviders: [], limit: PAGE, ...params }, MAX_PAGES)))).flat() as Thread[];
+  const attachedTo = (id: string) => every({ attachedToThreadId: id, sourceKinds: [...SOURCES, ...CHILD_KINDS] });
+  const turnIdsOf = (threadId: string) => pages(server, "thread/turns/list", { threadId, itemsView: "notLoaded", sortDirection: "asc", limit: PAGE }).then((turns) => turns.map((t): string => t.id));
+
+  /** The threads attached to a session: its Fork runs. `foreign`: one is not proven to be made here, with every turn of it. */
+  async function attachedForks(id: string): Promise<{ forks: string[]; foreign: boolean }> {
+    const links = validLinks(ctx.settings.get(id)?.codexForks);
+    const rows = await attachedTo(id);
+    const ours = await Promise.all(
+      rows.map(async (t) => {
+        const link = links[t.id];
+        if (!link) return false;
+        const turns = await turnIdsOf(t.id).catch((err: Error) => (EMPTY.test(err.message) ? [] : Promise.reject(err)));
+        return turns.every((turn) => link.turns.includes(turn)) && !(await attachedTo(t.id)).length;
+      }),
+    );
+    return { forks: rows.map((t) => t.id), foreign: ours.includes(false) };
+  }
+
+  /** Deletes the Fork runs of a session, right before the session itself. */
+  async function forgetForks(id: string) {
+    const { forks, foreign } = await attachedForks(id);
+    if (foreign) throw new EngineError("codex_failed", FOREIGN);
+    // A session that another Codex has open cannot be deleted: its forks stay with it. Codex tells that only now.
+    const { cwd } = meta.get(id) ?? {};
+    await server.request("thread/resume", { threadId: id, cwd, excludeTurns: true, ...START_POLICY, config: THREAD_CONFIG }).catch((err: Error) => LOCKED.test(err.message) && Promise.reject(err));
+    for (const threadId of forks) await server.request("thread/delete", { threadId }).catch((err: Error) => !GONE.test(err.message) && Promise.reject(err));
+  }
+
   async function forget(id: string) {
+    const remove = () => server.request("thread/delete", { threadId: id });
     // One without a turn has no file: an app-server started since does not know it.
-    await server.request("thread/delete", { threadId: id }).catch(async (err) => {
+    await remove().catch((err: Error) => (ATTACHED.test(err.message) ? forgetForks(id).then(remove) : Promise.reject(err))).catch(async (err) => {
       const { message } = err as Error;
       if (GONE.test(message)) return;
       throw FORKED.test(message) ? new EngineError("codex_failed", blockText(await forksOf(id))) : failure(err);
@@ -96,9 +136,10 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
    */
   async function forksOf(id: string): Promise<{ title: string; sub: boolean }[]> {
     if (!(await read(id))) return [];
-    const every = async (params: object) => (await Promise.all([false, true].map((archived) => pages(server, "thread/list", { archived, modelProviders: [], limit: PAGE, ...params }, MAX_PAGES)))).flat() as Thread[];
     const turnIds = (threadId: string, max?: number) => pages(server, "thread/turns/list", { threadId, itemsView: "notLoaded", sortDirection: "asc", limit: max ?? PAGE }, max).then((turns) => turns.map((t): string => t.id), (): string[] => []);
-    const family = new Map((await Promise.all([id, ...(await every({ ancestorThreadId: id, sourceKinds: CHILD_KINDS })).map((t) => t.id)].map(async (threadId) => [threadId, await turnIds(threadId)] as const))));
+    const roots = [id, ...(await attachedTo(id)).map((t) => t.id)];
+    const below = (await Promise.all(roots.map((root) => every({ ancestorThreadId: root, sourceKinds: CHILD_KINDS })))).flat().map((t) => t.id);
+    const family = new Map((await Promise.all([...roots, ...below].map(async (threadId) => [threadId, await turnIds(threadId)] as const))));
     const found: { title: string; sub: boolean }[] = [];
     // An Aside that is not kept is deleted with its owner.
     const later = (await every({ sourceKinds: SOURCES })).filter((t) => t.id > id && !ctx.settings.get(t.id)?.ownerId);
@@ -155,12 +196,12 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     return { id };
   }
 
-  /** A stored thread that is a session of the user's in an allowed folder. */
+  /** A stored thread that is a session of the user's in an allowed folder: no subagent and no Fork run. */
   async function read(id: string): Promise<(Thread & { cwd: string }) | undefined> {
     if (isOff()) throw new EngineError("engine_off", CODEX_OFF);
     if (!wanted(ctx.settings.entries().map(([k]) => k))) return undefined;
     const r = await server.request<{ thread: Thread }>("thread/read", { threadId: id }).catch((err) => (GONE.test((err as Error).message) ? undefined : Promise.reject(failure(err))));
-    const cwd = r && !r.thread.parentThreadId ? ctx.allowed(r.thread.cwd) : undefined;
+    const cwd = r && !r.thread.parentThreadId && !r.thread.attachedToThreadId ? ctx.allowed(r.thread.cwd) : undefined;
     if (!cwd) return undefined;
     accounts.learn(id, r!.thread.modelProvider);
     meta.set(id, { cwd, title: titleOf(r!.thread) });
@@ -172,7 +213,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     const thread = await read(id);
     if (!thread || ctx.isRemoving(thread.cwd)) return undefined;
     const [turns] = await Promise.all([readTurns(server, id), config.learn(thread.cwd)]);
-    const history: CodexHistory = { turns, children: await readChildren(server, id, turns) };
+    const history: CodexHistory = { turns, children: await readChildren(server, id, turns, allForks()) };
     const saved = ctx.settings.get(id);
     const opts = ctx.sessionOpts({ model: isModel(saved?.model) ? saved.model : undefined, permissionMode: modeOf(saved?.permissionMode), effort: effortOf(saved?.effort) });
     return ctx.track(Session.restore(id, thread.cwd, history as never, { ...opts, engine, idleSince: thread.updatedAt * 1000 }));
@@ -317,7 +358,8 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     delete: (id) => forget(id),
     deleteBlock: async (id) => {
       const forks = await forksOf(id);
-      return forks.length ? blockText(forks) : undefined;
+      if (forks.length) return blockText(forks);
+      return (await attachedForks(id)).foreign ? FOREIGN : undefined;
     },
     forkForAside: async (owner, title) => {
       const fork = await forkThread(owner, title, { none: "An aside needs a message in this session first" });

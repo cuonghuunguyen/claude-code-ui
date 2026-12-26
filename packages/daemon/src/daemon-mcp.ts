@@ -23,7 +23,7 @@ export function checkLive(signal: AbortSignal | undefined) {
 
 /** The rows of a batch tool's approval card (permission_request.batch). */
 export type PermissionBatch = NonNullable<Extract<Part, { type: "permission_request" }>["batch"]>;
-export type DaemonToolCtx = { sessionId: string; cwd: string; signal?: AbortSignal; /** Claude: the SDK tool_use id of this call. */ toolUseId?: string };
+export type DaemonToolCtx = { sessionId: string; cwd: string; signal?: AbortSignal; /** Claude and Codex: the id of this call. */ toolUseId?: string };
 export type DaemonTool<S extends z.ZodRawShape = z.ZodRawShape> = {
   name: string;
   description: string;
@@ -54,6 +54,7 @@ export type DaemonToolGroup = {
 type Source = { name: string; source: string };
 type Rule = { permission: string; pattern: string; action: "allow" | "ask" | "deny" };
 
+const forEngine = (g: DaemonToolGroup, engine: McpEngine) => (g.engines ?? ["claude", "opencode"]).includes(engine);
 const ok = (v: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(v, null, 1) }] });
 const fail = (message: string) => ({ content: [{ type: "text" as const, text: message }], isError: true });
 
@@ -85,7 +86,7 @@ export function createDaemonMcp(deps: { /** The MCP server name (tools show as `
       ),
     );
   }
-  const groupsOf = (engine: McpEngine) => active().filter((g) => (g.engines ?? ["claude", "opencode"]).includes(engine));
+  const groupsOf = (engine: McpEngine) => active().filter((g) => forEngine(g, engine));
   const build = (id: string, engine: McpEngine) => {
     const groups = groupsOf(engine);
     if (!groups.length) return undefined;
@@ -120,7 +121,7 @@ export function createDaemonMcp(deps: { /** The MCP server name (tools show as `
     },
     /** OpenCode's rules for the session's own server `name` (its tool keys are `<name>_<tool>`): allow-tools allow, ask-tools take the mode's action. */
     openCodeRules(name: string, askAction: "ask" | "allow" | "deny"): Rule[] {
-      return deps.groups.flatMap((g) => g.tools).map((t) => ({ permission: `${name}_${t.name}`, pattern: "*", action: t.permission === "allow" ? ("allow" as const) : askAction }));
+      return deps.groups.filter((g) => forEngine(g, "opencode")).flatMap((g) => g.tools).map((t) => ({ permission: `${name}_${t.name}`, pattern: "*", action: t.permission === "allow" ? ("allow" as const) : askAction }));
     },
     /** The longest timeout of the enabled groups (OpenCode's MCP client). */
     timeoutMs: () => Math.max(60_000, ...active().map((g) => g.timeoutMs)),

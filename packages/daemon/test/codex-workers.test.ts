@@ -307,7 +307,7 @@ describe("a Codex worker", () => {
     await until(() => d.parts(f).some((p) => p.type === "assistant_text" && p.text === "forked") && d.state(f) === "idle");
     const a = (await d.request({ type: "aside.open", sessionId: w, text: "why?" })).result.session.id as string;
     await until(() => d.answers().length === 1);
-    expect(d.answers()[0]).toMatchObject({ success: false, contentItems: [{ text: "These tools are turned off for this session." }] });
+    expect(d.answers()[0]).toMatchObject({ success: false, contentItems: [{ text: "This tool is turned off or unknown in this session." }] });
     expect(await c.call("worker_wait", { timeoutMs: 1000 })).toEqual({ events: [] });
     expect((await c.call("worker_list")).workers.map((x: { sessionId: string }) => x.sessionId)).toEqual([w]);
     const row = (await threads(d)).find((s) => s.id === f);
@@ -469,6 +469,37 @@ describe("a Codex worker", () => {
     expect(await d.request({ type: "session.stopSubagent", sessionId: id, subagentId: "spawn" })).toMatchObject({ type: "reply" });
     await until(() => d.sent("thread/unsubscribe").length === 1);
     expect((await threads(d))[0]).toMatchObject({ live: false });
+  });
+
+  it("with a running fork is at work: it is not released as idle, and worker_close stops the fork too", async () => {
+    const call = script(toolCall("claude_ui", "fork", { description: "Read notes", prompt: "Read notes.txt" }, "f1"));
+    const d = await start({ idleCloseMs: 300, script: [call, script([], { open: true })] });
+    const c = await claude(d);
+    const w = await c.start();
+    await until(() => d.sent("turn/start").length === 2);
+    const fork = d.sent("turn/start")[1].threadId;
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(d.sent("thread/unsubscribe")).toEqual([]);
+    expect((await threads(d)).map((s) => s.id)).toEqual([w.sessionId]);
+    expect(await c.list()).toMatchObject({ state: "running", live: true });
+    expect(await c.call("worker_close", { name: "w1" })).toEqual({ name: "w1", closed: true });
+    await until(() => d.sent("turn/interrupt").some((p) => p.threadId === fork));
+    await until(() => d.sent("thread/unsubscribe").length === 2);
+    expect(await c.list()).toMatchObject({ live: false });
+  });
+
+  it("closed before Codex tells that its fork began: the fork is interrupted all the same", { tags: ["regression"] }, async () => {
+    const call = script(toolCall("claude_ui", "fork", { description: "Read notes", prompt: "Read notes.txt" }, "f1"));
+    const d = await start({ env: { FAKE_CODEX_FORK_START_MS: "3000" }, script: [call, script([], { open: true })] });
+    const c = await claude(d);
+    await c.start();
+    await until(() => d.sent("turn/start").length === 2);
+    const fork = d.sent("turn/start")[1].threadId;
+    expect(await c.call("worker_close", { name: "w1" })).toEqual({ name: "w1", closed: true });
+    const sent = () => d.log().filter((l) => l.msg?.params?.threadId === fork).map((l) => l.msg!.method);
+    expect(sent()).toEqual(["turn/start"]);
+    await until(() => sent().includes("thread/unsubscribe"));
+    expect(sent()).toEqual(["turn/start", "turn/interrupt", "thread/backgroundTerminals/clean", "thread/unsubscribe"]);
   });
 
   it("after a /clear its subagent runs on in the old session; close ends only the new one", async () => {

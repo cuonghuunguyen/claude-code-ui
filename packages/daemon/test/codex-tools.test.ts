@@ -22,7 +22,7 @@ const workers = async (d: Daemon) => (await d.list()).sessions.filter((s) => s.e
 const terminals = async (d: Daemon) => (await d.request({ type: "terminal.list", cwd: d.project })).result.terminals as { title: string }[];
 const calls = (d: Daemon, id: string) => d.parts(id).filter((p) => p.type === "tool_call");
 const cards = (d: Daemon, id: string) => d.parts(id).filter((p) => p.type === "permission_request");
-const OFF = "These tools are turned off for this session.";
+const OFF = "This tool is turned off or unknown in this session.";
 const text = (answer: any) => answer.contentItems[0].text as string;
 /** `cwd` of a worker: the fake puts the project in. */
 const worker = (extra: object = {}) => ({ name: "w1", engine: "claude", cwd: "/work/proj", prompt: "go", ...extra });
@@ -248,7 +248,7 @@ describe("daemon tools in a Codex session", () => {
     for (const t of params.dynamicTools) expect(t.description.length).toBeLessThanOrEqual(1024);
     const [workersOf, terminalsOf] = params.dynamicTools.map((t: any) => t.tools);
     expect(workersOf.map((t: any) => t.name)).toContain("worker_start");
-    expect(terminalsOf.map((t: any) => t.name).sort()).toEqual(["terminal_close", "terminal_list", "terminal_open", "terminal_read", "terminal_run"]);
+    expect(terminalsOf.map((t: any) => t.name).sort()).toEqual(["fork", "terminal_close", "terminal_list", "terminal_open", "terminal_read", "terminal_run"]);
     expect(workersOf[0]).toMatchObject({ type: "function", description: expect.any(String), inputSchema: { type: "object", properties: { name: expect.any(Object) } } });
     expect(params.developerInstructions).toMatch(/^Answer in Latin\.\n\nTools to start and drive worker sessions\.[^]*terminal_list/);
   });

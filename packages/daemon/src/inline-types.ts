@@ -27,7 +27,7 @@ export type InlineSpec = {
 };
 export type InlineHooks = {
   signal: AbortSignal;
-  /** Claude: the SDK tool_use id of the call (`_meta["claudecode/toolUseId"]`); undefined on OpenCode (the runner finds the call itself). */
+  /** Claude and Codex: the id of the call (`_meta["claudecode/toolUseId"]`); undefined on OpenCode (the runner finds the call itself). */
   toolUseId?: string;
   /** The same input as the call (OpenCode correlates by it). */
   input?: Record<string, unknown>;
