@@ -36,8 +36,12 @@ const STOP_WAIT_MS = 10_000;
 /** The longest a stricter mode holds the next prompt while Codex ends what runs wider. */
 const NARROW_WAIT_MS = 3_000;
 const LIMITS = new Set(["usageLimitExceeded", "rateLimitExceeded"]);
-/** A resume of a thread that Codex keeps no more. */
-const GONE = /no rollout found|not loaded/i;
+/** A thread that Codex keeps no more, or never stored. */
+export const GONE = /no rollout found|not loaded/i;
+/** Another Codex process has the thread open. */
+export const LOCKED = /active writer/i;
+/** Every kind of thread that is not a session of the user's (`thread/list`). */
+const CHILD_KINDS = ["subAgent", "subAgentReview", "subAgentCompact", "subAgentThreadSpawn", "subAgentOther", "unknown"];
 const APPROVAL_KINDS = new Set(["command", "humanCommand", "writeStdin"]);
 
 /** Waits for the work, not longer than `ms`; the work goes on. */
@@ -81,6 +85,25 @@ async function defaults(server: CodexServer, cwd: string): Promise<{ model: stri
   return { model, effort: config?.model_reasoning_effort ?? null };
 }
 
+/** Every page of `thread/list` or `thread/turns/list`, at most `max`. */
+export async function pages(server: CodexServer, method: string, params: Json, max = Infinity): Promise<Json[]> {
+  const rows: Json[] = [];
+  let cursor: string | null | undefined;
+  for (let n = 0; n < max; n++) {
+    const r = await server.request<{ data: Json[]; nextCursor?: string | null }>(method, { ...params, ...(cursor && { cursor }) });
+    rows.push(...r.data);
+    cursor = r.nextCursor;
+    if (!cursor) break;
+  }
+  return rows;
+}
+
+/** The stored turns of a thread, oldest first. It loads nothing: another Codex keeps the thread. */
+export const readTurns = (server: CodexServer, threadId: string) => pages(server, "thread/turns/list", { threadId, itemsView: "full", sortDirection: "asc", limit: 50 });
+
+/** What Codex says about a session's thread while it is open. */
+export type ThreadChange = (id: string, change: { title?: string; archived?: boolean }) => void;
+
 class CodexSession implements EngineSession, ThreadHandler {
   staleLogin = false;
   private readonly own: Runner = { mapper: new CodexMapper() };
@@ -103,8 +126,8 @@ class CodexSession implements EngineSession, ThreadHandler {
   private turn?: Turn;
   /** The mode of the last turn: a child of it can ask after it ended. */
   private lastTurnMode?: PermissionMode;
-  /** The app-server holds the thread: no resume is needed. A created thread is held. */
-  private loaded = true;
+  /** The app-server holds the thread and its children are known: no resume is needed. True for a created thread, not for a restored one. */
+  private loaded: boolean;
   private detach?: () => void;
   /** JSON-RPC request id → card id of the requests that wait for the user. */
   private readonly asks = new Map<number | string, string>();
@@ -116,7 +139,11 @@ class CodexSession implements EngineSession, ThreadHandler {
     private readonly engine: Engine,
     private readonly session: Session,
     private readonly opts: SessionOpts,
+    /** The stored turns of a restored session. */
+    private readonly turns?: Json[],
+    private readonly changed?: ThreadChange,
   ) {
+    this.loaded = !turns;
     this.model = opts.model ?? "default";
     const wanted = opts.permissionMode ?? "default";
     this.mode = engine.permissionModes({ allowBypass: opts.allowBypass }).includes(wanted) ? wanted : "default";
@@ -136,6 +163,7 @@ class CodexSession implements EngineSession, ThreadHandler {
 
   begin() {
     this.detach = this.server.attach(this.id, this);
+    this.emitAll(this.mapper.history(this.turns ?? []));
   }
 
   settings = (): SessionSettings => ({ model: this.model, permissionMode: this.mode, effort: "default" });
@@ -180,7 +208,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     } catch (err) {
       if (this.turn !== turn) return;
       const message = (err as Error).message;
-      this.notice(`error:${randomUUID()}`, /active writer/i.test(message) ? "This session is open in another Codex. Close it there and send again." : message);
+      this.notice(`error:${randomUUID()}`, LOCKED.test(message) ? "This session is open in another Codex. Close it there and send again." : message);
       turn.failed = true;
       this.finish(turn);
     }
@@ -189,15 +217,34 @@ class CodexSession implements EngineSession, ThreadHandler {
   private async ensureLoaded() {
     if (this.loaded) return;
     const ends = this.ends;
+    const resume = () => this.server.request("thread/resume", { threadId: this.id, cwd: this.session.cwd, excludeTurns: true, ...START_POLICY, config: THREAD_CONFIG });
     try {
-      await this.server.request("thread/resume", { threadId: this.id, cwd: this.session.cwd, excludeTurns: true, ...START_POLICY, config: THREAD_CONFIG });
+      await resume().catch(async (err: Error) => {
+        if (!/is archived/i.test(err.message)) throw err;
+        await this.server.request("thread/unarchive", { threadId: this.id });
+        await resume();
+      });
     } catch (err) {
       if (!GONE.test((err as Error).message)) throw err;
       throw new Error("Codex no longer has this session: it keeps none without a completed prompt. Create a new session.");
     }
     if (ends !== this.ends) return;
+    await this.learnChildren();
+    if (ends !== this.ends) return;
     this.loaded = true;
     this.opts.onLiveChange?.(this.id);
+  }
+
+  /**
+   * The stored subagents this object has no record of: of a run before a restart or a close, or of another Codex. Their mode is not known, so they
+   * count as the widest. A failure fails the prompt.
+   */
+  private async learnChildren() {
+    for (const archived of [false, true])
+      for (const t of await pages(this.server, "thread/list", { ancestorThreadId: this.id, archived, sourceKinds: CHILD_KINDS, modelProviders: [], limit: 100 })) {
+        this.server.adopt(t.id, t.parentThreadId ?? this.id);
+        if (!this.children.has(t.id)) this.children.set(t.id, { mapper: new CodexMapper(), modes: new Set(["bypassPermissions"]), unloaded: true });
+      }
   }
 
   notify(method: string, p: Json, threadId: string) {
@@ -241,6 +288,13 @@ class CodexSession implements EngineSession, ThreadHandler {
       case "thread/closed":
         this.loaded = false;
         return;
+      case "thread/archived":
+        this.loaded = false;
+        return this.changed?.(this.id, { archived: true });
+      case "thread/unarchived":
+        return this.changed?.(this.id, { archived: false });
+      case "thread/name/updated":
+        return this.changed?.(this.id, { title: p.threadName ?? undefined });
       case "item/commandExecution/terminalInteraction":
         return this.typed(this.own, p);
       default: {
@@ -296,7 +350,8 @@ class CodexSession implements EngineSession, ThreadHandler {
   }
 
   private child(threadId: string): Child {
-    const mode = this.lastTurnMode ?? this.mode;
+    // Before the stored children are read, one that is not known can be of any mode.
+    const mode = this.loaded ? (this.lastTurnMode ?? this.mode) : "bypassPermissions";
     let child = this.children.get(threadId);
     if (!child) this.children.set(threadId, (child = { mapper: new CodexMapper(), modes: new Set([mode]) }));
     if (child.unloaded) {
@@ -433,6 +488,7 @@ class CodexSession implements EngineSession, ThreadHandler {
   private finish(turn: Turn, durationMs?: number) {
     if (this.turn !== turn) return;
     this.turn = undefined;
+    if (turn.id) this.mapper.shown.add(turn.id);
     clearTimeout(turn.stopTimer);
     this.emitAll(this.mapper.endTurn());
     const key = turn.id ?? randomUUID();
@@ -640,7 +696,8 @@ class CodexSession implements EngineSession, ThreadHandler {
   ended(err: Error) {
     this.ends++;
     this.loaded = false;
-    this.children.clear();
+    // The next process can load them again, with the rights they had.
+    for (const threadId of [...this.children.keys()]) this.unloaded(threadId);
     this.asks.clear();
     this.session.cancelAll("Codex stopped");
     const turn = this.turn;
@@ -709,7 +766,13 @@ class CodexSession implements EngineSession, ThreadHandler {
 
   previewRewind = async () => gap(CODEX_SUPPORT, "rewind");
   rewind = async () => gap(CODEX_SUPPORT, "rewind");
-  sync = async () => {};
+  /** Before a prompt: the turns another Codex made since. While this app-server holds the thread, no other one can write it. */
+  sync = async () => {
+    if (this.loaded || this.turn) return;
+    // A failure is told by the resume of the prompt.
+    const turns = await readTurns(this.server, this.id).catch(() => []);
+    if (!this.loaded && !this.turn) this.emitAll(this.mapper.history(turns));
+  };
 
   close = async () => {
     await this.interrupt().catch(() => {});
@@ -743,13 +806,13 @@ class CodexSession implements EngineSession, ThreadHandler {
   compactInPlace = async () => gap(CODEX_SUPPORT, "quickCompactInPlace");
 }
 
-export const createCodexEngine = (server: CodexServer): Engine => {
+export const createCodexEngine = (server: CodexServer, changed?: ThreadChange): Engine => {
   const engine: Engine = {
     name: "codex",
     support: CODEX_SUPPORT,
     capabilities: CODEX_CAPABILITIES,
     permissionModes: codexModes,
-    open: (session: Session, opts: SessionOpts, _restored?: Restored) => new CodexSession(server, engine, session, opts),
+    open: (session: Session, opts: SessionOpts, restored?: Restored) => new CodexSession(server, engine, session, opts, restored?.history as Json[] | undefined, changed),
   };
   return engine;
 };

@@ -1,0 +1,255 @@
+// @module-tag user-visible
+// @module-tag slow
+// The stored sessions of Codex (docs/spec.md "Codex engine"): listed, opened after a restart, renamed, archived, deleted, and what they may do then.
+import { readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { createCodexEngine } from "../src/codex-engine.ts";
+import { Session } from "../src/session.ts";
+import { alive, boot, script, until } from "./codex-boot.ts";
+
+type Daemon = Awaited<ReturnType<typeof boot>>;
+const id7 = (n: number) => `01a2ae61-37c6-7953-82d1-${String(n).padStart(12, "0")}`;
+const CLI = id7(1);
+const CHILD = id7(2);
+const say = (n: number, text: string) => ({ id: id7(n), status: "completed", completedAt: 1, items: [{ type: "userMessage", id: id7(n + 1), clientId: null, content: [{ type: "text", text: `ask ${text}` }] }, { type: "agentMessage", id: id7(n + 2), text }] });
+const threads = (d: Daemon): any[] => JSON.parse(readFileSync(join(d.root, "threads.json"), "utf8"));
+const write = (d: Daemon, rows: object[]) => writeFileSync(join(d.root, "threads.json"), JSON.stringify(rows));
+const cliThread = (d: Daemon, extra: object = {}) => ({ id: CLI, cwd: d.project, source: "cli", modelProvider: "other", preview: "\n made in the CLI\nmore", updatedAt: 5, turns: [say(10, "one")], ...extra });
+const child = (d: Daemon, parent = CLI) => ({ id: CHILD, cwd: d.project, parentThreadId: parent, modelProvider: "other", preview: "sub", updatedAt: 1, turns: [] });
+/** A daemon that uses Codex, with the threads `rows` stored by another Codex. */
+const withThreads = async (rows: (d: Daemon) => object[], o: Parameters<typeof boot>[0] = {}) => {
+  const d = await boot(o);
+  d.appSettings.set({ sessions: { engine: "codex" } });
+  write(d, rows(d));
+  return d;
+};
+const row = async (d: Daemon, id: string) => (await d.list()).sessions.find((s) => s.id === id);
+/** The first list of a daemon does not wait for Codex. */
+const listed = async (d: Daemon, id: string) => {
+  for (let i = 0; i < 100 && !(await row(d, id)); i++) await new Promise((r) => setTimeout(r, 50));
+  return row(d, id);
+};
+const open = (d: Daemon, sessionId: string) => d.request({ type: "session.subscribe", sessionId, sinceSeq: 0 });
+const texts = (d: Daemon, id: string) => d.parts(id).filter((p) => p.type === "user_text" || p.type === "assistant_text").map((p) => p.text);
+const methods = (d: Daemon) => d.log().map((l) => l.done ?? l.msg?.method);
+
+describe("Codex stored sessions", () => {
+  it("lists the threads of the open folders, also those of the CLI, and no subagent; a folder outside the roots is not listed nor opened", async () => {
+    const outside = id7(3);
+    const elsewhere = id7(4);
+    const d = await withThreads((d) => [cliThread(d), child(d), { ...cliThread(d), id: outside, cwd: tmpdir() }, { ...cliThread(d), id: elsewhere, cwd: d.root, name: "Named" }]);
+    // The first list does not wait for Codex: its answer is told.
+    expect((await d.list()).sessions).toEqual([]);
+    await until(() => d.inbox.some((m) => m.type === "sessions.changed"));
+    expect(await row(d, CLI)).toMatchObject({ engine: "codex", title: "made in the CLI", cwd: d.project, lastActivity: 5000, archived: false, state: "closed", permissionMode: "default" });
+    expect((await d.list()).sessions.map((s) => s.id)).toEqual([CLI]);
+    for (const id of [outside, CHILD]) expect(await open(d, id)).toMatchObject({ type: "error" });
+    // Inside the roots, in a folder that is no project: a link opens it.
+    expect((await open(d, elsewhere)).result.session).toMatchObject({ cwd: d.root, engine: "codex" });
+  });
+
+  it("opens after a restart with the same parts and without a resume; the first prompt resumes read-only and runs in the saved mode", async () => {
+    const a = await boot({ script: "edit" });
+    const id = await a.session("acceptEdits");
+    await a.prompt(id, "Edit it.");
+    await a.idle(id);
+    const shown = (d: Daemon) => d.parts(id).filter((p) => ["user_text", "assistant_text", "thinking", "tool_call", "tool_result"].includes(p.type)).map(({ type, id, text, tool, input, output, status }) => ({ type, id, text, tool, input, output, status }));
+    const before = shown(a);
+    a.close();
+
+    const d = await boot({ root: a.root, script: "plain" });
+    expect(await listed(d, id)).toMatchObject({ title: "Edit it.", permissionMode: "acceptEdits" });
+    const since = d.log().length;
+    expect((await open(d, id)).result.session).toMatchObject({ state: "idle", permissionMode: "acceptEdits" });
+    await until(() => shown(d).length === before.length);
+    expect(shown(d)).toEqual(before);
+    expect(methods(d).slice(since)).not.toContain("thread/resume");
+    await d.prompt(id);
+    await until(() => d.state(id) === "idle" && d.sent("turn/start").length === 2);
+    expect(d.sent("thread/resume")).toEqual([expect.objectContaining({ threadId: id, sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user" })]);
+    expect(d.sent("turn/start")[1]).toMatchObject({ approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWrite" } });
+  });
+
+  it.each([
+    ["bypassPermissions", false, "default"],
+    ["bypassPermissions", true, "bypassPermissions"],
+    ["dontAsk", false, "dontAsk"],
+    ["config", false, "default"],
+  ])("a saved mode %s opens as offered (bypass allowed: %s): %s", async (saved, allowBypass, want) => {
+    const d = await withThreads((d) => [cliThread(d)], { allowBypass });
+    writeFileSync(join(d.root, "sessions.json"), JSON.stringify({ [CLI]: { model: "default", permissionMode: saved, effort: "default" } }));
+    expect(await listed(d, CLI)).toMatchObject({ permissionMode: want });
+    expect((await open(d, CLI)).result.session.permissionMode).toBe(want);
+  });
+
+  it("renames, archives, unarchives and deletes, also an archived one", async () => {
+    const d = await withThreads((d) => [cliThread(d)]);
+    await listed(d, CLI);
+    const act = async (msg: object) => expect(await d.request({ sessionId: CLI, ...msg })).toMatchObject({ type: "reply" });
+    await act({ type: "session.rename", title: "First" });
+    expect(await row(d, CLI)).toMatchObject({ title: "First", archived: false });
+    await act({ type: "session.archive", archived: true });
+    await act({ type: "session.rename", title: "Second" });
+    expect(await row(d, CLI)).toMatchObject({ title: "Second", archived: true });
+    await act({ type: "session.archive", archived: false });
+    expect(await row(d, CLI)).toMatchObject({ archived: false });
+    // Codex is started again for it: else the thread would come back with the next list.
+    process.kill(d.servers()[0]!, "SIGKILL");
+    await until(() => !alive(d.servers()[0]!));
+    await act({ type: "session.delete" });
+    expect(threads(d)).toEqual([]);
+    expect(await row(d, CLI)).toBeUndefined();
+  });
+
+  it("a session without a prompt is not renamed or archived: Codex would lose it; it can be deleted", async () => {
+    const d = await boot();
+    const id = await d.session();
+    for (const msg of [{ type: "session.rename", title: "x" }, { type: "session.archive", archived: true }]) expect(await d.request({ sessionId: id, ...msg })).toMatchObject({ type: "error", message: "Send a prompt first: Codex keeps no session without one." });
+    expect(await d.request({ type: "session.delete", sessionId: id })).toMatchObject({ type: "reply" });
+    expect((await d.list()).sessions).toEqual([]);
+  });
+
+  it("a run without the engine keeps the saved modes", async () => {
+    const a = await boot({ codex: false });
+    writeFileSync(join(a.root, "sessions.json"), JSON.stringify({ [CLI]: { model: "default", permissionMode: "plan", effort: "default" } }));
+    await a.list();
+    a.close();
+    const d = await boot({ root: a.root });
+    write(d, [cliThread(d)]);
+    expect(await listed(d, CLI)).toMatchObject({ permissionMode: "plan" });
+  });
+
+  it("a session that runs is not archived: Codex would end its turn", async () => {
+    const d = await boot({ script: "allow" });
+    const id = await d.session();
+    await d.prompt(id);
+    await d.card(id);
+    expect(await d.request({ type: "session.archive", sessionId: id, archived: true })).toMatchObject({ type: "error", message: "Stop the session before you archive it." });
+    expect(d.sent("thread/archive")).toEqual([]);
+  });
+
+  it("a prompt in an archived session takes it out of the archive", async () => {
+    const d = await withThreads((d) => [cliThread(d, { archived: true })]);
+    expect(await listed(d, CLI)).toMatchObject({ archived: true });
+    await open(d, CLI);
+    await d.prompt(CLI);
+    await until(() => texts(d, CLI).includes("Rivers carry water to the sea."));
+    expect(await row(d, CLI)).toMatchObject({ archived: false });
+  });
+
+  it("a session open in the CLI can be read, not written; its later turns show before the next prompt", async () => {
+    const two = say(20, "two");
+    const running = { ...two, status: "interrupted", completedAt: null, items: two.items.slice(0, 1) };
+    const d = await withThreads((d) => [cliThread(d, { locked: true, turns: [say(10, "one"), running] })]);
+    await listed(d, CLI);
+    await open(d, CLI);
+    await until(() => texts(d, CLI).length === 3);
+    // The CLI's turn still runs: Codex reports it as interrupted.
+    expect(d.parts(CLI).some((p) => p.type === "turn_interrupted")).toBe(false);
+    await d.prompt(CLI, "mine");
+    await until(() => d.parts(CLI).some((p) => p.type === "notice"));
+    expect(d.parts(CLI).find((p) => p.type === "notice").text).toBe("This session is open in another Codex. Close it there and send again.");
+    expect(await d.request({ type: "session.archive", sessionId: CLI, archived: true })).toMatchObject({ type: "error", message: expect.stringContaining("open in another Codex") });
+    write(d, [cliThread(d, { turns: [say(10, "one"), say(20, "two"), say(30, "three")] })]);
+    await d.prompt(CLI, "again");
+    await until(() => texts(d, CLI).includes("Rivers carry water to the sea."));
+    expect(texts(d, CLI)).toEqual(["ask one", "one", "ask two", "mine", "two", "ask three", "three", "again", "Rivers carry water to the sea."]);
+  });
+
+  it("a Codex that does not answer does not hold the list, and the sessions listed before stay", async () => {
+    const d = await withThreads((d) => [cliThread(d)]);
+    await listed(d, CLI);
+    process.kill(d.servers()[0]!, "SIGKILL");
+    d.env.FAKE_CODEX_HANG_ON = "initialize";
+    await new Promise((r) => setTimeout(r, 300));
+    const at = Date.now();
+    expect(await row(d, CLI)).toMatchObject({ title: "made in the CLI" });
+    expect(Date.now() - at).toBeLessThan(5000);
+
+    const never = await withThreads((d) => [cliThread(d)], { env: { FAKE_CODEX_HANG_ON: "initialize" } });
+    const start = Date.now();
+    expect((await never.list()).engines).toHaveLength(3);
+    expect(Date.now() - start).toBeLessThan(2000);
+  });
+});
+
+describe("the subagents of a stored Codex session", { tags: ["contract"] }, () => {
+  const order = (d: Daemon) => d.log().filter((l) => l.done || ["turn/start", "thread/resume"].includes(l.msg?.method ?? "")).map((l) => l.done ?? l.msg!.method);
+
+  it.each(["default", "plan", "acceptEdits", "auto"])("%s: a subagent of unknown rights is deleted before the first turn", async (mode) => {
+    const d = await withThreads((d) => [cliThread(d), child(d)], { allowBypass: true });
+    writeFileSync(join(d.root, "sessions.json"), JSON.stringify({ [CLI]: { model: "default", permissionMode: mode, effort: "default" } }));
+    await listed(d, CLI);
+    await open(d, CLI);
+    // A listed or opened session takes nothing from Codex.
+    expect(d.sent("thread/delete")).toEqual([]);
+    await d.prompt(CLI);
+    await until(() => d.sent("turn/start").length === 1);
+    expect(order(d)).toEqual(["thread/resume", "thread/delete", "turn/start"]);
+    expect(d.sent("thread/delete")).toEqual([{ threadId: CHILD }]);
+    expect(d.parts(CLI).filter((p) => p.type === "notice").map((p) => p.text)).toEqual([expect.stringContaining("Codex deleted 1 subagent")]);
+  });
+
+  it("bypass keeps it; a stricter mode chosen later deletes it", async () => {
+    const d = await withThreads((d) => [cliThread(d), child(d)], { allowBypass: true });
+    writeFileSync(join(d.root, "sessions.json"), JSON.stringify({ [CLI]: { model: "default", permissionMode: "bypassPermissions", effort: "default" } }));
+    await listed(d, CLI);
+    await open(d, CLI);
+    await d.prompt(CLI);
+    await d.idle(CLI);
+    expect(d.sent("thread/delete")).toEqual([]);
+    await d.request({ type: "session.setPermissionMode", sessionId: CLI, mode: "acceptEdits" });
+    expect(d.sent("thread/delete")).toEqual([{ threadId: CHILD }]);
+  });
+
+  it("a stopped app-server does not make a known subagent wider: one of the same mode stays", async () => {
+    const spawned = { notify: true as const, method: "item/completed", params: { item: { type: "collabAgentToolCall", id: "spawn", tool: "spawnAgent", status: "completed", senderThreadId: "00000000-0000-7000-8000-000000000001", receiverThreadIds: [CHILD] } } };
+    const d = await boot({ script: script([spawned, { notify: true, method: "turn/started", params: { threadId: CHILD, turn: { id: "ct" } } }, { notify: true, method: "turn/completed", params: { threadId: CHILD, turn: { id: "ct", status: "completed" } } }]), allowBypass: true });
+    const id = await d.session();
+    await d.prompt(id);
+    await d.idle(id);
+    write(d, [...threads(d), child(d, id)]);
+    process.kill(d.servers()[0]!, "SIGKILL");
+    await new Promise((r) => setTimeout(r, 700));
+    await d.prompt(id);
+    await until(() => d.sent("turn/start").length === 2);
+    expect(d.sent("thread/list").some((p) => p.ancestorThreadId === id)).toBe(true);
+    expect(d.sent("thread/delete")).toEqual([]);
+  });
+
+  // Stubbed servers: what no ordinary run of Codex does.
+  const stub = (list: () => Promise<unknown>) => {
+    let handler!: { notify(method: string, p: object, threadId: string): void };
+    const calls: string[] = [];
+    const server = {
+      attach: (_: string, h: never) => ((handler = h), () => {}),
+      adopt: () => {},
+      running: () => true,
+      request: (method: string, p: { ancestorThreadId?: string }) => (calls.push(method), method === "thread/list" && p.ancestorThreadId ? list() : Promise.resolve(method === "config/read" ? { config: { model: "m" } } : { data: [] })),
+    };
+    const session = Session.restore(CLI, tmpdir(), [], { engine: createCodexEngine(server as never) });
+    return { calls, session, handler: () => handler };
+  };
+  const tick = () => new Promise((r) => setTimeout(r, 30));
+
+  it("when they cannot be read, no turn starts", async () => {
+    const { calls, session } = stub(() => Promise.reject(new Error("no list")));
+    session.prompt("a");
+    await tick();
+    expect(calls).toContain("thread/resume");
+    expect(calls).not.toContain("turn/start");
+    expect(session.currentState()).toBe("idle");
+  });
+
+  it("one that is heard of before they are read counts as the widest", async () => {
+    // The session was closed and opened again; its old subagent still talks on the same app-server.
+    const { calls, session, handler } = stub(() => Promise.resolve({ data: [] }));
+    handler().notify("turn/completed", { turn: { id: "t" } }, CHILD);
+    session.prompt("a");
+    await tick();
+    expect(calls.indexOf("thread/delete")).toBeGreaterThan(-1);
+    expect(calls.indexOf("thread/delete")).toBeLessThan(calls.indexOf("turn/start"));
+  });
+});

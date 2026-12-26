@@ -1,7 +1,8 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { addTag, formatTag, tagLabel, type FilterTag } from "./session-filters.ts";
-import { activeFilterToken, filterNames, filterValues, valueContext } from "./session-suggest.ts";
+import { setLocalePref } from "./i18n.ts";
+import { activeFilterToken, filterDesc, filterNames, filterValues, valueContext } from "./session-suggest.ts";
 import { parseSessionQuery } from "./sessions.ts";
 
 describe("activeFilterToken", () => {
@@ -61,6 +62,13 @@ describe("filterValues", () => {
   });
   it("engine: Codex only when an engines row or a listed session names it", () => {
     expect(filterValues("engine", "", { ...ctx, engines: ["claude", "codex"] }, []).map((v) => v.label)).toEqual(["Claude", "OpenCode", "Codex"]);
+  });
+  it("the hint of @engine names the offered engines, in the language of the app", async () => {
+    expect(filterDesc("engine")).toBe("Claude or OpenCode");
+    expect(filterDesc("engine", ["claude", "codex"])).toBe("Claude, OpenCode, or Codex");
+    await setLocalePref("vi");
+    expect(filterDesc("engine", ["codex"])).toBe("Claude, OpenCode hoặc Codex");
+    await setLocalePref("system");
   });
   it("hides a value already tagged", () => {
     expect(labels("engine", "", [{ key: "engine", value: "claude" }])).toEqual(["OpenCode"]);

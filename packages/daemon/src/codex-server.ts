@@ -47,6 +47,8 @@ export type ThreadHandler = {
 export type CodexServer = {
   /** The messages of the thread and of its children go to `h`; the returned function ends that. */
   attach(threadId: string, h: ThreadHandler): () => void;
+  /** Names the parent of a stored child thread: its messages go to the parent's session. */
+  adopt(threadId: string, parentId: string): void;
   /** Starts the process when needed. Rejects with CodexError. */
   request<T>(method: string, params: unknown): Promise<T>;
   running(): boolean;
@@ -348,6 +350,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
       handlers.set(threadId, h);
       return () => void (handlers.get(threadId) === h && handlers.delete(threadId));
     },
+    adopt: (threadId, parentId) => void (!owner(threadId) && threadId !== parentId && parents.set(threadId, parentId)),
     request: async <T>(method: string, params: unknown) => ask<T>(await ensure(), method, params),
     running: () => !!proc?.ready,
     async check() {
