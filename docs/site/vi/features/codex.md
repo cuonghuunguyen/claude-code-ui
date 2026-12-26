@@ -16,7 +16,7 @@ Codex gửi prompt và ngữ cảnh mã của bạn tới OpenAI, hoặc tới n
 
 Biến môi trường `CLAUDE_UI_EXPERIMENTAL_CODEX=1` của daemon cũng bật Codex. Khi đó công tắc hiện là bật và không đổi được.
 
-Tắt Codex không xóa gì. Các phiên Codex rời khỏi danh sách phiên và quay lại khi bạn bật lại. Tab đang mở vẫn đọc được và giữ nội dung trong ô prompt. Tin nhắn trong hàng đợi sẽ chờ. Không tắt được khi một phiên Codex đang chạy hoặc đang chờ bạn trả lời.
+Tắt Codex không xóa gì. Các phiên Codex rời khỏi danh sách phiên và quay lại khi bạn bật lại. Tab đang mở vẫn đọc được và giữ nội dung trong ô prompt. Tin nhắn trong hàng đợi sẽ chờ. Không tắt được khi một phiên Codex đang chạy hoặc đang chờ bạn trả lời, khi đang tải một plugin hoặc marketplace, và khi đang viết nội dung commit.
 
 ## Đăng nhập {#sign-in}
 
@@ -44,11 +44,13 @@ Nhấn **Hiện tài khoản** trong **Cài đặt › Engine › Codex (thử n
 - [Tua lại](timeline#rewind) cuộc trò chuyện, fork (`/fork`, **Tách nhánh từ tin nhắn**), [Aside](aside) (`/btw`, bắt đầu ở chế độ **Không hỏi** nên không thay đổi gì).
 - `/compact` và `/clear`.
 - [MCP server, skill và plugin](config-dialogs#codex-sessions).
-- Subagent hiện thành thẻ, có **Dừng agent**. [Fork](fork-subagents) và [inline task](inline-tasks) chạy tiền cảnh.
+- Subagent hiện thành thẻ, có **Dừng agent**. [Fork](fork-subagents) và [inline task](inline-tasks), chạy tiền cảnh hoặc chạy nền.
 - [Điều phối](orchestration#codex) (làm coordinator và làm worker), terminal của dự án, [hình minh họa](visualize).
 - [Assistant](assistant#codex) khởi động và điều khiển được phiên Codex.
 
-Subagent chạy nền kết thúc sau lượt sẽ tự bắt đầu một lượt mới, và kết quả hiện ra mà bạn không cần gửi prompt. Việc này không xảy ra sau khi **Dừng**, ở chế độ Kế hoạch, hoặc với chế độ multi-agent cũ của Codex; khi đó kết quả đến cùng prompt tiếp theo của bạn.
+Subagent chạy nền kết thúc sau lượt sẽ tự bắt đầu một lượt mới, và kết quả hiện ra mà bạn không cần gửi prompt. Không có lượt như vậy sau khi **Dừng**, ở chế độ Kế hoạch, hoặc với chế độ multi-agent cũ của Codex. Với chế độ cũ, model đọc kết quả cùng prompt tiếp theo của bạn. Sau khi **Dừng** và ở chế độ Kế hoạch, kết quả phải chờ: model đọc nó trong prompt tiếp theo, hoặc chỉ cùng prompt sau đó. Model không bao giờ đọc được nó nếu trước đó Codex khởi động lại hoặc đóng phiên đang rảnh. Thẻ hiện kết quả trong mọi trường hợp.
+
+[Inline task](inline-tasks#background-runs) chạy nền bắt đầu một lượt khi kết thúc. Tác vụ bạn dừng thì không bắt đầu lượt nào. Đổi sang chế độ chặt hơn sẽ dừng tác vụ nền có `Bash`. Phiên Codex tạo trước bản cập nhật này không có `inline_task_output` và `inline_task_stop`.
 
 ## Những gì chưa dùng được {#limits}
 
@@ -56,7 +58,6 @@ Subagent chạy nền kết thúc sau lượt sẽ tự bắt đầu một lư�
 | --- | --- |
 | Khôi phục tệp khi Tua lại | Codex chỉ cắt cuộc trò chuyện. Nó cắt cả lượt, và không hoàn tác được. |
 | [Lịch sử cục bộ](timeline#local-history-file-timeline) cho tệp do Codex sửa | claude-ui không nhận được nội dung trước khi sửa. |
-| Inline task chạy nền | Chưa làm được: phiên Codex từ chối `run_in_background`. |
 | Quick compact | Nó sẽ xóa lịch sử. Dùng `/compact`. |
 | `/undo` và `/redo` | Codex không lấy lại được phần đã cắt. |
 | Bộ chọn agent | Codex không có agent chính. |
@@ -83,4 +84,6 @@ Một [môi trường](wsl-docker) (side) chạy `codex` riêng, với đăng nh
 - Công tắc trên máy của bạn cũng áp dụng cho các side do claude-ui khởi động. Side bạn tự khởi động giữ công tắc riêng.
 - Trong **Cài đặt › Engine › Codex (thử nghiệm)**, mục **Máy** chọn máy được hiện trạng thái và tài khoản.
 - Trên side, chỉ đăng nhập được bằng mã hoặc API key.
+- Nội dung commit của dự án trên side do Codex của side đó viết, với đăng nhập của nó ([Engine viết nội dung commit](git#commit-message-engine)).
+- Model Codex của [inline task](inline-tasks) áp dụng trên side biết cài đặt này.
 - Chưa tạo được worker Codex trên side.

@@ -86,7 +86,7 @@ When the Claude UI on the host and yours cannot work together, the row names bot
 
 ## Codex on a side
 
-A side runs its own [Codex](codex) (experimental) with its own login and sessions. claude-ui copies no login to it. The Codex switch of your computer also applies to the sides that claude-ui started. Sign in there in **Settings › Engines › Codex (experimental)** (choose the side in **Where**) with a code or an API key.
+A side runs its own [Codex](codex) (experimental) with its own login and sessions. claude-ui copies no login to it. The Codex switch of your computer also applies to the sides that claude-ui started. Sign in there in **Settings › Engines › Codex (experimental)** (choose the side in **Where**) with a code or an API key. A commit message of a project on a side is written by the Codex of that side ([Commit message engine](git#commit-message-engine)).
 
 ## Good to know
 

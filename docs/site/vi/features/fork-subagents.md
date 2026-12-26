@@ -4,7 +4,7 @@ Fork là một subagent bắt đầu với bản sao toàn bộ cuộc trò chuy
 
 Fork không phải là một phiên mới và không phải là [aside](aside). Nó hiện dưới dạng thẻ **Fork** trong transcript, ngay dưới lần gọi của agent.
 
-Fork hoạt động trong phiên Claude Code và trong phiên OpenCode (OpenCode 1 và 2). Trong Claude Code, fork chạy nền. Trong OpenCode, agent gọi công cụ `fork` và bước của nó chờ đến khi fork kết thúc. Subagent riêng của OpenCode (`task`) vẫn bắt đầu mới, với bản mô tả do agent viết.
+Fork hoạt động trong phiên Claude Code, phiên OpenCode (OpenCode 1 và 2) và phiên [Codex](codex) (thử nghiệm). Trong Claude Code, fork chạy nền. Trong OpenCode và Codex, agent gọi công cụ `fork` và bước của nó chờ đến khi fork kết thúc. Subagent riêng của OpenCode (`task`) vẫn bắt đầu mới, với bản mô tả do agent viết.
 
 ## Khi nào fork {#when-to-fork}
 
@@ -42,7 +42,8 @@ Sau khi khởi động lại daemon hoặc tải lại, thẻ được khôi ph�
 ## Fork dùng gì {#what-a-fork-uses}
 
 - Model, chế độ quyền và quy tắc của phiên. Fork trên model lớn tốn token của model đó. Nó dùng chung prompt cache của phiên.
-- Nó chạy nền. Agent nhận kết quả trong một thông báo khi fork kết thúc.
+- Trong Claude Code, nó chạy nền. Agent nhận kết quả trong một thông báo khi fork kết thúc.
+- Trong Codex, nó dùng model và effort của phiên và không bao giờ có nhiều quyền hơn phiên. Nó dừng sau 10 phút. Phiên tạo trước khi có công cụ này, hoặc tạo khi cài đặt đang tắt, không có công cụ `fork`.
 - Nó không khởi động agent khác.
 
 ## Cài đặt {#settings}
@@ -53,7 +54,7 @@ Trong **Cài đặt › Phiên › Tính năng**:
 | --- | --- | --- |
 | Cho agent tự fork | Bật | Tắt: các lượt bắt đầu sau đó không fork được, và agent không nhận hướng dẫn về fork |
 
-Cài đặt áp dụng cho lượt bắt đầu sau khi đổi. Nó cũng bật hoặc tắt công cụ `fork` của OpenCode.
+Cài đặt áp dụng cho lượt bắt đầu sau khi đổi. Nó cũng bật hoặc tắt công cụ `fork` của OpenCode và Codex.
 
 ## Cần biết {#good-to-know}
 

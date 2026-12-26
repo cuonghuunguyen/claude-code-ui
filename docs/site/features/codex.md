@@ -16,7 +16,7 @@ Codex sends your prompts and code context to OpenAI, or to the model provider of
 
 The environment variable `CLAUDE_UI_EXPERIMENTAL_CODEX=1` of the daemon also turns Codex on. The switch then shows on and cannot be moved.
 
-Turning Codex off deletes nothing. Codex sessions leave the session list and come back when it is on again. An open tab stays readable and keeps the text in its prompt box. Queued messages wait. Turning it off is refused while a Codex session works or waits for your answer.
+Turning Codex off deletes nothing. Codex sessions leave the session list and come back when it is on again. An open tab stays readable and keeps the text in its prompt box. Queued messages wait. Turning it off is refused while a Codex session works or waits for your answer, while a plugin or marketplace is downloaded, and while a commit message is written.
 
 ## Sign in {#sign-in}
 
@@ -44,11 +44,13 @@ Press **Show account** in **Settings › Engines › Codex (experimental)**. The
 - [Rewind](timeline#rewind) of the conversation, fork (`/fork`, **Fork from message**), [Aside](aside) (`/btw`, starts in **Don't ask**, so it changes nothing).
 - `/compact` and `/clear`.
 - [MCP servers, skills and plugins](config-dialogs#codex-sessions).
-- Subagents as cards, with **Stop agent**. A [fork run](fork-subagents) and a foreground [inline task](inline-tasks).
+- Subagents as cards, with **Stop agent**. A [fork run](fork-subagents) and an [inline task](inline-tasks), in the foreground or in the background.
 - [Orchestration](orchestration#codex) (as coordinator and as worker), terminals of the project, [inline visualizations](visualize).
 - The [Assistant](assistant#codex) can start and steer Codex sessions.
 
-A background subagent that ends after the turn starts a new turn by itself, and its result appears without a prompt from you. This does not happen after **Stop**, in Plan mode, or with the older multi-agent mode of Codex; the result then comes with your next prompt.
+A background subagent that ends after the turn starts a new turn by itself, and its result appears without a prompt from you. No such turn starts after **Stop**, in Plan mode, or with the older multi-agent mode of Codex. With the older mode the model reads the result with your next prompt. After **Stop** and in Plan mode the result waits: the model reads it during your next prompt or only with the one after it. The model never reads it when Codex restarts or closes the idle session first. The card shows the result in all cases.
+
+A background [inline task](inline-tasks#background-runs) starts a turn when it ends. A task that you stop starts none. A change to a stricter mode stops a background task that has `Bash`. A Codex session created before this update has no `inline_task_output` and `inline_task_stop`.
 
 ## What does not work {#limits}
 
@@ -56,7 +58,6 @@ A background subagent that ends after the turn starts a new turn by itself, and 
 | --- | --- |
 | Restore files with Rewind | Codex cuts the conversation only. It also cuts whole turns, and the cut cannot be undone. |
 | [Local history](timeline#local-history-file-timeline) of files that Codex changes | claude-ui gets no content from before the edit. |
-| An inline task in the background | Not possible yet: `run_in_background` is refused in Codex sessions. |
 | Quick compact | It would delete the history. Use `/compact`. |
 | `/undo` and `/redo` | Codex cannot take back a cut. |
 | Agent chooser | Codex has no primary agents. |
@@ -83,4 +84,6 @@ A [side](wsl-docker) runs its own `codex` with its own login and its own session
 - The switch of your computer also applies to the sides that claude-ui started. A side that you started yourself keeps its own switch.
 - In **Settings › Engines › Codex (experimental)**, **Where** picks the computer whose status and account you see.
 - On a side, sign in with a code or an API key only.
+- A commit message of a project on a side is written by the Codex of that side, with its login ([Commit message engine](git#commit-message-engine)).
+- The Codex model of [inline tasks](inline-tasks) applies on a side that knows this setting.
 - Codex workers on a side are not possible yet.

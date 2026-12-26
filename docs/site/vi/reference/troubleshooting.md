@@ -69,7 +69,7 @@ Xem [Engine Codex](../features/codex). Engine này chưa từng được kiểm 
 - **Codex chưa đăng nhập:** đăng nhập ở đó. Nội dung prompt vẫn còn trong ô prompt.
 - **Đã đăng nhập bằng Codex CLI nhưng claude-ui không thấy:** tắt rồi bật lại **Dùng Codex**.
 - **Phiên đang mở trong một Codex khác:** đóng phiên trong Codex kia rồi gửi lại.
-- **Không tắt được Codex:** một phiên Codex còn đang chạy hoặc đang chờ bạn trả lời. Dừng nó trước.
+- **Không tắt được Codex:** một phiên Codex còn đang chạy hoặc đang chờ bạn trả lời, đang tải một plugin hoặc marketplace, hoặc đang viết nội dung commit. Dừng hoặc chờ xong.
 - **Phiên cũ không có công cụ worker, terminal hoặc fork:** tạo phiên mới.
 
 ## Hỏi đáp {#faq}

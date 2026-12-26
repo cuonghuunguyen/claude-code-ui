@@ -84,7 +84,7 @@ Khi Claude UI trên host và Claude UI của bạn không dùng chung được, 
 
 ## Codex trên side {#codex-on-a-side}
 
-Mỗi side chạy [Codex](codex) riêng (thử nghiệm), với đăng nhập và phiên riêng. claude-ui không sao chép đăng nhập sang đó. Công tắc Codex trên máy của bạn cũng áp dụng cho các side do claude-ui khởi động. Đăng nhập ở đó trong **Cài đặt › Engine › Codex (thử nghiệm)** (chọn side ở mục **Máy**) bằng mã hoặc API key.
+Mỗi side chạy [Codex](codex) riêng (thử nghiệm), với đăng nhập và phiên riêng. claude-ui không sao chép đăng nhập sang đó. Công tắc Codex trên máy của bạn cũng áp dụng cho các side do claude-ui khởi động. Đăng nhập ở đó trong **Cài đặt › Engine › Codex (thử nghiệm)** (chọn side ở mục **Máy**) bằng mã hoặc API key. Nội dung commit của dự án trên side do Codex của side đó viết ([Engine viết nội dung commit](git#commit-message-engine)).
 
 ## Cần biết {#good-to-know}
 

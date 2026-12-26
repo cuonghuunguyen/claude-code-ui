@@ -14,7 +14,7 @@
 | Gì | Đi đâu | Vì sao |
 | --- | --- | --- |
 | Prompt và ngữ cảnh mã của bạn | Anthropic | Đó là cách Claude hoạt động, giống CLI `claude` |
-| Prompt và ngữ cảnh mã của phiên [Codex](../features/codex) (thử nghiệm) | OpenAI, hoặc nhà cung cấp model trong cấu hình Codex | Đó là cách Codex hoạt động, giống CLI `codex`. |
+| Prompt và ngữ cảnh mã của phiên [Codex](../features/codex), và diff của nội dung commit do Codex viết (thử nghiệm) | OpenAI, hoặc nhà cung cấp model trong cấu hình Codex | Đó là cách Codex hoạt động, giống CLI `codex`. |
 | "Phiên bản mới nhất là gì?" | npm (`registry.npmjs.org`) | [Kiểm tra cập nhật](../features/updates). Không gửi thông tin nào về bạn. Tắt bằng `--no-update-check`. |
 | Thông báo đẩy | Dịch vụ đẩy của trình duyệt (Google, Apple, Mozilla) | Chỉ khi bạn bật thông báo đẩy. Mã hóa đầu cuối: dịch vụ đẩy không đọc được nội dung. |
 

@@ -69,7 +69,7 @@ See [Codex engine](../features/codex). It has never been tested with a real Code
 - **"Codex is not signed in":** sign in there. The prompt stays in the prompt box.
 - **Signed in with the Codex CLI, but claude-ui does not see it:** turn **Use Codex** off and on.
 - **"This session is open in another Codex":** close it in the other Codex, then send again.
-- **Codex cannot be turned off:** a Codex session still works or waits for your answer. Stop it first.
+- **Codex cannot be turned off:** a Codex session still works or waits for your answer, a plugin or marketplace is downloaded, or a commit message is written. Stop it or wait.
 - **An older session has no worker, terminal or fork tools:** start a new session.
 
 ## FAQ

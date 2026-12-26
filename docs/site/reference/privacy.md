@@ -14,7 +14,7 @@
 | What | Where to | Why |
 | --- | --- | --- |
 | Your prompts and code context | Anthropic | That is how Claude works, same as the `claude` CLI |
-| Prompts and code context of a [Codex](../features/codex) session (experimental) | OpenAI, or the model provider of your Codex configuration | That is how Codex works, same as the `codex` CLI. |
+| Prompts and code context of a [Codex](../features/codex) session, and the diff of a commit message written by Codex (experimental) | OpenAI, or the model provider of your Codex configuration | That is how Codex works, same as the `codex` CLI. |
 | "What is the latest version?" | npm (`registry.npmjs.org`) | The [update check](../features/updates). Nothing about you is sent. Off with `--no-update-check`. |
 | Push notifications | Your browser's push service (Google, Apple, Mozilla) | Only if you turn push on. End-to-end encrypted: the push service cannot read them. |
 
