@@ -312,7 +312,7 @@ describe("Codex reports a turn late", () => {
         await vi.advanceTimersByTimeAsync(0);
       }
     };
-    return { session, calls, settleChild, raw, notify, child, childAsks, interrupted, of: (m: string) => calls.filter((c) => c.method === m), notices: () => parts.filter((p) => p.type === "notice").map((p) => p.text), flush: () => vi.advanceTimersByTimeAsync(0) };
+    return { session, parts, calls, settleChild, raw, notify, child, childAsks, interrupted, of: (m: string) => calls.filter((c) => c.method === m), notices: () => parts.filter((p) => p.type === "notice").map((p) => p.text), flush: () => vi.advanceTimersByTimeAsync(0) };
   }
   type Stub = ReturnType<typeof open>;
   /** Turn `id` runs the prompt. */
@@ -651,5 +651,178 @@ describe("Codex reports a turn late", () => {
     await vi.advanceTimersByTimeAsync(4_000);
     expect(s.notices()).toEqual(["Stop the turn first"]);
     expect(s.of("thread/compact/start")).toEqual([]);
+  });
+
+  const CHANGED = "The turns of this session changed; it shows them now. Check them, then rewind again.";
+  /** Two turns that ended, and what Codex has stored: `stored` answers each `thread/turns/list`. */
+  async function two() {
+    const s = open();
+    await begin(s, "t1");
+    s.notify("turn/completed", "t1", "completed");
+    await begin(s, "t2", "second");
+    s.notify("turn/completed", "t2", "completed");
+    const ids = s.of("turn/start").map((c) => c.params.clientUserMessageId as string);
+    const stored: any[] = ["t1", "t2"].map((id, i) => ({ id, status: "completed", items: [{ type: "userMessage", id: `u${i}`, clientId: ids[i] }] }));
+    let answered = 0;
+    /** Answers the reads that wait; `error`: as failed. */
+    const read = async (error?: Error) => {
+      await s.flush();
+      for (const c of s.of("thread/turns/list").slice(answered)) (answered++, error ? c.reject(error) : c.resolve({ data: structuredClone(stored) }));
+      await s.flush();
+    };
+    const settled = (p: Promise<unknown>) => p.then(() => "ok", (e: Error) => e.message);
+    const rewind = (n: number) => settled(s.session.rewind(ids[n]!, "conversation"));
+    const preview = (n: number) => settled(s.session.previewRewind(ids[n]!));
+    /** The texts on screen. */
+    const shown = () => {
+      let out: any[] = [];
+      for (const p of s.parts) {
+        if (p.type === "rewind") out = out.slice(0, out.findIndex((x) => x.id === p.userMessageId));
+        else if (p.type === "user_text" || p.type === "assistant_text") out.push(p);
+      }
+      return out.map((p) => p.text);
+    };
+    const other = { id: "x1", status: "completed", items: [{ type: "userMessage", id: "xu", content: [{ type: "text", text: "from the CLI" }] }, { type: "agentMessage", id: "xa", text: "answer of the CLI" }] };
+    return { ...s, ids, stored, other, read, rewind, preview, shown };
+  }
+
+  it("a turn of another Codex is shown before a rewind can cut it: at the preview and at the cut", async () => {
+    const s = await two();
+    const first = s.preview(1);
+    await s.read();
+    expect(await first).toBe("ok");
+    s.stored.push(s.other);
+    const refused = s.rewind(1);
+    await s.read();
+    expect(await refused).toBe(CHANGED);
+    expect(s.of("thread/revert")).toEqual([]);
+    expect(s.shown()).toEqual(["first", "second", "from the CLI", "answer of the CLI"]);
+    s.stored.push({ ...s.other, id: "x2", items: [{ type: "agentMessage", id: "xb", text: "more" }] });
+    const again = s.preview(1);
+    await s.read();
+    expect(await again).toBe(CHANGED);
+    // Shown once, now they can be cut.
+    const cut = s.rewind(1);
+    await s.read();
+    expect(await cut).toBe(CHANGED);
+    const last = s.rewind(1);
+    await s.read();
+    s.of("thread/revert")[0]!.resolve({});
+    expect(await last).toBe("ok");
+    expect(s.shown()).toEqual(["first"]);
+  });
+
+  it("a turn made here after the preview is not cut without a new confirm", async () => {
+    const s = await two();
+    const first = s.preview(0);
+    await s.read();
+    expect(await first).toBe("ok");
+    await begin(s, "t3", "third");
+    s.notify("turn/completed", "t3", "completed");
+    s.stored.push({ id: "t3", status: "completed", items: [{ type: "userMessage", id: "u3", clientId: s.of("turn/start")[2]!.params.clientUserMessageId }] });
+    const cut = s.rewind(0);
+    await s.read();
+    expect(await cut).toBe(CHANGED);
+    expect(s.of("thread/revert")).toEqual([]);
+  });
+
+  it("a turn that another Codex was killed in can be cut, once it is shown", async () => {
+    const s = await two();
+    s.stored.push({ ...s.other, status: "interrupted", completedAt: null });
+    const first = s.rewind(1);
+    await s.read();
+    expect(await first).toBe(CHANGED);
+    const second = s.preview(1);
+    await s.read();
+    expect(await second).toBe("ok");
+  });
+
+  it("a turn that Codex started late here, and that was stopped, counts as shown", async () => {
+    const s = await two();
+    s.notify("turn/started", "late");
+    s.notify("turn/completed", "late", "interrupted");
+    s.stored.push({ id: "late", status: "interrupted", completedAt: 1, items: [] });
+    const cut = s.rewind(1);
+    await s.read();
+    s.of("thread/revert")[0]!.resolve({});
+    expect(await cut).toBe("ok");
+  });
+
+  it("a cut whose answer is lost is read again: shown when Codex did it, an error when not", async () => {
+    const s = await two();
+    const undone = s.rewind(1);
+    await s.read();
+    s.of("thread/revert")[0]!.reject(TIMEOUT);
+    await s.read();
+    expect(await undone).toBe(TIMEOUT.message);
+    expect(s.shown()).toEqual(["first", "second"]);
+    const done = s.rewind(1);
+    await s.read();
+    s.stored.pop();
+    s.raw("thread/reverted", {});
+    await s.read();
+    s.of("thread/revert")[1]!.reject(TIMEOUT);
+    await s.read();
+    expect(await done).toBe("ok");
+    expect(s.shown()).toEqual(["first"]);
+  });
+
+  it.each(["thread/reverted", "the next prompt", "the next rewind"])("a cut that nothing could tell is shown with %s", async (how) => {
+    const s = await two();
+    const lost = s.rewind(1);
+    await s.read();
+    s.of("thread/revert")[0]!.reject(TIMEOUT);
+    await s.read(TIMEOUT);
+    expect(await lost).toBe(TIMEOUT.message);
+    s.stored.pop();
+    if (how === "thread/reverted") s.raw("thread/reverted", {});
+    const next = how === "the next prompt" ? s.session.sync() : how === "the next rewind" ? s.rewind(1) : undefined;
+    await s.read();
+    if (how === "the next rewind") expect(await next).toBe("Codex did the last rewind after all; the session shows it now.");
+    expect(s.shown()).toEqual(["first"]);
+  });
+
+  it("a cut that Codex does late keeps the turn that was made meanwhile", async () => {
+    const s = await two();
+    const lost = s.rewind(1);
+    await s.read();
+    s.of("thread/revert")[0]!.reject(TIMEOUT);
+    await s.read();
+    expect(await lost).toBe(TIMEOUT.message);
+    await begin(s, "t3", "third");
+    s.notify("turn/completed", "t3", "completed");
+    s.stored.splice(1, 1, { id: "t3", status: "completed", items: [{ type: "userMessage", id: "u3", clientId: s.of("turn/start")[2]!.params.clientUserMessageId }] });
+    s.raw("thread/reverted", {});
+    await s.read();
+    expect(s.shown()).toEqual(["first", "third"]);
+    // A coordinator is not told the end of a turn twice.
+    expect(s.parts.slice(s.parts.findIndex((p) => p.type === "rewind")).filter((p) => p.type === "turn_result")).toEqual([]);
+  });
+
+  it("a subagent of a cut turn that is reported while Codex cuts is interrupted; not after a refused cut", async () => {
+    const s = await two();
+    const refused = s.rewind(1);
+    await s.read();
+    s.of("thread/revert")[0]!.reject(new Error("Codex refused the request: disk full"));
+    expect(await refused).toContain("disk full");
+    s.child("t2");
+    expect(s.interrupted()).toEqual([]);
+    s.raw("turn/completed", { turn: { id: "child-turn", status: "completed" } }, CHILD);
+    const cut = s.rewind(1);
+    await s.read();
+    s.child("t2");
+    await s.flush();
+    expect(s.interrupted()).toEqual(["child-turn"]);
+    s.of("thread/revert")[1]!.resolve({});
+    expect(await cut).toBe("ok");
+  });
+
+  it("a rewind of a session that another Codex has open says so", async () => {
+    const s = await two();
+    s.raw("thread/closed", {});
+    const cut = s.rewind(1);
+    await s.flush();
+    s.of("thread/resume")[0]!.reject(new Error("Codex refused the request: thread x already has an active writer"));
+    expect(await cut).toBe("This session is open in another Codex. Close it there and try again.");
   });
 });

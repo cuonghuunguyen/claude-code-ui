@@ -30,7 +30,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer)
   }
 
   /** A session on a new thread, known here; undefined when the folder is being removed. */
-  async function make(cwd: string, initial: Parameters<EngineCatalogue["create"]>[1]): Promise<Session | undefined> {
+  async function make(cwd: string, settings: () => Parameters<EngineCatalogue["create"]>[1]): Promise<Session | undefined> {
     const result = await server.request<{ thread?: { id?: unknown } }>("thread/start", { cwd, ...START_POLICY, config: THREAD_CONFIG }).catch((err) => Promise.reject(failure(err)));
     const id = result?.thread?.id;
     if (typeof id !== "string" || !isCodexId(id)) throw new EngineError("codex_failed", "Codex started a thread without an id claude-ui knows");
@@ -40,13 +40,13 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer)
     }
     made.set(id, cwd);
     ctx.addProject(cwd);
-    return new Session(cwd, { ...ctx.sessionOpts(initial), engine }, { id });
+    return new Session(cwd, { ...ctx.sessionOpts(settings()), engine }, { id });
   }
 
   /** `/clear`: a new session with the settings of the cleared one. Not tracked here: `onCleared` tracks it. */
-  engine.createHeir = async (cwd, carried) => {
-    const heir = await make(cwd, carried);
-    const { model, permissionMode, effort } = carried;
+  engine.createHeir = async (cwd, settings) => {
+    const heir = await make(cwd, settings);
+    const { model, permissionMode, effort } = settings();
     if (heir) ctx.saveSettings(() => ctx.settings.set(heir.id, { model, permissionMode, effort }));
     return heir;
   };
@@ -61,7 +61,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer)
     startMode: async () => "default",
     create: async (cwd, initial) => {
       // The mode, the model and the effort go with each turn.
-      const s = await make(cwd, initial);
+      const s = await make(cwd, () => initial);
       return s && ctx.track(s);
     },
     // Live sessions are added to the list by the server.

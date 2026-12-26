@@ -1,6 +1,8 @@
 // @module-tag user-visible
 // @module-tag slow
 // Rewind, /compact and /clear of a Codex session (docs/spec.md "Codex engine"): a real daemon and the fake `codex` binary (fixtures/codex/fake-codex-bin.mjs).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { boot, script, THREAD, TURN, until } from "./codex-boot.ts";
 
@@ -62,6 +64,45 @@ describe("Codex rewind", () => {
     if (target) expect(await preview(d, id, target)).toMatchObject({ type: "error", message: expect.stringContaining(message) });
     expect(d.sent("thread/revert")).toEqual([]);
     expect(d.parts(id).some((p) => p.type === "rewind")).toBe(false);
+  });
+
+  it("keeps the end of the turn before when it came below the prompt, and tells no turn end twice", async () => {
+    const late = note("item/completed", { item: { type: "agentMessage", id: "late", text: "after the card" } });
+    const d = await boot({ script: [script([ask, late]), script([note("item/completed", { item: { type: "agentMessage", id: "cut", text: "second" } })])].join() });
+    const id = await d.session("acceptEdits");
+    await d.prompt(id, "one");
+    const card = await d.card(id);
+    // The next message waits for a turn of the stricter mode, the first turn writes on below it.
+    await d.request({ type: "session.setPermissionMode", sessionId: id, mode: "default" });
+    await d.prompt(id, "two");
+    await d.respond(card, "deny");
+    await until(() => turns(d, id) === 2 && d.state(id) === "idle");
+    const second = d.parts(id).filter((p) => p.type === "user_text")[1].id;
+    expect((await rewind(d, id, second)).type).toBe("reply");
+    const events = d.events(id);
+    const after = events.slice(events.findIndex((p) => p.type === "rewind"));
+    expect(after.filter((p) => ["assistant_text", "user_text", "turn_result"].includes(p.type)).map((p) => p.text)).toEqual(["after the card"]);
+  });
+
+  it("shows the context usage of the last turn that has one, 0 when none is left", async () => {
+    const d = await boot({ script: [script([], { method: "thread/shellCommand" }), script([usage(100)]), script([], { method: "thread/shellCommand" }), script([usage(700)])].join() });
+    const id = await d.session();
+    const bash = async () => {
+      const ends = () => d.events(id).filter((p) => p.type === "session_state" && p.state === "idle").length;
+      const n = ends();
+      await d.request({ type: "session.bash", sessionId: id, command: "ls" });
+      await until(() => ends() > n);
+    };
+    const used = () => d.events(id).filter((p) => p.type === "context_usage").at(-1).usage.totalTokens;
+    await bash();
+    await run(d, id, "one");
+    await bash();
+    const [first, second] = await run(d, id, "two");
+    expect(used()).toBe(700);
+    expect((await rewind(d, id, second!)).type).toBe("reply");
+    expect(used()).toBe(100);
+    expect((await rewind(d, id, first!)).type).toBe("reply");
+    expect(used()).toBe(0);
   });
 
   it("is refused during a turn", async () => {
@@ -142,6 +183,22 @@ describe("Codex slash commands", () => {
     const id = await d.session();
     await run(d, id, "/compact the text of notes.txt", "/clear the folder");
     expect(d.sent("turn/start").map((p) => p.input[0].text)).toEqual(["/compact the text of notes.txt", "/clear the folder"]);
+  });
+
+  it("a mode and a model picked while /clear makes the new session apply to it", async () => {
+    const d = await boot({ script: "plain", allowBypass: true, env: { FAKE_CODEX_START_MS: "600" } });
+    const id = await d.session("bypassPermissions");
+    await run(d, id, "one");
+    const cleared = d.prompt(id, "/clear");
+    await until(() => d.sent("thread/start").length === 2);
+    expect(await d.request({ type: "session.setPermissionMode", sessionId: id, mode: "default" })).toMatchObject({ type: "reply" });
+    expect(await d.request({ type: "session.setModel", sessionId: id, model: "mock-code" })).toMatchObject({ type: "reply" });
+    expect(d.parts(id).some((p) => p.type === "session_cleared")).toBe(false);
+    await cleared;
+    await until(() => d.parts(id).some((p) => p.type === "session_cleared"));
+    const heir = d.parts(id).find((p) => p.type === "session_cleared").sessionId;
+    expect((await d.list()).sessions.find((s) => s.id === heir)).toMatchObject({ permissionMode: "default", model: "mock-code" });
+    expect(JSON.parse(readFileSync(join(d.root, "sessions.json"), "utf8"))[heir]).toMatchObject({ permissionMode: "default", model: "mock-code" });
   });
 
   it("/clear moves the queue, the mode, the model and the effort to a new session, known like a created one; the old one stays", async () => {

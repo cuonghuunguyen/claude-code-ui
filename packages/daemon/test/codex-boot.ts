@@ -131,7 +131,7 @@ export const TURN = "00000000-0000-7000-8000-000000000002";
 type Line = { method: string; params: object; /** A notification: no answer is waited for. */ notify?: true; /** The turn waits here until the daemon sends `method`. */ client?: true };
 
 /** A script of the fake: a turn that sends `lines` and waits for the answer to each request (of any decision). Thread and turn ids are the recording's placeholders. `open`: the turn does not complete. `method`: the request that starts it. */
-export function script(lines: Line[], o: { open?: true; method?: "thread/compact/start" } = {}): string {
+export function script(lines: Line[], o: { open?: true; method?: "thread/compact/start" | "thread/shellCommand" } = {}): string {
   let id = 0;
   const all = [
     { from: "client", msg: { id: 900, method: o.method ?? "turn/start", params: { threadId: THREAD, clientUserMessageId: "client-prompt" } } },

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { capabilitiesFromSupport, EFFORTS, gapReason, permissionModesFor, type Effort, type EffortLevel, type Part, type PermissionMode, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable, type TokenUsage } from "@claude-ui/protocol";
 import { gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { DeniedRetryError } from "./denied-retry.ts";
-import { clearSession, LOCAL_COMMANDS, type CreateHeir } from "./opencode-engine.ts";
+import { clearSession, LOCAL_COMMANDS } from "./opencode-engine.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
 import type { CodexServer, ThreadHandler } from "./codex-server.ts";
 import { CODEX_MODES, isStricter, policyOf, START_POLICY, THREAD_CONFIG, verdictOf } from "./codex-modes.ts";
@@ -41,6 +41,7 @@ const STRICTER_NOTICE = "Permission mode changed: it applies from the next turn.
 const WIDER_NOTICE = "Permission mode changed: it applies from the next turn. A message you send now joins the running turn, with its mode.";
 const OLD_TURN = "Codex still ran the stopped turn; it was stopped again.";
 const OLD_TURN_NOTICE = `${OLD_TURN} Send the prompt again.`;
+const TURNS_CHANGED = "The turns of this session changed; it shows them now. Check them, then rewind again.";
 const AGAIN_NOTICE = `${OLD_TURN} Try again.`;
 /** A Stop without Codex's `turn/completed` ends the turn here. */
 const STOP_WAIT_MS = 10_000;
@@ -49,6 +50,10 @@ const NARROW_WAIT_MS = 3_000;
 const LIMITS = new Set(["usageLimitExceeded", "rateLimitExceeded"]);
 /** A resume of a thread that Codex keeps no more. */
 const GONE = /no rollout found|not loaded/i;
+/** Another Codex process has the thread open. */
+const LOCKED = /active writer/i;
+/** Codex answered with an error: it did nothing. */
+const REFUSED = /^Codex refused the request/;
 /** Codex runs no turn, or another one, or one that takes no message. */
 const NOT_ACTIVE = /no active turn|expected active turn|not ?steerable/i;
 const APPROVAL_KINDS = new Set(["command", "humanCommand", "writeStdin"]);
@@ -87,6 +92,9 @@ type Turn = {
 /** What is kept of a turn that ended here. */
 type Past = Pick<Turn, "mode" | "stopped">;
 
+/** What a rewind to the prompt `id` cuts: the turns `cut`, not those before them, `kept`. `changed`: some turns were not shown until now. */
+type Cut = { id: string; cut: string[]; kept: string[]; changed: boolean };
+
 /** A thread and what it runs: the session's own, or a child's. */
 type Runner = {
   readonly mapper: CodexMapper;
@@ -120,6 +128,9 @@ async function readTurns(server: CodexServer, threadId: string): Promise<Json[]>
 
 /** The effort levels Codex lists for a model; one that claude-ui does not know (`ultra`) is left out. */
 export const levelsOf = (row?: Json): EffortLevel[] => EFFORTS.filter((e): e is EffortLevel => e !== "default" && !!row?.supportedReasoningEfforts?.some((s: Json) => s.reasoningEffort === e));
+
+/** The ids of the messages of a stored turn. */
+const promptsOf = (turn: Json): string[] => (turn.items ?? []).filter((i: Json) => i.type === "userMessage").map((i: Json) => i.clientId ?? i.id);
 
 class CodexSession implements EngineSession, ThreadHandler {
   staleLogin = false;
@@ -163,6 +174,10 @@ class CodexSession implements EngineSession, ThreadHandler {
   private received = 0;
   private receivedAt = 0;
   private rewinding = false;
+  /** The cuts the user was asked about: prompt id → the turns. */
+  private readonly offered = new Map<string, string>();
+  /** A cut Codex did not answer yet: it can be done. */
+  private cutting?: Cut;
   /** Makes the new session of a `/clear`. */
   private clearing?: Promise<undefined>;
   /** What `localDraft()` waits for. */
@@ -224,8 +239,10 @@ class CodexSession implements EngineSession, ThreadHandler {
     if (!name) return false;
     const notice = (message: string) => this.notice(`local:${randomUUID()}`, message);
     this.localRun = undefined;
+    const { createHeir } = this.engine;
+    // The settings are read when the thread is there: they can change until then.
     if (name !== "compact")
-      this.localRun = this.clearing ??= clearSession(this.session, this.opts, this.settings(), this.engine.createHeir, notice, () => {}).then(() => {
+      this.localRun = this.clearing ??= clearSession(this.session, this.opts, this.settings(), createHeir && ((cwd) => createHeir(cwd, this.settings)), notice, () => {}).then(() => {
         this.clearing = undefined;
         this.wake();
         return undefined;
@@ -364,7 +381,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     } catch (err) {
       if (this.turn !== turn) return;
       const message = (err as Error).message;
-      this.notice(`error:${randomUUID()}`, /active writer/i.test(message) ? "This session is open in another Codex. Close it there and send again." : message);
+      this.notice(`error:${randomUUID()}`, message);
       turn.failed = true;
       this.finish(turn);
     }
@@ -376,7 +393,9 @@ class CodexSession implements EngineSession, ThreadHandler {
     try {
       await this.server.request("thread/resume", { threadId: this.id, cwd: this.session.cwd, excludeTurns: true, ...START_POLICY, config: THREAD_CONFIG });
     } catch (err) {
-      if (!GONE.test((err as Error).message)) throw err;
+      const { message } = err as Error;
+      if (LOCKED.test(message)) throw new Error("This session is open in another Codex. Close it there and try again.");
+      if (!GONE.test(message)) throw err;
       throw new Error("Codex no longer has this session: it keeps none without a completed prompt. Create a new session.");
     }
     if (ends !== this.ends) return;
@@ -412,6 +431,7 @@ class CodexSession implements EngineSession, ThreadHandler {
         return this.pump();
       case "turn/completed": {
         if (this.codexTurn === p.turn.id) this.codexTurn = undefined;
+        this.mapper.shown.add(p.turn.id);
         // Also the late end of a stopped turn.
         if (!turn?.sent || this.foreign(turn, p.turn.id)) return;
         turn.id = p.turn.id;
@@ -431,6 +451,10 @@ class CodexSession implements EngineSession, ThreadHandler {
         return this.notice(`warning:${randomUUID()}`, p.message);
       case "thread/tokenUsage/updated":
         return this.usage(p);
+      case "thread/reverted":
+        // The rewind itself waits for the answer.
+        if (!this.rewinding) void this.settleLate();
+        return;
       case "thread/closed":
         this.loaded = false;
         this.codexTurn = undefined;
@@ -640,6 +664,7 @@ class CodexSession implements EngineSession, ThreadHandler {
   private finish(turn: Turn, durationMs?: number) {
     if (this.turn !== turn) return;
     this.turn = undefined;
+    if (turn.id) this.mapper.shown.add(turn.id);
     this.last = turn;
     this.remember(turn);
     clearTimeout(turn.stopTimer);
@@ -968,18 +993,23 @@ class CodexSession implements EngineSession, ThreadHandler {
     return output === undefined ? undefined : { output, truncated: false };
   };
 
-  /** The turns from the one that the prompt `id` started, and the one before them. Codex cuts whole turns: a message that joined a turn is no cut point. */
-  private async cutAt(id: string): Promise<{ cut: string[]; before?: string }> {
+  /** The turns from the one that the prompt `id` started, and those before. Codex cuts whole turns: a message that joined a turn is no cut point. Shows the turns that were not shown yet. */
+  private async cutAt(id: string): Promise<Cut> {
     const turns = await readTurns(this.server, this.id);
-    const prompts = (turn: Json): string[] => (turn.items ?? []).filter((i: Json) => i.type === "userMessage").map((i: Json) => i.clientId ?? i.id);
-    const at = turns.findIndex((turn) => prompts(turn).includes(id));
+    if (this.settleCut(turns)) throw new Error("Codex did the last rewind after all; the session shows it now.");
+    const changed = !this.turn && this.mapper.unseen(turns).length > 0;
+    if (changed) this.emitAll(this.mapper.history(turns));
+    const at = turns.findIndex((turn) => promptsOf(turn).includes(id));
     if (at < 0) throw new Error("Codex never read this message; there is nothing to rewind to.");
-    if (prompts(turns[at]!)[0] !== id) throw new Error("This message joined a running turn. Codex rewinds whole turns: rewind to the prompt that started it.");
-    return { cut: turns.slice(at).map((t) => t.id), before: turns[at - 1]?.id };
+    if (promptsOf(turns[at]!)[0] !== id) throw new Error("This message joined a running turn. Codex rewinds whole turns: rewind to the prompt that started it.");
+    const ids = turns.map((turn): string => turn.id);
+    return { id, cut: ids.slice(at), kept: ids.slice(0, at), changed };
   }
 
   previewRewind = async (id: string): Promise<RewindPreview> => {
-    await this.cutAt(id);
+    const { cut, changed } = await this.cutAt(id);
+    if (changed) throw new Error(TURNS_CHANGED);
+    this.offered.set(id, cut.join());
     return { filesChanged: [], insertions: 0, deletions: 0, conversation: true, modes: ["conversation"], filesKept: true };
   };
 
@@ -990,27 +1020,84 @@ class CodexSession implements EngineSession, ThreadHandler {
     try {
       await this.ensureLoaded();
       if (this.codexTurn) await this.stopOld(this.codexTurn, AGAIN_NOTICE);
-      const { cut, before } = await this.cutAt(id);
+      const cut = await this.cutAt(id);
+      const turns = cut.cut.join();
+      const offered = this.offered.get(id) ?? turns;
+      this.offered.set(id, turns);
+      if (cut.changed || offered !== turns) throw new Error(TURNS_CHANGED);
       // A subagent of a cut turn goes on and writes files; Codex ends the commands.
       if (this.working()) throw new Error("Background work still runs (a subagent or a command). Stop it first, then rewind.");
-      await this.server.request("thread/revert", { threadId: this.id, beforeTurnId: cut[0] });
-      // A subagent of one that is reported only now does not run.
-      for (const turnId of cut) if (this.past.has(turnId)) this.past.set(turnId, { ...this.past.get(turnId)!, stopped: true });
-      this.session.emit({ type: "rewind", id: randomUUID(), userMessageId: id });
-      const usage = this.usages.get(before ?? cut[0]!);
-      if (usage) this.showUsage(before ? usage.used : 0, usage.max);
+      await this.revert(cut);
     } finally {
       this.rewinding = false;
       this.wake();
     }
   };
 
+  private async revert(cut: Cut) {
+    const before = cut.cut.map((turnId) => [turnId, this.past.get(turnId)] as const);
+    // A subagent of one that is reported from now on does not run. A mode that is not known counts as the widest.
+    for (const [turnId, past] of before) this.past.set(turnId, { mode: past?.mode ?? "bypassPermissions", stopped: true });
+    this.cutting = cut;
+    try {
+      await this.server.request("thread/revert", { threadId: this.id, beforeTurnId: cut.cut[0] });
+    } catch (err) {
+      if (REFUSED.test((err as Error).message)) {
+        this.cutting = undefined;
+        for (const [turnId, past] of before) past ? this.past.set(turnId, past) : this.past.delete(turnId);
+        throw err;
+      }
+      // Only the answer can be lost.
+      if (!(await this.settleLate())) throw err;
+      return;
+    }
+    this.settleCut([]);
+  }
+
+  private async settleLate(): Promise<boolean> {
+    const turns = this.cutting && (await readTurns(this.server, this.id).catch(() => undefined));
+    return !!turns && this.settleCut(turns);
+  }
+
+  /** Shows the cut when it is done: Codex no longer has its turns. `turns`: those Codex has now. */
+  private settleCut(turns: Json[]): boolean {
+    const cut = this.cutting;
+    if (!cut || turns.some((turn) => turn.id === cut.cut[0])) return false;
+    this.cutting = undefined;
+    const tail = this.session.partsFrom(cut.id);
+    this.session.emit({ type: "rewind", id: randomUUID(), userMessageId: cut.id });
+    // The view drops all that is below the prompt. Codex keeps the end of the turn before, when that one still ran, and turns made since the cut.
+    const last = cut.kept.at(-1);
+    const end = tail.findIndex((p) => p.id === `turn:${last}` || p.id === `interrupted:${last}`);
+    const since = new Set(turns.filter((turn) => !cut.kept.includes(turn.id)).flatMap((turn) => [...promptsOf(turn), ...(turn.items ?? []).map((i: Json) => i.id)]));
+    const from = tail.findIndex((p) => since.has(p.id));
+    // The end of a turn is an event for a coordinator: not told twice.
+    this.emitAll(tail.filter((p, n) => p.type !== "turn_result" && p.type !== "turn_interrupted" && ((from >= 0 && n >= from) || (n < end && p.type !== "user_text"))));
+    if (from < 0) this.usageAfter(cut);
+    return true;
+  }
+
+  /** Of the last turn that has one; 0 when no turn that ran here has. */
+  private usageAfter({ kept }: Cut) {
+    const usage = kept.flatMap((turnId) => this.usages.get(turnId) ?? []).at(-1);
+    const max = usage?.max ?? [...this.usages.values()].at(-1)?.max;
+    if (max && (usage || kept.every((turnId) => this.past.has(turnId)))) this.showUsage(usage?.used ?? 0, max);
+  }
+
   /** Starts what waits in the queue. Not in a session that was closed meanwhile. */
   private wake() {
     if (!this.turn && this.session.currentState() === "idle") this.session.setState("idle");
   }
 
-  sync = async () => {};
+  /** Before a prompt: the turns another Codex made since, and what became of a cut without an answer. While this app-server holds the thread, no other one can write it. */
+  sync = async () => {
+    if (this.turn || this.rewinding || (this.loaded && !this.cutting)) return;
+    // A failure is told by the resume of the prompt.
+    const turns = await readTurns(this.server, this.id).catch(() => undefined);
+    if (!turns || this.turn || this.rewinding) return;
+    this.settleCut(turns);
+    if (!this.loaded) this.emitAll(this.mapper.history(turns));
+  };
 
   close = async () => {
     this.joining.clear();
@@ -1047,7 +1134,7 @@ class CodexSession implements EngineSession, ThreadHandler {
 }
 
 /** `createHeir` is set by the catalogue. */
-export type CodexEngine = Engine & { createHeir?: CreateHeir };
+export type CodexEngine = Engine & { /** `settings` is read when the new thread is there. */ createHeir?: (cwd: string, settings: () => SessionSettings) => Promise<Session | undefined> };
 
 export const createCodexEngine = (server: CodexServer): CodexEngine => {
   const engine: CodexEngine = {

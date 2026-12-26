@@ -83,9 +83,15 @@ const failureOf = (item: Json) => item.error?.message ?? item.error ?? "The call
 /** Items about a subagent: their row has the name other engines give it. */
 const SUBAGENT_ITEMS = new Set(["collabAgentToolCall", "subAgentActivity"]);
 
+const stamp = (turn: Json) => `${turn.id}:${turn.status}:${turn.items?.length}`;
+
 export class CodexMapper {
   /** Prompts sent here: their `user_text` is shown already. */
   readonly own = new Set<string>();
+  /** Turns that are shown and over: a later read of the thread leaves them out. */
+  readonly shown = new Set<string>();
+  /** The last turn as it was shown while Codex had stored no end of it. */
+  private open?: string;
   /** The running turn is a `/compact` of the user. */
   manualCompact = false;
   private readonly text = new Map<string, { type: "assistant_text" | "thinking"; parts: string[] }>();
@@ -119,15 +125,25 @@ export class CodexMapper {
     }
   }
 
-  /** The stored turns of a thread, with the part ids of the live run. */
+  /** The stored turns that are not shown as they are now. */
+  unseen(turns: Json[]): Json[] {
+    return turns.filter((turn) => !this.shown.has(turn.id) && this.open !== stamp(turn));
+  }
+
+  /** The stored turns of a thread that are not shown yet, with the part ids of the live run. */
   history(turns: Json[]): Part[] {
-    return turns.flatMap((turn): Part[] => {
+    return turns.flatMap((turn, n): Part[] => {
+      if (this.shown.has(turn.id)) return [];
+      // Codex stores no end of the last turn: another Codex still runs it, or was killed. Its parts come again with the next read.
+      const open = n === turns.length - 1 && (turn.status === "inProgress" || (turn.status === "interrupted" && turn.completedAt === null));
+      if (open) this.open = stamp(turn);
+      else this.shown.add(turn.id);
       // A compaction of Codex's own stands in the turn of a prompt.
       this.manualCompact = turn.items?.length === 1;
-      const parts = (turn.items ?? []).flatMap((item: Json) => this.item(item, true, turn.status !== "inProgress"));
+      const parts = (turn.items ?? []).flatMap((item: Json) => this.item(item, true, true));
       this.manualCompact = false;
       if (turn.status === "failed") parts.push({ type: "notice", id: `error:${turn.id}`, level: "warning", text: turn.error?.message ?? "The turn failed." });
-      if (turn.status === "interrupted") parts.push({ type: "turn_interrupted", id: `interrupted:${turn.id}` });
+      if (turn.status === "interrupted" && !open) parts.push({ type: "turn_interrupted", id: `interrupted:${turn.id}` });
       return parts;
     });
   }

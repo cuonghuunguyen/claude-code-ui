@@ -9,6 +9,7 @@
 // `thread/turns/list` gives the turns played so far; `thread/revert` cuts them. FAKE_CODEX_REVERT_ERROR: it fails with this message, after 300 ms.
 // A `turn/steer` during a turn is accepted; the recording's own one, when it has one, gives the rest (its message is read later). Without a running turn it is refused as by the real one.
 // FAKE_CODEX_STEER=late|closed: every `turn/steer` is refused because the turn ended; late: after `turn/completed`, closed: before it. Another value: refused with it as the message.
+// FAKE_CODEX_START_MS: how long each `thread/start` after the first one takes.
 // FAKE_CODEX_EFFORT: the configured `model_reasoning_effort` (default "high").
 import { appendFileSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -45,6 +46,7 @@ const isTurn = (m) => m.method === "turn/start" || m.method === "thread/shellCom
 /** The recording being played: its remaining lines, what it waits for and the ids to put in. */
 let play;
 let turns = 0;
+let threads = 0;
 /** Thread id → its turns. */
 const history = new Map();
 /** The folder of the last thread. */
@@ -180,7 +182,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const result = resultOf(method);
     const threadId = v7();
     cwd = params.cwd;
-    return send({ id, result: { ...result, cwd: params.cwd, thread: { ...result.thread, id: threadId, sessionId: threadId, cwd: params.cwd } } });
+    const answer = { id, result: { ...result, cwd: params.cwd, thread: { ...result.thread, id: threadId, sessionId: threadId, cwd: params.cwd } } };
+    if (threads++ && env.FAKE_CODEX_START_MS) return void setTimeout(send, Number(env.FAKE_CODEX_START_MS), answer);
+    return send(answer);
   }
   if (method === "thread/unsubscribe" || method === "turn/interrupt" || method === "thread/backgroundTerminals/clean") return send({ id, result: {} });
   // As the real one: the thread is unloaded, then deleted. Slow, and logged when done: a turn must wait for it.
