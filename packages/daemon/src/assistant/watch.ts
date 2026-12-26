@@ -150,13 +150,14 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     if (access.levelOf(s.cwd, assistant) !== "full") return;
     push(assistant, { sessionId: s.id, type, at: Date.now(), cwd: s.cwd, ...extra });
   }
-  const resultOf = (s: Session) => {
+  /** `end`: the end of the turn. */
+  const resultOf = (s: Session, end: string) => {
     let text = lastText.get(s.id);
     if (text === undefined) {
       // Watched mid-turn: the reply started before the watch. A turn without a reply has none, not the one of the turn before.
       for (const p of replay(s, true).values()) {
         if (p.type === "assistant_text") text = p.text;
-        else if (p.type === "user_text") text = undefined;
+        else if (p.type === "user_text" || ((p.type === "turn_result" || p.type === "turn_interrupted") && p.id !== end)) text = undefined;
       }
     }
     return cut(text ?? "", WATCH_LIMITS.result);
@@ -185,10 +186,10 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     if (p.type === "assistant_text" && !p.parentId) return void lastText.set(s.id, p.text);
     if (p.type === "user_text" && !p.parentId) return void lastText.delete(s.id);
     if (p.type === "turn_result") {
-      emit(s, assistant, "turn_end", { result: resultOf(s), ...(p.isError && { isError: true, ...failure(s) }) });
+      emit(s, assistant, "turn_end", { result: resultOf(s, p.id), ...(p.isError && { isError: true, ...failure(s) }) });
       lastText.delete(s.id);
     } else if (p.type === "turn_interrupted") {
-      emit(s, assistant, "turn_end", { result: resultOf(s), interrupted: true });
+      emit(s, assistant, "turn_end", { result: resultOf(s, p.id), interrupted: true });
       lastText.delete(s.id);
     } else if ((p.type === "question" && !p.detached) || p.type === "permission_request") {
       if (p.settled) return void seen.delete(`${s.id}\0${p.requestId}`);

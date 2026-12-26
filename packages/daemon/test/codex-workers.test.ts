@@ -455,14 +455,14 @@ describe("a Codex worker", () => {
     expect(await c.list()).toMatchObject({ live: false });
   });
 
-  it("that goes on by itself when its subagent ends gives a second turn_end with the new answer, and is closed only then", async () => {
+  it.each(["It ended.", ""])("that goes on by itself when its subagent ends gives a second turn_end with the new answer (%j), and is closed only then", async (reply) => {
     const own = (method: string, id: string, status: string) => note(method, { turn: { id, rootTurnId: TURN, status, items: [], error: null } });
     const text = (id: string, text: string) => note("item/completed", { item: { type: "agentMessage", id, text } });
     const lines = [
       ...childRuns, text("m1", "It runs."), own("turn/completed", TURN, "completed"),
       { method: "item/commandExecution/requestApproval", params: { threadId: child, itemId: "c1", command: "/bin/zsh -lc 'ls'" } },
       note("item/started", { item: { type: "subAgentActivity", id: "end", kind: "completed", agentThreadId: child } }), note("turn/completed", { threadId: child, turn: { id: "ct", status: "completed", items: [], error: null } }),
-      own("turn/started", "report", "inProgress"), text("m2", "It ended."), own("turn/completed", "report", "completed"),
+      own("turn/started", "report", "inProgress"), ...(reply ? [text("m2", reply)] : []), own("turn/completed", "report", "completed"),
     ];
     const d = await start({ orchestration: { closeFinished: true }, script: [script(lines, { open: true })] });
     const c = await claude(d);
@@ -475,7 +475,7 @@ describe("a Codex worker", () => {
     // A tab would keep it open.
     await d.request({ type: "session.unsubscribe", sessionId: w.sessionId });
     await d.respond(ask, "allow");
-    expect(await c.event()).toMatchObject({ type: "turn_end", result: "It ended.", closed: true });
+    expect(await c.event()).toMatchObject({ type: "turn_end", result: reply, closed: true });
     expect(d.sent("turn/interrupt")).toEqual([]);
     expect(await c.list()).toMatchObject({ state: "idle", live: false });
   });

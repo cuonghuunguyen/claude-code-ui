@@ -4,7 +4,7 @@ import { ASSISTANT_ORIGIN } from "@claude-ui/protocol";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { expect, it } from "vitest";
-import { boot, script } from "./codex-boot.ts";
+import { boot, script, TURN } from "./codex-boot.ts";
 
 type Daemon = Awaited<ReturnType<typeof boot>>;
 const OFF = "Codex is turned off in Settings › Engines. Only the user can turn it on.";
@@ -51,6 +51,27 @@ it("starts a Codex session with a model of Codex, reads it, sends to it and gets
   await a.call("session_send", { sessionId, text: "again" });
   expect(await event()).toMatchObject({ type: "turn_end", isError: true, result: "", error: "The model is overloaded." });
   expect((await a.call("session_read", { sessionId })).entries.slice(-2)).toEqual(["error: The model is overloaded.", "turn ended with an error"]);
+});
+
+it("the end of a turn without a reply that Codex started itself does not repeat the reply before", { tags: ["regression"] }, async () => {
+  const kid = "00000000-0000-7000-8000-0000000000c1";
+  const note = (method: string, params: object) => ({ notify: true as const, method, params });
+  const turn = (id: string, status: string) => ({ turn: { id, rootTurnId: TURN, status, items: [], error: null } });
+  const lines = [
+    note("item/completed", { item: { type: "subAgentActivity", id: "spawn", kind: "started", agentThreadId: kid, agentPath: "/root/reader", startedAtMs: 1 } }),
+    note("turn/started", { threadId: kid, ...turn("kt", "inProgress") }),
+    note("item/completed", { item: { type: "agentMessage", id: "m", text: "It runs." } }),
+    note("turn/completed", turn(TURN, "completed")),
+    note("turn/completed", { threadId: kid, ...turn("kt", "completed") }),
+    note("turn/started", turn("report", "inProgress")),
+    note("turn/completed", turn("report", "completed")),
+  ];
+  const d = await boot({ script: script(lines, { open: true }) });
+  const a = await assistant(d);
+  const { sessionId } = await a.call("session_start", { project: d.project, prompt: "go", engine: "codex", model: "mock-model" });
+  const results: string[] = [];
+  while (results.length < 2) results.push(...(await a.call("session_wait", { sessionIds: [sessionId], timeoutMs: 8000 })).events.map((e: { result: string }) => e.result));
+  expect(results).toEqual(["It runs.", ""]);
 });
 
 it("starts no Codex session while Codex is off and says so, also on the card; a switch acts on a running Assistant", async () => {

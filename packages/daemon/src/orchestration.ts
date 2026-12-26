@@ -346,7 +346,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
   const warming = new Set<string>();
   const waiters = new Set<Waiter>();
   /** Last main-thread reply text per session, for the turn_end result. */
-  const lastText = new Map<string, { id: string; text: string }>();
+  const lastText = new Map<string, { id: string; text: string; /** A turn ended with it: the next one can end without a reply. */ told?: true }>();
   const lastActivity = new Map<string, number>();
   /** Workers with a turn open (running, or waiting for input): since when. */
   const open = new Map<string, number>();
@@ -708,7 +708,11 @@ export function createOrchestration(deps: OrchestrationDeps) {
       open.delete(s.id);
       noStart.delete(s.id);
     }
+    let reply = lastText.get(s.id);
     if (p.type === "turn_result" || p.type === "turn_interrupted") {
+      // Kept for `closed_idle`.
+      if (reply?.told) reply = undefined;
+      else if (reply) reply.told = true;
       lastTurnEnd.set(s.id, Date.now());
       // A keep-warm turn is the daemon's own: no turn_end for the parent, no auto-close, no renotice.
       if (warming.delete(s.id)) return;
@@ -751,8 +755,8 @@ export function createOrchestration(deps: OrchestrationDeps) {
     }
     const e: WorkerEvent = { name: l.name, sessionId: s.id, type, at: Date.now() };
     if (p.type === "turn_result" || p.type === "turn_interrupted") {
-      const t = lastText.get(s.id);
-      e.result = cut(t?.text ?? "", MAX_TEXT, t && readMore(l.name, t.id));
+      if (reply) e.result = cut(reply.text, MAX_TEXT, readMore(l.name, reply.id));
+      else e.result = "";
       if (p.type === "turn_result") {
         e.isError = p.isError;
         const why = p.isError ? turnError(s) : undefined;

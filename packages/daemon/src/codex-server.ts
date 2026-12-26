@@ -18,8 +18,8 @@ export class CodexError extends Error {
 }
 
 const TIMEOUT_MS = 20_000;
-/** They only stop something: a process that still runs takes them also while Codex is off (another daemon on the same config folder turned it off). */
-const STOPS = new Set(["turn/interrupt", "thread/backgroundTerminals/list", "thread/backgroundTerminals/clean", "thread/backgroundTerminals/terminate"]);
+/** They only stop something, or tell the model that something was stopped: a process that still runs takes them also while Codex is off (another daemon on the same config folder turned it off). */
+const STOPS = new Set(["turn/interrupt", "thread/backgroundTerminals/list", "thread/backgroundTerminals/clean", "thread/backgroundTerminals/terminate", "thread/inject_items"]);
 /** A stop: end of stdin, then SIGTERM after this, then SIGKILL after this again. */
 const KILL_AFTER_MS = 2000;
 const STDERR_KEPT = 2048;

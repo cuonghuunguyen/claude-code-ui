@@ -1122,7 +1122,11 @@ describe("Codex reports a turn late", () => {
       /** Codex takes the mode it was told: `RULES_MS` after its answer it is asked again. */
       const taken = async () => {
         s.of("thread/settings/update").at(-1)!.resolve({});
-        await vi.advanceTimersByTimeAsync(500);
+        // The second request proves the more the later it is asked: a turn of the old mode can be told some ms after the first answer.
+        const asked = s.of("thread/settings/update").length;
+        await vi.advanceTimersByTimeAsync(499);
+        expect(s.of("thread/settings/update")).toHaveLength(asked);
+        await vi.advanceTimersByTimeAsync(1);
         s.of("thread/settings/update").at(-1)!.resolve({});
         await s.flush();
       };
@@ -1331,7 +1335,115 @@ describe("Codex reports a turn late", () => {
       expect([s.session.currentState(), s.interrupted()]).toEqual(["idle", []]);
     });
 
+    it("a ! command that joined one which was stopped at its start, or was over by then, ends with it", { tags: ["regression"] }, async () => {
+      const shell = (s: Stub, method: string, turnId = "r1") => s.raw(method, { turnId, item: { type: "commandExecution", id: "cmd", command: "ls", source: "userShell", ...(method === "item/completed" && { status: "completed", exitCode: 0 }) } });
+      for (const how of ["mode", "stop"]) {
+        const s = await later();
+        if (how === "mode") {
+          void s.session.setPermissionMode("default");
+          await s.settleChild();
+        }
+        s.session.bash("ls");
+        await s.flush();
+        if (how === "stop") void s.session.interrupt();
+        s.report("r1");
+        s.of("thread/shellCommand")[0]!.resolve({});
+        shell(s, "item/started");
+        s.notify("turn/completed", "r1", "interrupted");
+        expect([how, s.results(), s.session.currentState(), s.interrupted().at(-1)]).toEqual([how, ["turn:t1", "interrupted:r1"], "idle", "r1"]);
+        const told = s.notices();
+        expect(told.at(-1)).toBe(how === "mode" ? "Your command ran in that turn and ended with it. Check what it did before you run it again." : undefined);
+        // No late word about a Stop that Codex did confirm.
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(s.notices()).toEqual(told);
+      }
+      const s = await later();
+      s.session.bash("ls");
+      await s.flush();
+      s.ends("r1");
+      s.notify("turn/completed", "r1", "completed");
+      expect(s.session.currentState()).toBe("running");
+      shell(s, "item/started");
+      expect(s.states().at(-1)).toBe("working");
+      shell(s, "item/completed");
+      expect(s.states().at(-1)).toBe("idle");
+    });
+
+    it("two of them before Codex answers a prompt: each turn ends, whichever the prompt joined", { tags: ["regression"] }, async () => {
+      for (const at of ["r1", "r2", "t2"]) {
+        const s = await later();
+        s.session.prompt("second");
+        await s.flush();
+        s.ends("r1");
+        s.notify("turn/completed", "r1", "completed");
+        s.report("r2");
+        s.of("turn/start")[1]!.resolve({ turn: { id: at } });
+        await s.flush();
+        s.notify("turn/completed", "r2", "completed");
+        if (at === "t2") s.notify("turn/started", "t2"), s.notify("turn/completed", "t2", "completed");
+        expect([at, s.results(), s.session.currentState(), s.notices()]).toEqual([at, ["turn:t1", "turn:r1", "turn:r2", ...(at === "t2" ? ["turn:t2"] : [])], "idle", []]);
+      }
+    });
+
+    it("a prompt that joined one which was stopped at its start is told so, also when the next one already runs", { tags: ["regression"] }, async () => {
+      const s = await later();
+      void s.session.setPermissionMode("default");
+      await s.settleChild();
+      s.session.prompt("second");
+      await vi.advanceTimersByTimeAsync(3_000);
+      s.report("r1");
+      s.notify("turn/completed", "r1", "interrupted");
+      // Codex took the narrower mode meanwhile.
+      await s.taken();
+      void s.session.setPermissionMode("bypassPermissions");
+      s.report("r2");
+      s.of("turn/start")[1]!.resolve({ turn: { id: "r1" } });
+      await s.flush();
+      s.notify("turn/completed", "r2", "completed");
+      expect([s.session.currentState(), s.notices().at(-1)]).toEqual(["idle", "Your prompt joined that turn. Send it again."]);
+    });
+
+    it("a session that closes while a prompt waits for it interrupts the turn of the prompt too", { tags: ["regression"] }, async () => {
+      const s = await later();
+      s.session.prompt("second");
+      await s.flush();
+      s.ends("r1");
+      void s.session.close();
+      await s.flush();
+      s.of("turn/start")[1]!.resolve({ turn: { id: "t2" } });
+      await s.flush();
+      expect(s.interrupted()).toEqual(["r1", "t2"]);
+    });
+
+    it("during a rewind it is stopped, and the notice blames no permission mode", { tags: ["regression"] }, async () => {
+      const s = await later();
+      s.ends();
+      await vi.advanceTimersByTimeAsync(1_100);
+      void s.session.rewind(s.parts.find((p) => p.type === "user_text").id, "conversation").catch(() => {});
+      s.report("r1");
+      expect(s.interrupted()).toEqual(["r1"]);
+      expect(s.notices()).toEqual(["Codex started a turn for the result of a subagent during the rewind. It was stopped. The model reads the result with your next prompt."]);
+    });
+
+    it("runs again after a wider mode that Codex refused was taken back", { tags: ["regression"] }, async () => {
+      const s = await later("default");
+      void s.session.setPermissionMode("bypassPermissions");
+      await s.flush();
+      s.of("thread/settings/update")[0]!.reject(new Error("timeout"));
+      await s.flush();
+      void s.session.setPermissionMode("default");
+      await s.flush();
+      expect(s.updates()).toHaveLength(2);
+      await s.taken();
+      s.ends("r1");
+      expect([s.interrupted(), s.session.currentState()]).toEqual([[], "running"]);
+    });
+
     it("the session stays at work when a subagent ends just before the turn and Codex tells that only after it", async () => {
+      // Without a turn: Codex tells the end on the thread of the subagent first.
+      const idle = await later();
+      idle.raw("turn/completed", { turn: { id: "child-turn", status: "completed" } }, CHILD);
+      expect([idle.states().at(-1), idle.session.releaseQuery()]).toEqual(["working", false]);
       const s = await later();
       await begin(s, "t2", "second");
       s.raw("turn/completed", { turn: { id: "child-turn", status: "completed" } }, CHILD);

@@ -264,14 +264,21 @@ describe("a turn that Codex starts for the end of a background subagent", { tags
   });
 });
 
-it("another daemon turned Codex off while a turn runs here: Stop still ends it", { tags: ["regression"] }, async () => {
-  const d = await boot({ codex: "switch", ...ON, script: script([], { open: true }) });
+it("another daemon turned Codex off while a turn runs here: Stop still ends it, its command and its subagents, and Stop agent tells the parent", { tags: ["regression"] }, async () => {
+  const item = (method: string, item: object): Line => ({ notify: true, method, params: { item } });
+  const kid = (threadId: string) => [item("item/completed", { type: "subAgentActivity", id: threadId, kind: "started", agentThreadId: threadId, agentPath: "/root/reader", startedAtMs: 1 }), { notify: true, method: "turn/started", params: { threadId, turn: { id: `turn-${threadId}`, rootTurnId: TURN } } } as Line];
+  const lines = [...kid("kid"), item("item/started", { type: "commandExecution", id: "c1", status: "inProgress", source: "unifiedExecStartup", command: "/bin/zsh -lc 'sleep 60'" })];
+  const d = await boot({ codex: "switch", ...ON, script: script(lines, { open: true }) });
   const id = await d.session();
   await d.prompt(id);
-  await until(() => d.sent("turn/start").length === 1);
+  await until(() => d.parts(id).some((p) => p.type === "tool_call" && p.status === "running"));
   d.appSettings.set({ codex: { enabled: false } });
+  await d.request({ type: "session.stopSubagent", sessionId: id, subagentId: "kid" });
+  expect(d.sent("thread/inject_items")).toMatchObject([{ threadId: id }]);
   await d.request({ type: "session.interrupt", sessionId: id });
   await until(() => d.state(id) === "idle");
-  expect(d.sent("turn/interrupt")).toHaveLength(1);
+  expect(d.sent("turn/interrupt").map((p) => p.threadId)).toEqual(["kid", id]);
+  await until(() => d.sent("thread/backgroundTerminals/clean").some((p) => p.threadId === id));
   expect(d.parts(id).filter((p) => p.type === "notice")).toEqual([]);
+  expect(d.servers()).toHaveLength(1);
 });
