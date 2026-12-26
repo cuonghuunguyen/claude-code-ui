@@ -164,6 +164,8 @@ type Child = Runner & {
   reports?: true;
   /** The mode of the turn that spawned it is known: no other one is guessed for its first turn. */
   spawned?: true;
+  /** The turn whose end Codex told on the own thread before it told it here. */
+  mailed?: string;
   /** Its turns that were seen here. */
   readonly seen: Set<string>;
   /** All its turns that Codex had at the last read; null: they could not be read. */
@@ -288,7 +290,7 @@ class CodexSession implements EngineSession, ThreadHandler {
   private readonly past = new Map<string, Past>();
   /** The turn Codex runs, by its own messages. */
   private codexTurn?: string;
-  /** Sent while Codex started `turn` itself: it joined that one (its answer tells), or runs after it. */
+  /** Sent while Codex started `turn` itself: it joined that one (the answer tells, or the item of a `!` command), or runs after it. */
   private next?: Turn;
   /** The modes whose rules a turn can have that Codex starts itself. More than one while Codex takes new ones; none: not known. */
   private given = new Set<PermissionMode>();
@@ -589,8 +591,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     }
     this.turn = { id, root, mode, sent: true, at: Date.now(), usage: { ...NO_USAGE } };
     if (own?.id === id) this.turn.message = own.message;
-    // A command of the user runs inside it.
-    else if (own?.sent) this.next = own.bash ? undefined : own;
+    else if (own?.sent) this.next = own;
     // Not sent yet: a prompt joins it.
     else if (own?.message) this.wait(own.message);
     else if (own) this.notice(`busy:${id}`, BUSY);
@@ -602,7 +603,7 @@ class CodexSession implements EngineSession, ThreadHandler {
 
   /** The turn that Codex started itself ends here once it is known whether `next` joined it. */
   private settleOver() {
-    if (this.turn?.over && (!this.next || this.next.id || this.next.compact)) this.complete(this.turn, this.turn.over);
+    if (this.turn?.over && (!this.next?.message || this.next.id)) this.complete(this.turn, this.turn.over);
   }
 
   /** Codex has the rules of `turn` when it answered `turn/start` and also began that turn: an answer alone can name one that it started itself, with older rules. */
@@ -615,6 +616,8 @@ class CodexSession implements EngineSession, ThreadHandler {
   /** The end of a background subagent on the own thread: does the running turn still read it? If not, Codex starts a turn for it. */
   private readMail(method: string, item?: Json) {
     if (method === "item/started" && item?.type === "subAgentActivity" && item.kind === "completed") {
+      const child = this.children.get(item.agentThreadId);
+      if (child) child.mailed = child.turnId;
       this.owed.delete(item.agentThreadId);
       this.mail = 1;
       if (!this.turn) this.expect();
@@ -898,6 +901,7 @@ class CodexSession implements EngineSession, ThreadHandler {
           // The prompt before, in the turn that this one took for its own: Codex started it late.
           if (turn?.sent && !turn.stopped && this.last?.message && p.item.clientId === this.last.message.id) void this.joinedOld(turn);
         }
+        if (this.next?.bash && p.item?.source === "userShell" && p.turnId === turn?.id) this.next = undefined;
         if (method === "item/completed" && p.item?.type === "dynamicToolCall") void this.tools.end(p.item.id);
         const working = this.working();
         this.readMail(method, p.item);
@@ -941,8 +945,8 @@ class CodexSession implements EngineSession, ThreadHandler {
       case "turn/completed":
         child.turnId = undefined;
         child.over = { id: p.turn.id, status: p.turn.status };
-        // Codex tells it on the own thread a little later, also after the end of the running turn.
-        if (child.reports && p.turn.status !== "interrupted") {
+        // Codex tells it on the own thread just before or after this, also after the end of the running turn.
+        if (child.reports && p.turn.status !== "interrupted" && child.mailed !== p.turn.id) {
           this.owed.add(threadId);
           if (!this.turn) this.expect();
         }

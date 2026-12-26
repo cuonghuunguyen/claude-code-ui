@@ -1178,11 +1178,13 @@ describe("Codex reports a turn late", () => {
 
     it("a subagent that ends during a turn keeps the session at work after it only when the model did not read that", async () => {
       const usage = { turnId: "t2", tokenUsage: { last: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, totalTokens: 2 } } };
-      for (const read of [true, false]) {
+      for (const [read, first] of [[true, "end"], [true, "mail"], [false, "end"]] as const) {
         const s = await later();
         await begin(s, "t2", "second");
         s.raw("item/started", { turnId: "t2", item: { type: "reasoning", id: "think" } });
-        s.ends();
+        // Codex tells both in either order.
+        if (first === "end") s.ends();
+        else s.mail(), s.raw("turn/completed", { turn: { id: "child-turn", status: "completed" } }, CHILD);
         s.raw("item/started", { turnId: "t2", item: { type: "agentMessage", id: "m", text: "" } });
         s.raw("thread/tokenUsage/updated", usage);
         // The next request to the model has it.
@@ -1308,6 +1310,7 @@ describe("Codex reports a turn late", () => {
         await s.flush();
         s.ends("r1");
         s.of("thread/shellCommand")[0]!.resolve({});
+        s.raw("item/started", { turnId: "r1", item: { type: "commandExecution", id: "cmd", command: "ls", source: "userShell" } });
         await s.flush();
         expect(s.session.currentState()).toBe("running");
         if (stop) void s.session.interrupt();
@@ -1315,6 +1318,16 @@ describe("Codex reports a turn late", () => {
         s.notify("turn/completed", "r1", stop ? "interrupted" : "completed");
         expect([s.results().at(-1), s.session.currentState(), s.notices()]).toEqual([stop ? "interrupted:r1" : "turn:r1", "idle", []]);
       }
+      // That turn ended first: the command runs in a turn of its own.
+      const s = await later();
+      s.session.bash("ls");
+      await s.flush();
+      s.ends("r1");
+      s.notify("turn/completed", "r1", "completed");
+      expect([s.results().at(-1), s.session.currentState()]).toEqual(["turn:r1", "running"]);
+      s.notify("turn/started", "cmd");
+      s.notify("turn/completed", "cmd", "completed");
+      expect([s.session.currentState(), s.interrupted()]).toEqual(["idle", []]);
     });
 
     it("the session stays at work when a subagent ends just before the turn and Codex tells that only after it", async () => {
@@ -1360,6 +1373,16 @@ describe("Codex reports a turn late", () => {
       expect(s.interrupted()).toEqual(["child-turn", "r1"]);
       expect(s.notices().slice(-2)).toEqual([REFUSED, "Your prompt joined that turn. Send it again."]);
       expect([s.results().at(-1), s.session.currentState()]).toEqual(["interrupted:r1", "running"]);
+
+      // That turn is over when the answer names it.
+      s = await narrowed();
+      s.session.prompt("second");
+      await vi.advanceTimersByTimeAsync(3_000);
+      s.report("r1");
+      s.notify("turn/completed", "r1", "interrupted");
+      s.of("turn/start")[1]!.resolve({ turn: { id: "r1" } });
+      await s.flush();
+      expect([s.results().at(-1), s.session.currentState()]).toEqual(["interrupted:r1", "idle"]);
 
       // The answer names that turn before Codex began it.
       s = await narrowed();
