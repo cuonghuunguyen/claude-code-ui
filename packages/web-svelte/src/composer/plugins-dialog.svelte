@@ -12,6 +12,7 @@
     Engine,
     InstalledPlugin,
     MarketplaceInfo,
+    MarketplaceWriteResult,
     McpListResult,
     McpServerInfo,
     PluginsListResult,
@@ -68,6 +69,10 @@
   let loadError = $state<string>();
   let installed = $state.raw<InstalledPlugin[]>([]);
   let available = $state.raw<AvailablePlugin[]>([]);
+  /** The user asked for what can be installed (`pluginListUpdates`). */
+  let browsing = $state(false);
+  let errors = $state.raw<NonNullable<PluginsListResult["errors"]>>([]);
+  let off = $state<string>();
   let marketplaces = $state.raw<MarketplaceInfo[]>([]);
   let servers = $state.raw<McpServerInfo[]>([]);
   let refreshing = $state(false);
@@ -83,6 +88,7 @@
   let source = $state("");
   let adding = $state(false);
   let removing = $state<string>();
+  let updatingMarketplace = $state<string>();
   let confirmRemove = $state<string>();
   /** A global plugin of an Engine with its own dialog (OpenCode): its removal cannot be undone here (install writes the project), so it asks first. */
   let confirmUninstall = $state.raw<InstalledPlugin>();
@@ -94,6 +100,19 @@
   /** A save of another project or Engine never marks a row here. */
   const keyOf = (p: InstalledPlugin) => `${engine ?? ""}\0${cwd}\0${rowId(p)}`;
   const gaps = $derived(config?.gaps ?? {});
+  /** No catalogue (OpenCode): the user types a package or a path. */
+  const typed = $derived(!!gaps.pluginCatalog);
+  const scopes = $derived(config ? INSTALL_SCOPES.filter((s) => config.pluginRemoveScopes?.includes(s.scope)) : INSTALL_SCOPES);
+  const marketKey = (m: MarketplaceInfo) => `${m.name}\0${m.path ?? ""}`;
+  /** Names the plugins that go, at most five. */
+  const removeQuestion = ({ name, uninstalls }: MarketplaceInfo) => {
+    if (!uninstalls) return t("session.pluginsDialog.removeConfirm", { name });
+    if (!uninstalls.length) return t("session.pluginsDialog.removeNone", { name });
+    const plugins = uninstalls.slice(0, 5).join(", ");
+    return uninstalls.length > 5 ? t("session.pluginsDialog.removeMany", { name, plugins, count: uninstalls.length - 5 }) : t("session.pluginsDialog.removeNamed", { name, plugins });
+  };
+  /** Rows of the available list of an Engine with its own dialog: a marketplace can have thousands, and the search finds the others. */
+  const ROWS_MAX = 200;
 
   let sent = 0;
   /** Lists plugins and marketplaces (one CLI call each) and the MCP status for the chips; a newer answer wins. */
@@ -102,11 +121,13 @@
     // The chips need the servers of Claude plugins; an Engine with its own dialog lists none.
     const mcp = config ? Promise.resolve(undefined) : request<McpListResult>({ type: "mcp.list", cwd, ...(sessionId && { sessionId }) }).catch(() => undefined);
     try {
-      const r = await request<PluginsListResult>({ type: "plugins.list", cwd, ...eng });
+      const r = await request<PluginsListResult>({ type: "plugins.list", cwd, ...eng, ...(browsing && { available: true }) });
       if (n !== sent) return;
       installed = r.installed;
       for (const p of r.installed) saves.seen(keyOf(p), p.enabled);
       available = r.available;
+      errors = r.errors ?? [];
+      off = r.off;
       marketplaces = r.marketplaces;
       loadError = undefined;
     } catch (e) {
@@ -133,6 +154,9 @@
       loading = true;
       installed = [];
       available = [];
+      browsing = false;
+      errors = [];
+      off = undefined;
       marketplaces = [];
       search = "";
       picking = undefined;
@@ -155,6 +179,12 @@
     });
   });
 
+  /** The Install button can be far below the error. */
+  let errorLine = $state<HTMLElement>();
+  $effect(() => {
+    if (error && config && !typed) errorLine?.scrollIntoView?.({ block: "nearest" });
+  });
+
   const clear = () => ((error = undefined), (notice = undefined));
   const afterReload = (reload?: ReloadResult) => {
     if (reload?.failed.length) failedReload = reload.failed;
@@ -167,6 +197,7 @@
       const r = await request<PluginWriteResult>(msg);
       afterReload(r.reload);
       if (r.applied === false) notice = t("session.pluginsDialog.savedLater");
+      if (r.notice) notice = r.notice;
       done = true;
     } catch (e) {
       error = (e as Error).message;
@@ -190,7 +221,7 @@
     picking = undefined;
     installing = p.pluginId;
     try {
-      await write({ type: "plugins.install", cwd, ...eng, pluginId: p.pluginId, scope: scope as never });
+      await write({ type: "plugins.install", cwd, ...eng, pluginId: p.pluginId, scope: scope as never, ...(p.handle && { handle: p.handle }) });
     } finally {
       installing = undefined;
     }
@@ -301,8 +332,9 @@
     clear();
     adding = true;
     try {
-      await request({ type: "marketplace.add", cwd, source: s });
+      const r = await request<MarketplaceWriteResult>({ type: "marketplace.add", cwd, ...eng, source: s });
       source = "";
+      notice = r?.notice;
       await refresh();
     } catch (e) {
       error = t("session.pluginsDialog.addFailed", { error: (e as Error).message });
@@ -314,16 +346,18 @@
     if (removing) return;
     confirmRemove = undefined;
     removing = name;
-    await write({ type: "marketplace.remove", cwd, name });
+    await write({ type: "marketplace.remove", cwd, ...eng, name });
     removing = undefined;
   }
   const refreshMarketplace = async (name: string) => {
     clear();
+    updatingMarketplace = name;
     try {
-      await request({ type: "marketplace.update", cwd, name });
+      notice = (await request<MarketplaceWriteResult>({ type: "marketplace.update", cwd, ...eng, name }))?.notice;
     } catch (e) {
       error = (e as Error).message;
     }
+    updatingMarketplace = undefined;
     await refresh();
   };
 
@@ -359,7 +393,7 @@
       {installing ? t("session.pluginsDialog.installing", { name: installing }) : typing ? t("session.pluginsDialog.installing", { name: spec.trim() }) : t("session.pluginsDialog.updating", { name: updating! })}
     </p>
   {/if}
-  {#if error}<Banner kind="error">{error}</Banner>{/if}
+  {#if error}<div class="flex flex-col" bind:this={errorLine}><Banner kind="error">{error}</Banner></div>{/if}
   {#if notice}<Banner kind="success">{notice}</Banner>{/if}
 {/snippet}
 
@@ -370,11 +404,13 @@
     {@render status(t("session.pluginsDialog.addingMarketplace"))}
   {:else if loadError}
     <Banner kind="error">{t("session.pluginsDialog.loadFailed", { error: loadError })}</Banner>
+  {:else if off}
+    <Banner kind="warning">{off}</Banner>
   {:else if !config && !installed.length && !shown.length && !search}
     {@render status(t("session.pluginsDialog.none"))}
   {:else}
     {@render lines()}
-    {#if config}
+    {#if typed}
       <div class="flex flex-col gap-1.5">
         <div class="flex gap-2">
           <input
@@ -398,8 +434,8 @@
         <p class="text-muted-foreground text-xs leading-4">{t("session.pluginsDialog.specHint")}</p>
       </div>
     {/if}
-    {#if config && !installed.length}{@render status(t("session.pluginsDialog.noneOpenCode"))}{/if}
-    {#if !config}
+    {#if typed && !installed.length}{@render status(t("session.pluginsDialog.noneOpenCode"))}{/if}
+    {#if !typed && (browsing || !config?.pluginListUpdates)}
       <label class="relative flex items-center">
         <SearchIcon class="pointer-events-none absolute left-3 size-4 text-faint" aria-hidden="true" />
         <input
@@ -429,7 +465,7 @@
                 {#if !gaps.pluginStatus}<span aria-hidden="true" class={cn("size-2 shrink-0 rounded-full", p.enabled ? "bg-success" : "bg-faint/50")} data-testid="plugin-dot"></span>{/if}
                 <span class="min-w-0 [overflow-wrap:anywhere]">{p.id}</span>
               </div>
-              {#if p.description}<p class="text-muted-foreground text-xs leading-4">{p.description}</p>{/if}
+              {#if p.description}<p class="text-muted-foreground text-xs leading-4 [overflow-wrap:anywhere]">{p.description}</p>{/if}
               {#if p.mcpServers?.length}
                 <div class="flex flex-wrap gap-1">
                   {#each p.mcpServers as s (s)}
@@ -462,7 +498,7 @@
                   label={pend === "uninstalling" ? t("session.pluginsDialog.uninstalling") : t("session.pluginsDialog.uninstallLabel", { name: p.id })}
                   title={pend === "uninstalling" ? t("session.pluginsDialog.uninstalling") : t("session.pluginsDialog.uninstall")}
                   disabled={working || !!pend || saving || otherSaving}
-                  onClick={() => (config && p.scope === "user" ? (confirmUninstall = p) : void uninstall(p))}
+                  onClick={() => (typed && p.scope === "user" ? (confirmUninstall = p) : void uninstall(p))}
                 >
                   <Trash2Icon />
                 </IconButton>
@@ -474,33 +510,43 @@
         {/each}
       </Section>
     {/if}
-    {#if refreshing && !available.length}{@render status(t("session.pluginsDialog.loadingAvailable"))}{/if}
+    {#if !typed && config?.pluginListUpdates && !browsing}
+      <div class="flex flex-col items-start gap-1.5">
+        <Button variant="secondary" class="max-md:h-11" disabled={working} onclick={() => ((browsing = true), void refresh())} data-testid="plugins-browse">{t("session.pluginsDialog.browse")}</Button>
+        <p class="text-muted-foreground text-xs leading-4">{config.pluginListUpdates}</p>
+      </div>
+    {/if}
+    {#if config && !typed && gaps.pluginUpdate && installed.length > 0}<p class="text-muted-foreground text-xs leading-4" data-testid="plugins-gaps">{gaps.pluginUpdate}</p>{/if}
+    {#if refreshing && !available.length && (browsing || !config?.pluginListUpdates)}{@render status(t("session.pluginsDialog.loadingAvailable"))}{/if}
     {#if shown.length > 0}
       <Section title={t("session.pluginsDialog.available")}>
-        {#each shown as p (p.pluginId)}
+        {#each config ? shown.slice(0, ROWS_MAX) : shown as p (p.pluginId)}
           <li class="flex min-h-11 flex-wrap items-start gap-3 rounded-md px-3 py-2 hover:bg-secondary/50" data-testid="plugin-available">
             <div class="flex min-w-0 flex-1 flex-col gap-1">
               <div class="flex flex-wrap items-baseline gap-x-2">
                 <span class="min-w-0 font-medium text-[13px] [overflow-wrap:anywhere]">{p.name}</span>
                 {#if p.installCount > 0}<span class="text-muted-foreground text-xs">{t("session.pluginsDialog.installs", { n: (loc.locale, formatInstalls(p.installCount)) })}</span>{/if}
               </div>
-              {#if p.description}<p class="text-muted-foreground text-xs leading-4">{p.description}</p>{/if}
-              <p class="flex items-center gap-1 text-muted-foreground text-xs">
-                {t("session.pluginsDialog.from", { name: p.marketplaceName })}
+              {#if p.description}<p class="text-muted-foreground text-xs leading-4 [overflow-wrap:anywhere]">{p.description}</p>{/if}
+              <p class={cn("flex items-center gap-1 text-muted-foreground text-xs", p.marketplaceSource && "flex-wrap gap-y-0")}>
+                <span class="min-w-0 [overflow-wrap:anywhere]">{t("session.pluginsDialog.from", { name: p.marketplaceName })}</span>{#if p.marketplaceSource}<span class="min-w-0 break-all" data-testid="plugin-marketplace">({p.marketplaceSource})</span>{/if}
                 {#if p.official}<Official />{/if}
               </p>
-              {#if p.sourceUrl}
+              {#if p.sourceUrl || p.source}
                 <p class="min-w-0 break-all text-muted-foreground text-xs">
                   {t("session.pluginsDialog.source")}{" "}
-                  <a href={p.sourceUrl} target="_blank" rel="noopener noreferrer" class="underline-offset-4 hover:text-foreground hover:underline">
-                    {p.sourceUrl}
-                  </a>
+                  {#if p.sourceUrl}
+                    <a href={p.sourceUrl} target="_blank" rel="noopener noreferrer" class="underline-offset-4 hover:text-foreground hover:underline">
+                      {p.sourceUrl}
+                    </a>
+                  {/if}
+                  {p.source}
                 </p>
               {/if}
               {#if picking === p.pluginId}
                 <div class="mt-1 flex flex-col gap-1.5" data-testid="plugin-scopes">
-                  <p class="rounded-md bg-warning/10 px-3 py-2 text-xs leading-4">{(loc.locale, trustWarning())}</p>
-                  {#each INSTALL_SCOPES as s (s.scope)}
+                  <p class="rounded-md bg-warning/10 px-3 py-2 text-xs leading-4">{(loc.locale, config ? t("session.pluginsDialog.trust") : trustWarning())}</p>
+                  {#each scopes as s (s.scope)}
                     <button
                       type="button"
                       onclick={() => void install(p, s.scope)}
@@ -524,8 +570,19 @@
           </li>
         {/each}
       </Section>
+      {#if config && shown.length > ROWS_MAX}<p class="px-3 text-muted-foreground text-xs leading-4" data-testid="plugins-more">{t("session.pluginsDialog.more", { shown: ROWS_MAX, total: shown.length })}</p>{/if}
     {/if}
     {#if search && !shown.length}{@render status(t("session.pluginsDialog.noMatch"))}{/if}
+    {#if browsing && !refreshing && !available.length}{@render status(t("session.pluginsDialog.nothingToInstall"))}{/if}
+    {@render unreadable()}
+  {/if}
+{/snippet}
+
+{#snippet unreadable()}
+  {#if errors.length}
+    <ul class="flex flex-col gap-1 text-[13px] text-muted-foreground" data-testid="plugins-errors">
+      {#each errors as e (e.path)}<li class="[overflow-wrap:anywhere]"><span class="font-mono">{e.path}</span>: {e.message}</li>{/each}
+    </ul>
   {/if}
 {/snippet}
 
@@ -536,6 +593,8 @@
     <Banner kind="error">{t("session.pluginsDialog.marketplacesFailed", { error: loadError })}</Banner>
   {:else}
     {#if error}<Banner kind="error">{error}</Banner>{/if}
+    {#if notice}<Banner kind="success">{notice}</Banner>{/if}
+    {#if updatingMarketplace && config}<p role="status" class="text-muted-foreground text-sm">{t("session.pluginsDialog.updating", { name: updatingMarketplace })}</p>{/if}
     <div class="flex gap-2">
       <input
         type="text"
@@ -556,12 +615,12 @@
       {@render status(t("session.pluginsDialog.noMarketplaces"))}
     {:else}
       <ul class="flex flex-col gap-px">
-        {#each marketplaces as m (m.name)}
+        {#each marketplaces as m, i (config ? i : marketKey(m))}
           {@const link = marketplaceLink(m)}
           <li class="flex min-h-11 flex-wrap items-center gap-3 rounded-md px-3 py-2 hover:bg-secondary/50" data-testid="marketplace-row">
             <div class="flex min-w-0 flex-1 flex-col gap-0.5">
               <span class="flex items-center gap-1 font-medium text-[13px]">
-                {m.name}
+                <span class="min-w-0 [overflow-wrap:anywhere]">{m.name}</span>
                 {#if m.official}<Official />{/if}
               </span>
               <span class="min-w-0 break-all text-muted-foreground text-xs">
@@ -573,19 +632,22 @@
                   {(loc.locale, marketplaceText(m))}
                 {/if}
               </span>
+              {#if m.removeGap}<span class="text-muted-foreground text-xs leading-4">{m.removeGap}</span>{/if}
             </div>
             <div class="flex shrink-0 items-center gap-1">
-              <IconButton label={t("session.pluginsDialog.refreshMarketplace")} onClick={() => void refreshMarketplace(m.name)}>
-                <RefreshCwIcon />
-              </IconButton>
-              <IconButton label={removing === m.name ? t("session.pluginsDialog.removing") : t("session.pluginsDialog.removeMarketplace")} disabled={!!removing} onClick={() => (confirmRemove = m.name)}>
+              {#if m.updatable !== false}
+                <IconButton label={config ? t("session.pluginsDialog.updateMarketplace") : t("session.pluginsDialog.refreshMarketplace")} disabled={!!config && !!updatingMarketplace} onClick={() => void refreshMarketplace(m.name)}>
+                  <RefreshCwIcon />
+                </IconButton>
+              {/if}
+              {#if !m.removeGap}<IconButton label={removing === m.name ? t("session.pluginsDialog.removing") : t("session.pluginsDialog.removeMarketplace")} disabled={!!removing || (!!config && (working || !!updatingMarketplace))} onClick={() => (confirmRemove = m.name)}>
                 <Trash2Icon />
-              </IconButton>
+              </IconButton>{/if}
             </div>
             <!-- Removing a marketplace uninstalls its plugins, so it asks first. -->
-            {#if confirmRemove === m.name}
+            {#if confirmRemove === m.name && !m.removeGap}
               <div class="flex w-full flex-wrap items-center gap-2" data-testid="marketplace-remove-confirm">
-                <span class="text-sm">{t("session.pluginsDialog.removeConfirm", { name: m.name })}</span>
+                <span class="min-w-0 text-sm [overflow-wrap:anywhere]">{(loc.locale, removeQuestion(m))}</span>
                 <Button variant="destructive" class="max-md:h-11" {@attach focusOnMount} onclick={() => void removeMarketplace(m.name)}>
                   {t("session.pluginsDialog.remove")}
                 </Button>
@@ -598,6 +660,7 @@
         {/each}
       </ul>
     {/if}
+    {@render unreadable()}
   {/if}
 {/snippet}
 

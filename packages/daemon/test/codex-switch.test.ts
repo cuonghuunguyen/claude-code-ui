@@ -1,9 +1,11 @@
 // @module-tag user-visible
 // @module-tag slow
 // The switch of Codex (Settings `codex.enabled`, docs/spec.md "Codex engine"): off costs nothing, acts without a restart and deletes nothing.
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { codexPluginLimits } from "../src/codex-plugins.ts";
 import { createCodexServer } from "../src/codex-server.ts";
 import { WHILE_OFF, type SessionRequest } from "../src/engine-off.ts";
 import { alive, boot, script, until } from "./codex-boot.ts";
@@ -30,6 +32,14 @@ it("off: no row, no process, not even `codex --version`; each request says that 
     { type: "mcp.list", cwd: d.project, engine: "codex" },
     { type: "mcp.add", cwd: d.project, engine: "codex", name: "one", scope: "user", config: { transport: "http", url: "https://example.com/mcp" } },
     { type: "skills.list", cwd: d.project, engine: "codex" },
+    { type: "plugins.list", cwd: d.project, engine: "codex", available: true },
+    { type: "plugins.install", cwd: d.project, engine: "codex", pluginId: "a@b", scope: "user", handle: '["/x"]' },
+    { type: "plugins.uninstall", cwd: d.project, engine: "codex", pluginId: "a@b", scope: "user" },
+    { type: "plugins.setEnabled", cwd: d.project, engine: "codex", pluginId: "a@b", enabled: true },
+    { type: "marketplace.list", cwd: d.project, engine: "codex" },
+    { type: "marketplace.add", cwd: d.project, engine: "codex", source: "acme/tools" },
+    { type: "marketplace.update", cwd: d.project, engine: "codex", name: "b" },
+    { type: "marketplace.remove", cwd: d.project, engine: "codex", name: "b" },
   ])
     expect(await d.request(msg)).toMatchObject(refused);
   expect(await d.request({ type: "models.list", engine: "codex" })).toMatchObject({ type: "error", message: OFF });
@@ -145,6 +155,26 @@ it("while off, each request about a session is refused or only reads and takes b
   expect(d.appSettings.get()).toEqual(settings);
   expect(d.log()).toHaveLength(calls);
   expect(threads(d).sort()).toEqual([id, aside].sort());
+});
+
+it("is not turned off while a plugin or marketplace is downloaded: the change is not cut in the middle", async () => {
+  const file = join(mkdtempSync(join(tmpdir(), "cxp-")), "plugins.json");
+  writeFileSync(file, "{}");
+  const d = await boot({ codex: "switch", ...ON, env: { FAKE_CODEX_PLUGINS: file } });
+  const { slowMs } = codexPluginLimits;
+  codexPluginLimits.slowMs = 1500;
+  try {
+    const added = d.request({ type: "marketplace.add", cwd: d.project, engine: "codex", source: "https://slow.example.com/x.git" });
+    await until(() => d.sent("marketplace/add").length === 1);
+    expect(await flip(d, false)).toMatchObject({ type: "error", code: "codex_busy", message: "Codex is downloading a plugin or marketplace. Wait until that is done." });
+    expect(d.appSettings.get().codex.enabled).toBe(true);
+    expect(await added).toMatchObject({ type: "error", code: "codex_failed" });
+  } finally {
+    codexPluginLimits.slowMs = slowMs;
+  }
+  expect(await flip(d, false)).toMatchObject({ type: "reply" });
+  await until(() => d.servers().every((pid) => !alive(pid)));
+  expect(readFileSync(file, "utf8")).toBe("{}");
 });
 
 const LOGIN = { env: { FAKE_CODEX_PROVIDER: "openai", FAKE_CODEX_ACCOUNT: JSON.stringify({ account: { type: "apiKey" }, requiresOpenaiAuth: true }) } };

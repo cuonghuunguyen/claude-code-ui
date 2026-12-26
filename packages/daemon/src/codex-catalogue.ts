@@ -307,8 +307,9 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
       const now = ctx.appSettings.get();
       const next = { ...now, codex: { ...now.codex, ...patch.codex } };
       const turnsOff = !isOff(now) && isOff(next);
-      const why = turnsOff || (oneShots > 0 && next.codex.path !== now.codex.path) ? busy() : false;
-      return why ? { code: "codex_busy", message: why } : undefined;
+      const why = (turnsOff || (oneShots > 0 && next.codex.path !== now.codex.path)) && busy();
+      if (why) return { code: "codex_busy", message: why };
+      return turnsOff && server.helping() ? { code: "codex_busy", message: "Codex is downloading a plugin or marketplace. Wait until that is done." } : undefined;
     },
     config,
     listScope: "folders",
