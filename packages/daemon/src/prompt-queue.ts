@@ -2,9 +2,9 @@
 import { randomUUID } from "node:crypto";
 
 export const MAX_QUEUED = 20;
-export type QueueItem = { id: string; text: string; images: string[]; bash?: true; /** GH-622: the part id of the Back mark this brief turn belongs to. */ brief?: string; /** GH-725: the handoff id of a Continue on Side handoff turn (the chip reads "Handoff"). */ handoff?: string; /** GH-1117: the Point id whose outcome turn this is (the Point session's queue). */ outcome?: string; /** GH-1117: the id of the Discussion whose announce turn this is (the text is built when it is sent; held until the Points settle). */ discussion?: string; /** GH-1117: with `discussion`: an update turn of a sent Discussion (not the announce turn). */ update?: true; /** A bash item that failed to run (why it stays at the head). */ error?: string };
+export type QueueItem = { id: string; text: string; images: string[]; bash?: true; /** GH-622: the part id of the Back mark this brief turn belongs to. */ brief?: string; /** GH-725: the handoff id of a Continue on Side handoff turn (the chip reads "Handoff"). */ handoff?: string; /** GH-1117: the Point id whose outcome turn this is (the Point session's queue). */ outcome?: string; /** GH-1117: the id of the Discussion whose announce turn this is (the text is built when it is sent; held until the Points settle). */ discussion?: string; /** GH-1117: with `discussion`: an update turn of a sent Discussion (not the announce turn). */ update?: true; /** Why the item was not taken and stays at the head. */ error?: string };
 /** Refusals that pass by themselves: no error on the item. */
-const RETRYABLE = new Set(["session_not_live", "external_turn", "session_busy"]);
+const RETRYABLE = new Set(["session_not_live", "external_turn", "session_busy", "bash_running", "cancelled"]);
 export type QueueHeld = { reason: "usage_limit" | "not_live"; until?: number };
 type Err = { code: string; message: string };
 type Entry = { items: QueueItem[]; held?: QueueHeld; timer?: NodeJS.Timeout; inflight: boolean; /** Send nows running: like inflight, no kick sends meanwhile. */ now: number };
@@ -35,7 +35,7 @@ export function createPromptQueue(o: {
     const err = await o.send(id, item).catch((x): Err => ({ code: "prompt_failed", message: String(x) }));
     e.inflight = false;
     if (!err) return;
-    if (item.bash && !RETRYABLE.has(err.code)) item.error = err.message;
+    item.error = RETRYABLE.has(err.code) ? undefined : err.message;
     e.items.unshift(item);
     if (err.code === "session_not_live") e.held = { reason: "not_live" };
     show(id);

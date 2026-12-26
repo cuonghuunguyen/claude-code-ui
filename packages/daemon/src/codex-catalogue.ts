@@ -38,6 +38,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     server,
     (r) => ctx.broadcast({ type: "codex.account", ...r }),
     () => [...ctx.liveSessions()].some((s) => s.info().engine === engine.name && (s.info().state !== "idle" || s.working())),
+    () => ctx.signedIn(engine.name),
   );
   const engine: CodexEngine = createCodexEngine(
     server,

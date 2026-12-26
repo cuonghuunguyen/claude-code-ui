@@ -1,6 +1,6 @@
 // Connection slice: the socket, the session list, the settings projection, the follows (App.tsx 359-410, 432-436, 448-449, 459, 536-569, 587-610, 625-645, 862-998, 1053-1071, 1146-1161, 1557, 1618-1740, 2091-2101, 2231-2242).
 import { ALL_CAPABILITIES, DEFAULT_ENGINE, LOCAL_SIDE, engineCapabilities, type ListResult, type ModelsResult, type SessionInfo, type SessionListItem, type SettingsResult, type SubscribeResult, type UpdateCheckResult, type FsReadResult, type FsMediaResult, type PlanUsage, type CodexAccountResult, type RecentProject, type Worktree, type Engine, type PermissionMode } from "@claude-ui/protocol";
-import { clearDrafts, loadDraft, NEW_TAB_DRAFT, saveDraft } from "@web/drafts.ts";
+import { clearDrafts, loadDraft, loadDraftImages, NEW_TAB_DRAFT, saveDraft, saveDraftImages } from "@web/drafts.ts";
 import { announceDraft, flushDrafts } from "@web/use-draft.ts";
 import { t } from "@/lib/runes/i18n.svelte";
 import { clearSaved } from "@web/editor-persist.ts";
@@ -16,10 +16,10 @@ import { accountScopeOf } from "@web/project-settings.ts";
 import { pushSubscription, sendSubscription } from "@web/push.ts";
 import { sideLookup } from "@web/side-info.ts";
 import { openAssistantTarget } from "@web/assistant-open.ts";
-import { FOCUS_TAB, setAssistantCwd, staleTabs } from "@web/tabs.ts";
+import { FOCUS_TAB, NEW_TAB, projectName, setAssistantCwd, staleTabs } from "@web/tabs.ts";
 import { ownerOf } from "@web/pane-ref.ts";
 import { agentLinks, sameLinks, type AgentLinks } from "@web/workers.ts";
-import { projectCwd } from "@web/sessions.ts";
+import { projectCwd, projectOf } from "@web/sessions.ts";
 import { createSessionFollow, type Effect } from "@web/session-follow.ts";
 import { applySettingsChanged, fromSettingsGet, publishSettings, type SettingsView } from "@web/settings-projection.ts";
 import type { UpdateInfo } from "@web/update.ts";
@@ -27,7 +27,7 @@ import { nextUpdate, undismissUpdate } from "@/chrome/update.ts";
 import { labels } from "@/lib/runes/labels.svelte";
 import { flushSync, untrack } from "svelte";
 import type { Hydrated } from "@web/view-cache.ts";
-import type { App, Client, ConnSlice } from "./app-types.ts";
+import type { App, Client, ConnSlice, ToastInput } from "./app-types.ts";
 import { watch } from "./runes.svelte.ts";
 import type { ModelInfo } from "@claude-ui/protocol";
 import type { ModelFooterProps } from "@/composer/toolbar.types.ts";
@@ -131,9 +131,9 @@ export function createConn(app: App): ConnSlice {
     gone: (id) => {
       const shown = app.ws.store.get().active === id;
       const cwd = app.ws.sessionOf(id)?.cwd;
-      const kept = rescueDraft(id);
+      const moved = rescueDraft(id, cwd, shown);
       forget(id);
-      if (!kept || !shown || app.popup) return;
+      if (!moved || !shown) return;
       app.send.newSession(cwd);
       error = t("app.main.sessionGone");
     },
@@ -248,15 +248,39 @@ export function createConn(app: App): ConnSlice {
     if (failedTabs.has(id)) failedTabs = new Set([...failedTabs].filter((x) => x !== id));
   }
 
-  /** The unsent text of a session the daemon no longer has (a restart drops one without a turn) goes to the new-session box. */
-  function rescueDraft(id: string): boolean {
+  /** Toasts about drafts: one after the other, each names its project. */
+  let draftToasts = $state.raw<ToastInput[]>([]);
+  $effect(() => {
+    const [next, ...rest] = draftToasts;
+    if (!next || app.ui.toast) return;
+    draftToasts = rest;
+    app.ui.setToast(next);
+  });
+  /**
+   * The unsent message of a session the daemon no longer has (a restart drops one without a turn): moved to the new-session box when that holds
+   * nothing, else kept under its key. Never joined with another text. True: moved.
+   */
+  function rescueDraft(id: string, cwd: string | undefined, shown: boolean): boolean {
     flushDrafts();
     const text = loadDraft(id);
-    if (!text) return false;
-    const other = loadDraft(NEW_TAB_DRAFT);
-    saveDraft(NEW_TAB_DRAFT, other && other !== text ? `${other}\n\n${text}` : text);
+    const images = loadDraftImages(id);
+    if (!text && !images.length) return false;
+    // A command of the bash mode is only in the box; a first message on its way can come back to it. A Popup window has no such box.
+    const used = !cwd || app.popup || loadDraft(NEW_TAB_DRAFT) || loadDraftImages(NEW_TAB_DRAFT).length || app.send.newPrompt?.value.trim() || app.send.optimistic[NEW_TAB]?.length;
+    const project = cwd ? projectName(projectOf(cwd, worktrees)) : t("app.main.unknownProject");
+    if (used) {
+      const message = t("app.main.draftKept", { project });
+      draftToasts = [...draftToasts, text ? { message, action: { label: t("app.prompt.copy"), onClick: () => app.ui.copyText(text, "message") } } : message];
+      return false;
+    }
+    app.send.draftCwd = cwd;
+    saveDraft(NEW_TAB_DRAFT, text);
+    saveDraftImages(NEW_TAB_DRAFT, images);
     saveDraft(id, "");
+    saveDraftImages(id, []);
     announceDraft(NEW_TAB_DRAFT);
+    const message = t("app.main.draftMoved", { project });
+    draftToasts = [...draftToasts, shown ? message : { message, action: { label: t("app.back.open"), onClick: () => app.send.newSession(cwd) } }];
     return true;
   }
 

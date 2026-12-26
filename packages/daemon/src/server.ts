@@ -1565,7 +1565,7 @@ export function createDaemon(opts: {
     if (s.info().state === "idle") {
       await s.sync();
       try {
-        await s.ready(text);
+        await s.ready(text, images);
       } catch (err) {
         return { code: err instanceof EngineError ? err.code : "prompt_failed", message: (err as Error).message };
       }
@@ -1769,6 +1769,11 @@ export function createDaemon(opts: {
     broadcast,
     liveSessions: () => sessions.values(),
     session: (id) => sessions.get(id),
+    signedIn: (engine) => {
+      const ids = [...sessions.values()].filter((s) => s.info().engine === engine).map((s) => s.id);
+      for (const id of ids) queue.kick(id);
+      orchestration.repeatNotices(ids);
+    },
     restoreSlot,
     allowBypass: opts.allowBypass,
   };

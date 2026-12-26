@@ -634,6 +634,14 @@ export function createOrchestration(deps: OrchestrationDeps) {
     }
   }
 
+  /** Notices that these coordinators could not take: sent again. */
+  function repeatNotices(ids: string[]) {
+    for (const id of ids) {
+      const last = queues.get(id)?.at(-1);
+      if (last) notify(id, last);
+    }
+  }
+
   /** Follows every tracked session's live events; a worker's turn end, denied call, stall and error go to its coordinator. */
   function observe(s: Handle, { part: p }: Event) {
     lastActivity.set(s.id, Date.now());
@@ -1454,6 +1462,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
     treeBusy,
     /** The idle close dropped the CLI of session `id`: see wake. */
     released: wake,
+    repeatNotices,
     /** `live` of session `id` changed (GH-852): a CLI that closed while its worker waited is reported. */
     liveChanged(id: string) {
       const s = deps.sessions.get(id);

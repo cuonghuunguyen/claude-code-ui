@@ -48,6 +48,22 @@ describe("prompt queue", () => {
     expect(q2.items("s")[0]!.error).toBeUndefined();
   });
 
+  it("a refused message carries the reason; a refusal that passes by itself drops it, a send too", { tags: ["regression"] }, async () => {
+    const { q, st, shown } = setup();
+    st.result = { code: "codex_signed_out", message: "Codex is not signed in." };
+    q.enqueue("s", { text: "hi", images: [] });
+    await flush();
+    expect(shown.at(-1)!.items).toEqual([{ text: "hi", error: "Codex is not signed in." }]);
+    st.result = { code: "bash_running", message: "x" };
+    q.kick("s");
+    await flush();
+    expect(shown.at(-1)!.items).toEqual([{ text: "hi" }]);
+    st.result = undefined;
+    q.kick("s");
+    await flush();
+    expect(q.items("s")).toEqual([]);
+  });
+
   it("a bash item keeps its flag through enqueue, show, take and send", { tags: ["regression"] }, async () => {
     const { q, st, sent, shown } = setup();
     st.ready = false;

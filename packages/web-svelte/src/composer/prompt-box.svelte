@@ -155,6 +155,7 @@
     const key = draftKey;
     if (!key) return;
     const sync = () => {
+      images = loadDraftImages(key);
       const d = loadDraft(key);
       if (d === untrack(() => stored)) return;
       const p = collapsePasted(d);

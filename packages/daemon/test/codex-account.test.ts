@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createEngineArea } from "../src/area-engine.ts";
 import { createCodexAccounts } from "../src/codex-account.ts";
 import { createCodexRedact } from "../src/codex-redact.ts";
-import { boot, OTHER_HOST, script, until } from "./codex-boot.ts";
+import { boot, OTHER_HOST, script, toolCall, until } from "./codex-boot.ts";
 
 const CHATGPT = { state: "chatgpt", email: "alice@example.com", plan: "plus" };
 const SIGNED_OUT = "Codex is not signed in. Sign in in Settings › Engines › Codex.";
@@ -160,6 +160,49 @@ it("a signed-out prompt is refused with the way out and stays with the user; aft
   expect(own.sent("turn/start")).toHaveLength(1);
 });
 
+it("a command with an image is a message: refused like one while Codex is signed out", { tags: ["regression"] }, async () => {
+  const d = await on([{}], { FAKE_CODEX_PROVIDER: "openai" });
+  const id = await d.session();
+  expect(await d.request({ type: "session.prompt", sessionId: id, text: "/clear", images: ["data:image/png;base64,AAAA"] })).toMatchObject(REFUSED);
+  expect(d.parts(id).filter((p) => p.type === "user_text")).toEqual([]);
+});
+
+it("a queued message refused for the login shows the reason and goes out after the sign-in", { tags: ["regression"] }, async () => {
+  const d = await on([{}], { FAKE_CODEX_PROVIDER: "openai" });
+  const id = await d.session();
+  const queue = () => d.events(id).filter((p) => p.type === "prompt_queue").at(-1)?.items;
+  await d.request({ type: "session.enqueue", sessionId: id, text: "queued" });
+  await until(() => !!queue()?.[0]?.error);
+  expect(queue()).toMatchObject([{ text: "queued", error: SIGNED_OUT }]);
+  expect(d.sent("turn/start")).toEqual([]);
+  await ended(d, (await d.request({ type: "codex.login", method: "device" })).result.loginId);
+  await until(() => d.sent("turn/start").length === 1);
+  expect(d.sent("turn/start")[0].input).toMatchObject([{ text: "queued" }]);
+  expect(queue()).toEqual([]);
+});
+
+it("the notice of a worker that a signed-out coordinator could not take goes out after the sign-in", { tags: ["regression"] }, async () => {
+  const wait = (callId: string) => script(toolCall("orchestration", "worker_wait", {}, callId));
+  const start = script(toolCall("orchestration", "worker_start", { name: "w1", engine: "claude", cwd: "/work/proj", prompt: "go" }, "c1"));
+  const env = { FAKE_CODEX_PROVIDER: "openai", FAKE_CODEX_ACCOUNT: JSON.stringify({ account: { type: "apiKey" }, requiresOpenaiAuth: true }) };
+  const d = await boot({ settings: { orchestration: { enabled: true } }, allowBypass: true, script: [start, wait("c2"), wait("c3")].join(","), env });
+  const id = await d.session("bypassPermissions");
+  await d.prompt(id);
+  await until(() => d.answers().length === 2);
+  await d.idle(id);
+  const worker = (await d.list()).sessions.find((s) => s.workerName === "w1")!.id as string;
+  expect(await d.request({ type: "codex.logout" })).toMatchObject({ type: "reply" });
+  const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+  await d.request({ type: "session.subscribe", sessionId: worker, sinceSeq: 0 });
+  await d.prompt(worker, "again");
+  await until(() => warned.mock.calls.some(([m]) => String(m).includes("notice to coordinator")));
+  warned.mockRestore();
+  const turns = d.sent("turn/start").length;
+  await ended(d, (await d.request({ type: "codex.login", method: "device" })).result.loginId);
+  await until(() => d.sent("turn/start").length > turns);
+  expect(d.sent("turn/start").at(-1)!.input[0].text).toContain("Worker w1: turn end");
+});
+
 it.each([
   ["another address of OpenAI in the config", { FAKE_CODEX_CONFIG: JSON.stringify({ openai_base_url: "http://gateway.example.com/v1" }) }],
   ["a config that could not be read", { FAKE_CODEX_CONFIG: "error" }],
@@ -220,7 +263,7 @@ it("a sign-in nobody finishes ends after 15 minutes", async () => {
       env: () => ({}),
       request: async (method: string) => (sent.push(method), method === "account/login/start" ? { loginId: "l1", verificationUrl: "https://auth.example.com/device", userCode: "ABCD-1234" } : { account: null, requiresOpenaiAuth: true }),
     };
-    const accounts = createCodexAccounts(server as never, (r) => told.push(r), () => false);
+    const accounts = createCodexAccounts(server as never, (r) => told.push(r), () => false, () => {});
     await accounts.login({ type: "codex.login", method: "device" } as never, { local: true });
     await vi.advanceTimersByTimeAsync(15 * 60_000 - 1);
     expect(sent).not.toContain("account/login/cancel");

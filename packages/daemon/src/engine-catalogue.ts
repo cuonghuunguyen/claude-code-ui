@@ -125,6 +125,8 @@ export type CatalogueContext = {
   /** The sessions this daemon holds. */
   liveSessions(): Iterable<Session>;
   session(id: string): Session | undefined;
+  /** The Engine has a login again: what its sessions were refused for it goes out (queued messages, notices of workers). */
+  signedIn(engine: EngineName): void;
   /** Restores run a few at a time (a page reconnecting after a restart would starve the event loop). */
   restoreSlot<T>(id: string, background: boolean, fn: () => Promise<T>): Promise<T>;
   allowBypass?: boolean;

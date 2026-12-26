@@ -38,6 +38,8 @@ export const codexModes = (o: { allowBypass?: boolean }) => permissionModesFor({
 
 /** Run by the daemon, only when typed alone. */
 export const CODEX_COMMANDS: SlashCommand[] = LOCAL_COMMANDS.filter((c) => c.name === "compact" || c.name === "clear").map(({ aliases: _, ...c }) => c);
+/** The command that a prompt is; with an image it is a message. */
+const commandOf = (text: string, images: string[]) => (images.length ? undefined : /^\/(compact|clear|new|reset)$/.exec(text.trim())?.[1]);
 const BUSY = "Stop the turn first";
 const STRICTER_NOTICE = "Permission mode changed: it applies from the next turn. A message you send now waits for that turn. Stop the turn to apply it now.";
 const WIDER_NOTICE = "Permission mode changed: it applies from the next turn. A message you send now joins the running turn, with its mode.";
@@ -308,7 +310,7 @@ class CodexSession implements EngineSession, ThreadHandler {
 
   /** Runs `/compact`, `/clear`, `/new` and `/reset`; true when nothing goes to Codex as a prompt. */
   private command(text: string, images: string[]): boolean {
-    const name = images.length ? undefined : /^\/(compact|clear|new|reset)$/.exec(text.trim())?.[1];
+    const name = commandOf(text, images);
     if (this.clearing && (!name || name === "compact")) throw new Error("Starting a new session; send again in a moment");
     if (!name) return false;
     const notice = (message: string) => this.notice(`local:${randomUUID()}`, message);
@@ -1322,9 +1324,10 @@ class CodexSession implements EngineSession, ThreadHandler {
     if (!this.loaded) this.emitAll(this.history(turns));
   };
 
-  ready = async (text: string) => {
-    // A new session needs no login.
-    if (!this.turn && !/^\/(clear|new|reset)$/.test(text.trim())) await this.login?.check(this.id, this.session.cwd);
+  ready = async (text: string, images: string[]) => {
+    // A new session needs no login; a compaction is a turn.
+    const name = commandOf(text, images);
+    if (!this.turn && (!name || name === "compact")) await this.login?.check(this.id, this.session.cwd);
   };
 
   close = async () => {

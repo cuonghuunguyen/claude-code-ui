@@ -67,7 +67,7 @@ export type CodexAccounts = SessionLogin & {
   logout(): Promise<CodexAccountResult>;
 };
 
-export function createCodexAccounts(server: CodexServer, emit: (r: CodexAccountResult) => void, busy: () => boolean): CodexAccounts {
+export function createCodexAccounts(server: CodexServer, emit: (r: CodexAccountResult) => void, busy: () => boolean, /** Codex was signed out and is not any more. */ signedIn: () => void): CodexAccounts {
   const providers = new Map<string, string>();
   let known: CodexAccount | undefined;
   let reading: Promise<CodexAccount> | undefined;
@@ -80,6 +80,8 @@ export function createCodexAccounts(server: CodexServer, emit: (r: CodexAccountR
   let changing: Promise<unknown> = Promise.resolve();
   /** A sign-out runs: a prompt waits for it. */
   let leaving: Promise<unknown> | undefined;
+  /** The last answer of Codex was "signed out". */
+  let out = false;
   /** The last account told to the pages. */
   let told = "";
 
@@ -104,7 +106,11 @@ export function createCodexAccounts(server: CodexServer, emit: (r: CodexAccountR
       .request<Json>("account/read", {})
       .then((r) => {
         const account = stateOf(r);
-        if (reading === run) known = account;
+        if (reading !== run) return account;
+        known = account;
+        const was = out;
+        out = account.state === "signedOut";
+        if (was && !out) signedIn();
         return account;
       })
       .finally(() => {
