@@ -108,7 +108,7 @@ it("Cancel before the turn: at once, and no diff is sent", async () => {
 
 it("signed out: the text names Settings, and the diff is not sent", async () => {
   const d = await start({ script: writes, env: login(null) });
-  expect(await d.generate()).toMatchObject({ code: "generate_failed", message: "Codex is not signed in. Sign in in Settings › Engines › Codex." });
+  expect(await d.generate()).toMatchObject({ code: "codex_failed", message: "Codex is not signed in. Sign in in Settings › Engines › Codex." });
   expect(d.sent("turn/start")).toEqual([]);
   await released(d);
 });
@@ -117,7 +117,7 @@ it("a failure is told without a key, and no other Engine is asked", async () => 
   const failed = { message: `unexpected status 500: key ${KEY} is over its limit`, codexErrorInfo: null };
   const d = await start({ script: script([], { failed }), settings: { git: { ...CODEX.git, commitMessageOpenCodeModel: "deepseek/flash-1" } } });
   const r = await d.generate();
-  expect(r).toMatchObject({ type: "error", code: "generate_failed", message: expect.stringContaining("is over its limit") });
+  expect(r).toMatchObject({ type: "error", code: "codex_failed", message: expect.stringContaining("is over its limit") });
   expect(JSON.stringify(d.inbox)).not.toContain(KEY);
   expect(d.claude).toEqual([]);
 });
@@ -125,7 +125,7 @@ it("a failure is told without a key, and no other Engine is asked", async () => 
 it("a refused login (401) names Settings", async () => {
   const failed = { message: "unexpected status 401 Unauthorized", codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } } };
   const d = await start({ script: script([], { failed }), env: login({ type: "apiKey" }) });
-  expect(await d.generate()).toMatchObject({ code: "generate_failed", message: expect.stringContaining("Sign in again in Settings › Engines › Codex.") });
+  expect(await d.generate()).toMatchObject({ code: "codex_failed", message: expect.stringContaining("Sign in again in Settings › Engines › Codex.") });
 });
 
 it("a Claude login error does not go to Codex", async () => {

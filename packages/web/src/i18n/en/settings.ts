@@ -341,7 +341,7 @@ export default {
   "settings.row.git.commitMessageOpenCodeModel.label": "Commit message OpenCode model",
   "settings.row.git.commitMessageOpenCodeModel.hint": "provider/model. Required when the engine is OpenCode. With Claude: the model used when Claude is not logged in. Empty: no fallback.",
   "settings.row.git.commitMessageCodexModel.label": "Commit message Codex model",
-  "settings.row.git.commitMessageCodexModel.hint": "A model of Codex. Empty: the default of Codex. When Codex fails, no other engine takes over, and Codex never takes over for another. Not for projects on other Sides.",
+  "settings.row.git.commitMessageCodexModel.hint": "A model of Codex. Empty: the default of Codex. When Codex fails, no other engine takes over, and Codex never takes over for another. A project on another Side uses the Codex there.",
   "settings.git.engine.claude": "Claude",
   "settings.git.engine.opencode": "OpenCode",
   "settings.git.engine.codex": "Codex",

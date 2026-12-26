@@ -290,7 +290,7 @@
     {#if s.git}
       {@const git = s.git}
       <Section id="commit" title={t("projectSettings.group.commit")}>
-        <Row {ui} id="project-commit-engine" label={t("projectSettings.commitEngine.label")} hint={t("projectSettings.commitEngine.hint")} set={o.commitMessage?.engine !== undefined} reset={{ commitMessage: { engine: undefined } }}>
+        <Row {ui} id="project-commit-engine" label={t("projectSettings.commitEngine.label")} hint={t("projectSettings.commitEngine.hint")} set={o.commitMessage?.engine !== undefined} reset={{ commitMessage: { engine: undefined } }} warning={(o.commitMessage?.engine ?? git.commitMessageEngine) === "codex" && !engines.includes("codex") ? t("settings.git.codexOff") : undefined}>
           {#snippet children(p)}
             <Choice
               {ui}

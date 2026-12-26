@@ -1152,3 +1152,35 @@ it("Generate in a Worktree of a Side follows its main checkout; when the Hub can
   expect(t.sent.slice(before).find((m) => "reqId" in m && m.reqId === "late")).toMatchObject({ type: "error", code: "cancelled" });
   expect(frames(a, "git.commitMessage")).toHaveLength(sent);
 });
+
+it("Generate goes to a Side only when its own settings agree with the Hub about Codex for that folder (contract)", { tags: ["contract"] }, async () => {
+  const worktrees = { "/p": [{ path: "/p", main: true }, { path: "/wt", main: false }] };
+  let there: object | undefined;
+  const a = fakeSide((m) => (m.type === "git.commitMessage" ? { message: "m" } : m.type === "settings.get" ? there && { settings: there } : m.type === "session.list" ? { ...EMPTY, worktrees } : null));
+  const settingsOf = (engine: string, key: string, folder?: string) => parseSettings({ git: { commitMessageEngine: engine }, projects: { overrides: folder ? { [key]: { "/p": { commitMessage: { engine: folder } } } } : {} } });
+  let hub = settingsOf("claude", "docker:a");
+  const t = await setup(a, undefined, undefined, { router: { lookupTimeoutMs: 200, localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: m.type === "settings.get" ? { settings: hub } : EMPTY }) } });
+  /** `[global, of the Project /p]` at the Hub and at the Side. */
+  const ask = async (cwd: string, here: [string, string?], side: [string, string?] | "between" | "silent") => {
+    hub = settingsOf(here[0], "docker:a", here[1]);
+    const { commitMessageCodexModel: _, ...git } = DEFAULTS.git;
+    there = side === "silent" ? undefined : side === "between" ? { ...DEFAULTS, git } : settingsOf(side[0], "local", side[1]);
+    const [r] = (await t.req({ type: "git.commitMessage", side: "docker:a", cwd, project: cwd, paths: ["a"] })) as { type: string; message?: string }[];
+    return r!.type === "reply" ? "sent" : r!.message;
+  };
+  expect(await ask("/p", ["codex"], ["codex"])).toBe("sent");
+  expect(await ask("/unlisted", ["codex"], ["codex"]), "no Project has its own choice").toBe("sent");
+  for (const cwd of ["/p", "/wt"]) expect(await ask(cwd, ["claude", "codex"], ["claude", "codex"]), cwd).toBe("sent");
+  const sent = frames(a, "git.commitMessage").length;
+  const other = expect.stringContaining("name another engine than Codex");
+  const codex = expect.stringContaining("name Codex for this commit message");
+  // The sync failed or is not there yet, or the Side has its own settings.
+  expect(await ask("/p", ["codex"], ["claude"])).toEqual(other);
+  expect(await ask("/wt", ["claude", "codex"], ["claude"])).toEqual(other);
+  expect(await ask("/p", ["claude"], ["codex"])).toEqual(codex);
+  expect(await ask("/wt", ["claude"], ["claude", "codex"])).toEqual(codex);
+  expect(await ask("/p", ["codex"], "between")).toMatch(/^Codex cannot write commit messages/);
+  expect(await ask("/p", ["codex"], "silent")).toMatch(/^Codex cannot write commit messages/);
+  expect(frames(a, "git.commitMessage")).toHaveLength(sent);
+  expect(await ask("/p", ["claude"], "silent"), "Codex is chosen nowhere").toBe("sent");
+});

@@ -596,7 +596,7 @@ it("codex.path: empty or absolute; a Side gets neither it nor the default engine
   expect(side.sessions).toEqual({ defaultMode: "auto", coldCacheCompact: "always" });
 });
 
-it("commit messages by Codex: the model has no spaces; a Side gets neither the engine nor the model, global or of its Project (contract)", () => {
+it("commit messages by Codex: the model has no spaces; a Side gets the engine and the model only when it knows them, global and of its Project (contract)", () => {
   const s = createSettings({ file: file() });
   for (const v of ["a b", "x\n", "x".repeat(201)]) expect(() => s.set({ git: { commitMessageCodexModel: v } }), v).toThrow("Commit message generator Codex model must be");
   const own = { commitMessage: { engine: "codex" as const, model: "opus", codexModel: "m" } };
@@ -607,14 +607,26 @@ it("commit messages by Codex: the model has no spaces; a Side gets neither the e
   expect(side.git).toMatchObject({ commitMessageModel: "haiku" });
   expect(side.projects).toEqual({ overrides: { local: { "/p": { commitMessage: { model: "opus" } }, "/r": { commitMessage: { engine: "opencode" } } } } });
   expect(JSON.stringify(side)).not.toMatch(/codex/i);
+  const at = (codex: object, git: object) => sideSettings(all, "ssh:box", { app: all.app, labels: all.labels, codex, git }, true);
+  const knows = at({ enabled: false }, { commitMessageCodexModel: "" });
+  expect(knows.git).toEqual(all.git);
+  expect(knows.projects).toEqual({ overrides: { local: all.projects.overrides["ssh:box"] } });
+  expect(checkPatch(knows)).toBeUndefined();
+  // A version with the switch of Codex, but without its commit messages: it would refuse the whole patch.
+  const between = at({ enabled: false }, { commitMessageEngine: "claude" });
+  expect(between).toMatchObject({ codex: { enabled: true } });
+  expect([between.git, between.projects]).toEqual([side.git, side.projects]);
   expect(sideSettings(s.set({ git: { commitMessageEngine: "opencode" } }), "ssh:box").git).toMatchObject({ commitMessageEngine: "opencode" });
 });
 
-it("the Codex model of inline tasks is not sent to a Side: a daemon that does not know it refuses the whole patch", () => {
+it("the Codex model of inline tasks is sent only to a Side that knows it: another one refuses the whole patch", () => {
   const s = createSettings({ file: file() });
-  const side = sideSettings(s.set({ inlineTask: { codexModel: "m" }, projects: { overrides: { "ssh:box": { "/p": { inlineTask: { codexModel: "m", model: "sonnet" } }, "/q": { inlineTask: { codexModel: "m" } } } } } }), "ssh:box");
+  const all = s.set({ inlineTask: { codexModel: "m" }, projects: { overrides: { "ssh:box": { "/p": { inlineTask: { codexModel: "m", model: "sonnet" } }, "/q": { inlineTask: { codexModel: "m" } } } } } });
+  const side = sideSettings(all, "ssh:box");
   expect(side.inlineTask).toEqual({ enabled: true, model: "haiku", openCodeModel: "" });
   expect(side.projects).toEqual({ overrides: { local: { "/p": { inlineTask: { model: "sonnet" } } } } });
+  const knows = sideSettings(all, "ssh:box", { app: all.app, labels: all.labels, inlineTask: { codexModel: "" } });
+  expect([knows.inlineTask, knows.projects]).toEqual([all.inlineTask, { overrides: { local: all.projects.overrides["ssh:box"] } }]);
 });
 
 it("a Project override with engine codex is sent to a Side without its engine, model and effort", { tags: ["regression"] }, () => {

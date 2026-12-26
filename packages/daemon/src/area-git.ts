@@ -181,9 +181,11 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
         // OpenCode or Codex: one temporary tool-less session. It never falls back to another Engine.
         const viaEngine = async (engine: "opencode" | "codex", model: string): Promise<string> => {
           const name = engine === "codex" ? "Codex" : "OpenCode";
+          // The Hub puts the name of the Side before a `codex_*` error.
+          const failed = (message: string) => new WorktreeError(engine === "codex" ? "codex_failed" : "generate_failed", message);
           const catalogue = catalogues.byName(engine);
           const oneShot = catalogue?.oneShot;
-          if (!oneShot) throw new WorktreeError("generate_failed", `${name} is not available`);
+          if (!oneShot) throw failed(`${name} is not available`);
           const off = catalogue.off?.();
           if (off) throw new GitRequestError(off.code, off.message);
           const run = new AbortController();
@@ -194,13 +196,13 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
           if (ctl.signal.aborted) run.abort();
           try {
             const text = unfence(await oneShot({ cwd, system: COMMIT_SYSTEM, text: prompt, model, signal: run.signal }));
-            if (!text) throw new WorktreeError("generate_failed", `${name} returned no message`);
+            if (!text) throw failed(`${name} returned no message`);
             return text;
           } catch (e) {
             if (e instanceof WorktreeError) throw e;
-            if (timedOut) throw new WorktreeError("timeout", `${name} did not answer in time`);
+            if (timedOut) throw engine === "codex" ? failed("Codex did not answer in time") : new WorktreeError("timeout", `${name} did not answer in time`);
             if (ctl.signal.aborted) throw new WorktreeError("cancelled", "cancelled");
-            throw new WorktreeError("generate_failed", (e as Error).message);
+            throw failed((e as Error).message);
           } finally {
             clearTimeout(timer);
             ctl.signal.removeEventListener("abort", stop);

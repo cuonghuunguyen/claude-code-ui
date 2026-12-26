@@ -343,7 +343,7 @@ export default {
   "settings.row.git.commitMessageOpenCodeModel.label": "Model OpenCode viết nội dung commit",
   "settings.row.git.commitMessageOpenCodeModel.hint": "provider/model. Bắt buộc khi engine là OpenCode. Với Claude: model dùng khi Claude chưa đăng nhập. Để trống: không chuyển sang OpenCode.",
   "settings.row.git.commitMessageCodexModel.label": "Model Codex viết nội dung commit",
-  "settings.row.git.commitMessageCodexModel.hint": "Một model của Codex. Để trống: model mặc định của Codex. Khi Codex lỗi, không engine nào khác làm thay, và Codex cũng không làm thay engine khác. Không dùng cho dự án ở Side khác.",
+  "settings.row.git.commitMessageCodexModel.hint": "Một model của Codex. Để trống: model mặc định của Codex. Khi Codex lỗi, không engine nào khác làm thay, và Codex cũng không làm thay engine khác. Dự án ở Side khác dùng Codex của Side đó.",
   "settings.git.engine.claude": "Claude",
   "settings.git.engine.opencode": "OpenCode",
   "settings.git.engine.codex": "Codex",

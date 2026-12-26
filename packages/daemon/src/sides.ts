@@ -24,7 +24,7 @@ import { MEDIA_PIECE_TIMEOUT_MS } from "./media.ts";
 import type { Push } from "./push.ts";
 import { logPrefix, MAX_SIDE_LINE_CHARS, parseSideFrame, schemaOverlap, SIDE_SCHEMA, type Schema } from "./side-frame.ts";
 import { routeOf, type Route } from "./side-routes.ts";
-import { sideSettings } from "./settings.ts";
+import { knowsCodexCommit, sideSettings } from "./settings.ts";
 import { accountResultOf, codexErrorOf, codexReplyOf, usageOf } from "./side-codex.ts";
 import { marksOk } from "./back-marks.ts";
 import { discussionsOk } from "./discussions.ts";
@@ -1651,25 +1651,39 @@ export function createRouter(opts: {
   /** Bumped by each `git.commitMessage` and its cancel: one that still waits for `commitRefusal` is over then. */
   let commitGen = 0;
   /**
-   * Why a Side may not write this commit message. `sideSettings` keeps the choice of Codex from it, so it would send the code to the Engine it knows, which the user did
-   * not choose. A Worktree uses the entry of its main checkout: only the Side knows that one. In doubt refused.
+   * Why a Side may not write this commit message. It uses the Engine of its own settings. Those can differ from the Hub's: an older Side does not get the choice of Codex, a sync
+   * can be late or fail, and a Side that its user started has its own. Then the code would go to, or not to, Codex against the choice. A Worktree uses the entry of its main
+   * checkout: only the Side knows that one. In doubt refused.
    */
   async function commitRefusal(id: string, { cwd, project }: Extract<ClientMessage, { type: "git.commitMessage" }>): Promise<string | undefined> {
     const at = project ?? cwd;
-    const r = await opts.localCall({ type: "settings.get", reqId: "" } as ClientMessage);
-    const s = r.type === "reply" ? (r.result as Partial<SettingsResult> | null)?.settings : undefined;
-    if (!s?.git) return "The settings cannot be read, so the engine for commit messages is not known. Try again.";
-    const all = new Map(Object.entries(s.projects.overrides[id] ?? {}));
-    const isCodex = (folder: string) => (all.get(folder)?.commitMessage?.engine ?? s.git.commitMessageEngine) === "codex";
-    const chosen = `Codex cannot write commit messages in ${kindName(id)}. Choose another engine for this project in its settings.`;
-    if (all.has(at)) return isCodex(at) ? chosen : undefined;
-    if (s.git.commitMessageEngine !== "codex" && ![...all.keys()].some(isCodex)) return undefined;
-    const l = await sideCall(id, { type: "session.list", reqId: "" } as ClientMessage, opts.lookupTimeoutMs ?? LOOKUP_TIMEOUT_MS);
-    const rows = Object.entries((l.type === "reply" ? (l.result as { worktrees?: Record<string, Worktree[]> } | null)?.worktrees : undefined) ?? {}).filter(([p, w]) => p === at || w.some((x) => x.path === at));
-    const main = rows[0]?.[1].find((w) => w.main)?.path;
-    if (main === undefined) return `Codex is chosen for a project in ${kindName(id)}, and claude-ui cannot tell if this folder belongs to it. Choose the engine for this folder in its project settings.`;
-    // The Projects of the same repository count too: one can be a link to the main checkout.
-    return isCodex(main) || rows.some(([p]) => all.has(p) && isCodex(p)) ? chosen : undefined;
+    const timeoutMs = opts.lookupTimeoutMs ?? LOOKUP_TIMEOUT_MS;
+    const get = { type: "settings.get", reqId: "" } as ClientMessage;
+    const settingsIn = (r: ServerMessage) => (r.type === "reply" ? (r.result as Partial<SettingsResult> | null)?.settings : undefined);
+    const [hub, side] = (await Promise.all([opts.localCall(get), sideCall(id, get, timeoutMs)])).map(settingsIn);
+    if (!hub?.git) return "The settings cannot be read, so the engine for commit messages is not known. Try again.";
+    const choices = (s: typeof side, key: string) => {
+      const own = new Map(Object.entries(s?.projects?.overrides?.[key] ?? {}));
+      const isCodex = (folder: string) => (own.get(folder)?.commitMessage?.engine ?? s?.git?.commitMessageEngine) === "codex";
+      const all = s?.git?.commitMessageEngine === "codex";
+      /** Only the folder's own entry, or the one of its main checkout, tells. */
+      return { isCodex, has: (folder: string) => own.has(folder), unclear: !own.has(at) && [...own.keys()].some((f) => isCodex(f) !== all) };
+    };
+    const here = choices(hub, id);
+    const there = choices(side, LOCAL_SIDE);
+    let [wanted, used] = [here.isCodex(at), there.isCodex(at)];
+    if (here.unclear || there.unclear) {
+      const l = await sideCall(id, { type: "session.list", reqId: "" } as ClientMessage, timeoutMs);
+      const rows = Object.entries((l.type === "reply" ? (l.result as { worktrees?: Record<string, Worktree[]> } | null)?.worktrees : undefined) ?? {}).filter(([p, w]) => p === at || w.some((x) => x.path === at));
+      const main = rows[0]?.[1].find((w) => w.main)?.path;
+      if (main === undefined) return `Codex is chosen for a project in ${kindName(id)}, and claude-ui cannot tell if this folder belongs to it. Choose the engine for this folder in its project settings.`;
+      // The Projects of the same repository count too: one can be a link to the main checkout.
+      if (here.unclear) wanted = here.isCodex(main) || rows.some(([p]) => here.has(p) && here.isCodex(p));
+      if (there.unclear) used = there.isCodex(main);
+    }
+    if (wanted && !knowsCodexCommit(side)) return `Codex cannot write commit messages in ${kindName(id)}. Choose another engine for this project in its settings.`;
+    if (wanted === used) return undefined;
+    return `The settings of Claude UI in ${kindName(id)} name ${wanted ? "another engine than Codex" : "Codex"} for this commit message, not the engine chosen here. Try again in a moment. If you started Claude UI there yourself, choose the same engine there.`;
   }
   /** The hub's app settings (but its launcher options, its Claude account and other Sides' project overrides) on a Hub it started: a coordinator there gets the same orchestration settings. */
   async function syncSettings(id: string, result?: SettingsResult) {

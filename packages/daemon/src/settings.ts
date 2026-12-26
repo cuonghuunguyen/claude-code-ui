@@ -327,17 +327,20 @@ export function withoutOverrideAccount(overrides: Settings["projects"]["override
  * the Side's other entries and its own `local` (without a Hub entry) are kept, so it is sent merged into the Side's `current` map, and not at all without `current`.
  * `app` is never sent: it names the machine it is set on.
  * `codexOn`: Codex is on at the Hub. Only a Side whose `current` settings have the switch gets it, and with it the engine `codex` where it is chosen; an older one
- * refuses the whole patch for a value it does not know, so it gets none. The path never goes.
+ * refuses the whole patch for a value it does not know, so it gets none. The path never goes. Commit messages and inline tasks learned Codex on their own: a Side gets
+ * those values only when its settings (always complete) have the Codex model of that feature.
  * One-time cleanup of what an older sync wrote on the Side: with its `current` settings, an `app` equal to the Hub's custom `app` is reset,
  * and a `labels.sides.local` equal to the Hub's own `local` entry is removed (a Side never has the Hub's machine as itself). A value the Side's user set differs, so it stays.
  */
-export function sideSettings(settings: Settings, sideId: string, current?: Pick<Settings, "app" | "labels"> & { codex?: Partial<Settings["codex"]> }, codexOn = false): SettingsPatch {
+export function sideSettings(settings: Settings, sideId: string, current?: Pick<Settings, "app" | "labels"> & { codex?: Partial<Settings["codex"]>; git?: Partial<Settings["git"]>; inlineTask?: Partial<Settings["inlineTask"]> }, codexOn = false): SettingsPatch {
   const knowsCodex = current?.codex?.enabled !== undefined;
+  const knowsCommit = knowsCodex && knowsCodexCommit(current);
+  const knowsInline = current?.inlineTask?.codexModel !== undefined;
   const own = Object.hasOwn(settings.projects.overrides, sideId) ? settings.projects.overrides[sideId]! : {};
   const projects = Object.fromEntries(
     Object.entries(own)
       // An engine codex goes like the global one (below), with the model and effort picked for it.
-      .map(([cwd, o]) => [cwd, pruneOverrides({ ...o, account: undefined, assistantAccess: undefined, ...(o.inlineTask && { inlineTask: { ...o.inlineTask, codexModel: undefined } }), ...(o.engine === "codex" && !knowsCodex && { engine: undefined, model: undefined, effort: undefined }), ...(o.commitMessage && { commitMessage: withoutCodex(o.commitMessage, "engine", "codexModel") }) })] as const)
+      .map(([cwd, o]) => [cwd, pruneOverrides({ ...o, account: undefined, assistantAccess: undefined, ...(o.inlineTask && !knowsInline && { inlineTask: { ...o.inlineTask, codexModel: undefined } }), ...(o.engine === "codex" && !knowsCodex && { engine: undefined, model: undefined, effort: undefined }), ...(o.commitMessage && !knowsCommit && { commitMessage: withoutCodex(o.commitMessage, "engine", "codexModel") }) })] as const)
       .filter((e): e is [string, ProjectOverrides] => !!e[1]),
   );
   const patch: SettingsPatch = {
@@ -346,11 +349,9 @@ export function sideSettings(settings: Settings, sideId: string, current?: Pick<
     labels: { projects: settings.labels.projects },
     ...(knowsCodex && { codex: { enabled: codexOn } }),
   };
-  // A Codex value of `git` (the commit message engine) needs the same rule when it comes.
   if (!knowsCodex && settings.sessions?.engine === "codex") patch.sessions = { defaultMode: settings.sessions.defaultMode, coldCacheCompact: settings.sessions.coldCacheCompact };
-  if (settings.git) patch.git = withoutCodex(settings.git, "commitMessageEngine", "commitMessageCodexModel");
-  // Nor does it know a model for it.
-  if (settings.inlineTask) patch.inlineTask = { enabled: settings.inlineTask.enabled, model: settings.inlineTask.model, openCodeModel: settings.inlineTask.openCodeModel };
+  if (settings.git && !knowsCommit) patch.git = withoutCodex(settings.git, "commitMessageEngine", "commitMessageCodexModel");
+  if (settings.inlineTask && !knowsInline) patch.inlineTask = { enabled: settings.inlineTask.enabled, model: settings.inlineTask.model, openCodeModel: settings.inlineTask.openCodeModel };
   if (!current) return patch;
   const hubLocal = Object.hasOwn(settings.labels.sides, "local") ? settings.labels.sides.local : undefined;
   const hubFor = Object.hasOwn(settings.labels.sides, sideId) ? settings.labels.sides[sideId] : undefined;
@@ -361,7 +362,9 @@ export function sideSettings(settings: Settings, sideId: string, current?: Pick<
   if ((settings.app.name || settings.app.icon) && same(current.app, settings.app)) patch.app = { ...DEFAULTS.app };
   return patch;
 }
-/** The commit message settings `o` for a daemon without Codex. The Hub refuses Generate there while Codex is chosen (sides.ts). */
+/** The daemon of `settings` can write commit messages with Codex. */
+export const knowsCodexCommit = (settings: { git?: Partial<Settings["git"]> } | undefined) => settings?.git?.commitMessageCodexModel !== undefined;
+/** The commit message settings `o` for a daemon that cannot. The Hub refuses Generate there while Codex is chosen (sides.ts). */
 const withoutCodex = <T extends object>(o: T, engine: keyof T, model: keyof T): Partial<T> => ({ ...Object.fromEntries(Object.entries(o).filter(([k, v]) => k !== model && !(k === engine && v === "codex"))) }) as Partial<T>;
 const same = (a: unknown, b: unknown) => (Array.isArray(a) ? Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]) : isObj(a) ? JSON.stringify(a) === JSON.stringify(b) : a === b);
 // Entries are replaced, never mutated: a shallow copy of a map is enough.

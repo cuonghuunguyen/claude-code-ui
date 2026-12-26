@@ -3,7 +3,7 @@ import type { CodexAccounts } from "./codex-account.ts";
 import { learnSecrets } from "./codex-config.ts";
 import { levelsOf } from "./codex-engine.ts";
 import { START_POLICY } from "./codex-modes.ts";
-import { Run, runThread } from "./codex-run.ts";
+import { Run, runThread, SMALL_CONFIG } from "./codex-run.ts";
 import type { CodexServer } from "./codex-server.ts";
 import { INLINE_TIMEOUT_MS } from "./inline-types.ts";
 import type { OneShotRequest } from "./opencode-oneshot.ts";
@@ -15,27 +15,7 @@ type Json = Record<string, any>;
  * (measured with 0.179.0). It is an experimental field: the rest closes the same again, one by one. Without the first one, `$name` in a diff would add that skill of the user.
  */
 const CLOSED = { ephemeral: true, isolatedDynamicTools: true, dynamicTools: [], environments: [], developerInstructions: "", ...START_POLICY } as const;
-const CLOSED_CONFIG = {
-  "agents.enabled": false,
-  "features.multi_agent": false,
-  "features.multi_agent_v2": false,
-  "features.goals": false,
-  "features.memories": false,
-  "features.image_generation": false,
-  "features.view_image": false,
-  "features.shell_tool": false,
-  "features.apps": false,
-  "features.plugins": false,
-  "features.hooks": false,
-  "features.default_mode_request_user_input": false,
-  notify: [],
-  web_search: "disabled",
-  include_permissions_instructions: false,
-  include_environment_context: false,
-  project_doc_max_bytes: 0,
-  "skills.include_instructions": false,
-  suppress_unstable_features_warning: true,
-};
+const CLOSED_CONFIG = { ...SMALL_CONFIG, "features.shell_tool": false, "features.hooks": false, notify: [], include_environment_context: false };
 
 /** A commit message needs no long thinking: `low` when the model has it, else its default. Unknown models keep the effort of the configuration. */
 async function effortOf(server: CodexServer, model: string | undefined): Promise<string | undefined> {
