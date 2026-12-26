@@ -195,6 +195,15 @@ it("a text field saves on Enter, empty unsets it, the placeholder is the global 
   expect(patches()[1]).toEqual({});
 });
 
+it("the Codex model of inline tasks has a row where Codex is on", async () => {
+  await setup();
+  expect(q("project-inline-codex-input")).toBeNull();
+  const { patches } = await setup({ engines: ["claude", "codex"] });
+  typeInto(q<HTMLInputElement>("project-inline-codex-input")!, "mock-code");
+  await enter("project-inline-codex-input");
+  expect(patches()).toEqual([{ local: { "/p": { inlineTask: { codexModel: "mock-code" } } } }]);
+});
+
 it("a Project on another Side keys its entry by the Side and has no account row", async () => {
   const { patches } = await setup({ side: "wsl:Ubuntu" });
   expect(q("project-account")).toBeNull();

@@ -1,6 +1,8 @@
 // Shared types of the inline task (docs/spec.md "Inline tasks (GH-734)"): the `inline_task` tool group builds an InlineSpec,
 // an engine's `EngineSession.inlineTask` runs it and returns an InlineResult.
 
+/** The name of the tool in a session. */
+export const INLINE_TOOL = "mcp__claude-ui__inline_task";
 /** The built-in tools an inline run can be granted. */
 export const INLINE_BUILTINS = ["Bash", "Read", "Write", "Edit", "Grep", "Glob"] as const;
 export type InlineBuiltin = (typeof INLINE_BUILTINS)[number];
@@ -33,9 +35,9 @@ export type InlineHooks = {
   input?: Record<string, unknown>;
   /**
    * Setting `inlineTask`, read by the caller at the call; each Engine takes its own model from it when the spec names none:
-   * Claude `model`, OpenCode `openCodeModel` ("" or absent = OpenCode's `small_model`, else the parent's model).
+   * Claude `model`, OpenCode `openCodeModel` ("" or absent = OpenCode's `small_model`, else the parent's model), Codex `codexModel` ("" or absent = the session's).
    */
-  settings?: { model?: string; openCodeModel?: string };
+  settings?: { model?: string; openCodeModel?: string; codexModel?: string };
   /** Started with run_in_background (GH-1075): the engine delivers the result itself (card update, notice); `signal` never aborts. */
   background?: boolean;
   /** Background run: the task id the placeholder carries (Claude: the call's tool_use id; OpenCode: a daemon id, `inl_<random>`). */
@@ -63,6 +65,10 @@ export type InlineResult = {
   filesChanged: string[];
   durationMs: number;
 };
+/** The result of a stopped run whose own result is not known. */
+export const INLINE_STOPPED = JSON.stringify({ status: "stopped", text: "", filesChanged: [] });
+/** The same for a failed call that has no answer. */
+export const INLINE_LOST = JSON.stringify({ status: "error", error: "Codex ended before it kept the result.", text: "", filesChanged: [] });
 /** Live progress of a background run, pushed by the runner after each message (GH-1075). */
 export type InlineProgress = { model: string; turns: number; tokens: InlineResult["tokens"]; steps: string[] };
 /** What `inline_task_output` returns for one run of the calling session: progress while it runs, plus the result once it ended. */

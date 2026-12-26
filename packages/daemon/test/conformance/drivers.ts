@@ -11,6 +11,7 @@ import { CLAUDE_SUPPORT, claudeEngine } from "../../src/claude-engine.ts";
 import { CODEX_SUPPORT, createCodexEngine } from "../../src/codex-engine.ts";
 import { createDaemonMcp } from "../../src/daemon-mcp.ts";
 import { createForkGroups } from "../../src/fork-guidance.ts";
+import { createInlineTask } from "../../src/inline-task.ts";
 import { createCodexServer } from "../../src/codex-server.ts";
 import { START_POLICY, THREAD_CONFIG } from "../../src/codex-modes.ts";
 import { createOpenCodeEngine, OPENCODE_SUPPORT } from "../../src/opencode-engine.ts";
@@ -261,14 +262,20 @@ const codex: Driver = {
     const server = createCodexServer({ path: () => "", command: [process.execPath, CODEX_BIN], env: { FAKE_CODEX_SCRIPT: fixtures.codex ?? "plain", FAKE_CODEX_LOG: join(dir, "fake.log") } });
     const engine = createCodexEngine(server);
     const { thread } = await server.request<{ thread: { id: string } }>("thread/start", { cwd: dir, ...START_POLICY, config: THREAD_CONFIG });
-    // The daemon's `fork` tool, as server.ts wires it.
-    const groups = createForkGroups(() => true, (_id, spec, signal, input, toolUseId) => session.run.forkRun(spec, { signal: signal!, input, toolUseId }));
+    // The daemon's `fork` and `inline_task` tools, as server.ts wires them. The recorded call starts the inline task: `Run.inline` waits for its result.
+    let ran!: (r: InlineResult) => void;
+    const inline = new Promise<InlineResult>((r) => (ran = r));
+    const groups = [
+      ...createForkGroups(() => true, (_id, spec, signal, input, toolUseId) => session.run.forkRun(spec, { signal: signal!, input, toolUseId })),
+      createInlineTask({ enabled: () => true, run: async (_id, spec, signal, toolUseId, input) => session.run.inlineTask(spec, { signal, toolUseId, input }).then((r) => (ran(r), r)), start: () => Promise.reject(new Error("no background")), output: () => undefined, stop: () => undefined }, "codex"),
+    ];
     const mcp = createDaemonMcp({ groups, session: () => session });
     const session: Session = new Session(dir, { engine, mcpServers: mcp.mcpServers, toolPolicy: mcp.toolPolicy, daemonTools: { definitions: () => ({}), tools: (id) => mcp.toolsFor(id, "codex") } }, { id: thread.id });
-    return runOf("codex", engine, session, async () => {
+    const run = runOf("codex", engine, session, async () => {
       await server.close();
       rmSync(dir, { recursive: true, force: true });
     }, o?.manual, join(dir, "fake.log"));
+    return Object.assign(run, { inline: () => inline });
   },
 };
 

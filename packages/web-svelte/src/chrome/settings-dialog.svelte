@@ -162,7 +162,7 @@
   /** The select option's text: its catalog key, or the value itself for a setting value of VS Code's Git extension (true, subFolders, openEditors). */
   const optionLabel = (o?: { value: string; label?: Key }) => o && (o.label ? t(o.label) : o.value);
   const codexOn = $derived(!!settings?.codex?.enabled || !!daemon?.codexForced);
-  const known = (r: Row) => !!settings?.[r.sec] && (r.key !== "commitMessageCodexModel" || codexOn);
+  const known = (r: Row) => !!settings?.[r.sec] && (!["codexModel", "commitMessageCodexModel"].includes(r.key) || codexOn);
   /** Codex is a choice only while it is on. */
   const choices = (r: Extract<Row, { kind: "select" }>) => (r.key === "commitMessageEngine" && !codexOn ? r.options.filter((o) => o.value !== "codex") : r.options);
   const jiraOverridden = $derived((["url", "email", "template", "jql"] as const).filter((k) => overrides.jira?.[k]).map((k) => t(`jira.${k}` as Key)).join(", "));

@@ -12,20 +12,18 @@ import { CODEX_CONFIG, learnSecrets } from "./codex-config.ts";
 import type { CodexServer, ThreadHandler } from "./codex-server.ts";
 import { CODEX_MODES, isStricter, policyOf, START_POLICY, THREAD_CONFIG, verdictOf } from "./codex-modes.ts";
 import { CodexAgents, type StoredChild } from "./codex-agents.ts";
-import { SUBAGENT_ITEMS, commandText, hunksOf, isFork, type CodexMapper } from "./codex-parts.ts";
+import { inlineTask } from "./codex-inline.ts";
+import { SUBAGENT_ITEMS, commandText, hunksOf, isFork, isInline, type CodexMapper } from "./codex-parts.ts";
 import { forkRun, validLinks, type ForkLinks, type ForkStore, type Run, type RunHost, type ThreadRun } from "./codex-run.ts";
-import type { ForkSpec, InlineHooks } from "./inline-types.ts";
+import type { ForkSpec, InlineHooks, InlineSpec } from "./inline-types.ts";
 import { ToolCalls } from "./codex-tools.ts";
 
 type Json = Record<string, any>;
 
-const LATER = "Not in this version of claude-ui yet.";
-const later = { gap: LATER };
-
 export const CODEX_SUPPORT: SupportTable = {
   shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", contextUsage: "supported", steering: "supported", effort: "supported",
   rewind: "supported", slashCommands: "supported", aside: "supported", forkAt: "supported", subagents: "supported", forkRun: "supported", idleStop: "supported", planMeter: "supported",
-  inlineTask: later,
+  inlineTask: "supported",
   deniedRetry: { gap: "Codex only tells its reviewer about the user's approval; the reviewer can deny the call again." },
   backgroundSubagents: { gap: "Codex starts no turn of the parent when a background subagent ends." },
   fileRewind: { gap: "Codex's revert changes the conversation only; it does not restore files." },
@@ -189,12 +187,12 @@ const childThreads = async (server: CodexServer, id: string): Promise<Json[]> =>
   return rows;
 };
 
-/** The Fork runs of these stored turns, with their own turns and subagents. */
+/** The Fork runs and inline tasks of these stored turns, with their own turns and subagents. */
 async function readForks(server: CodexServer, id: string, turns: Json[], links: ForkLinks): Promise<StoredChild[]> {
-  const calls = new Set(turns.flatMap((turn) => turn.items ?? []).filter(isFork).map((i: Json) => i.id));
-  const read = await mapLimit(Object.entries(links).filter(([, l]) => calls.has(l.callId)), 4, async ([fork, { callId }]): Promise<StoredChild[]> => {
+  const calls = new Set(turns.flatMap((turn) => turn.items ?? []).filter((i: Json) => isFork(i) || isInline(i)).map((i: Json) => i.id));
+  const read = await mapLimit(Object.entries(links).filter(([, l]) => calls.has(l.callId)), 4, async ([fork, { callId, inline }]): Promise<StoredChild[]> => {
     const own = await readTurns(server, fork).catch(() => undefined);
-    return [{ id: fork, parent: id, call: callId, turns: own }, ...(own ? await readChildren(server, fork, own) : [])];
+    return [{ id: fork, parent: id, call: callId, turns: own, ...(inline && { inline }) }, ...(own ? await readChildren(server, fork, own) : [])];
   });
   return read.flat();
 }
@@ -762,22 +760,30 @@ class CodexSession implements EngineSession, ThreadHandler {
         if (fork && !this.agents.parentOf(threadId)) this.agents.adopt(threadId, fork);
         this.save(threadId, child);
         this.emitAll(this.agents.started(threadId));
-        if (this.halted || root?.stopped || this.runOf(threadId)?.over) void this.stopChild(threadId, child);
+        const above = this.runOf(threadId);
+        // An inline task has no subagents.
+        if (this.halted || root?.stopped || above?.over || (above?.inline && !run)) void this.stopChild(threadId, child);
         if (!this.halted) void this.narrow();
         break;
       case "turn/completed":
         child.turnId = undefined;
         child.over = { id: p.turn.id, status: p.turn.status };
         this.dropAsks(threadId);
-        this.emitAll([...this.agents.under(threadId, child.mapper.endTurn()), ...this.agents.ended(threadId, this.told(p.turn))]);
+        this.emitAll([...this.agents.under(threadId, this.seen(child, child.mapper.endTurn())), ...this.agents.ended(threadId, this.told(p.turn))]);
         break;
       case "item/commandExecution/terminalInteraction":
         this.emitAll(this.agents.under(threadId, this.typed(child, p)));
         break;
       default:
-        this.emitAll(this.agents.under(threadId, child.mapper.event(method, p)));
+        this.emitAll(this.agents.under(threadId, this.seen(child, child.mapper.event(method, p))));
     }
     this.refresh(working);
+  }
+
+  /** `parts` of a child: a run names its steps in its result. */
+  private seen({ run }: Child, parts: Part[]): Part[] {
+    run?.collector.saw(parts);
+    return parts;
   }
 
   /** The turn of the thread ended: Codex waits for no answer. A card that stays would hold the session at "needs input". */
@@ -1056,11 +1062,11 @@ class CodexSession implements EngineSession, ThreadHandler {
     const runner: Runner & Partial<Child> = own ? this.own : this.child(threadId);
     const run = own ? undefined : this.runOf(threadId);
     let turnMode = run?.mode ?? this.turn?.mode ?? this.lastTurnMode;
-    if (!turnMode || run?.over) return false;
+    if (!turnMode || run?.over || (run?.inline && !runner.run)) return false;
     // A child can be of an earlier turn than the last one: what only full access accepts unasked is asked for it.
     if (!own && !runner.run && turnMode === "bypassPermissions") turnMode = "default";
     const name = own ? undefined : this.agents.nameOf(threadId);
-    const sub = own ? undefined : name ? `${runner.run ? "Fork" : "Subagent"} "${name}" asks` : "A subagent asks";
+    const sub = own ? undefined : run?.inline ? `Inline task "${run.inline.title}" asks` : name ? `${runner.run ? "Fork" : "Subagent"} "${name}" asks` : "A subagent asks";
     const titled = (...parts: (string | false | undefined | null)[]) => parts.filter(Boolean).join(" · ") || undefined;
     /** What the card cannot show is not asked: declined, and the user is told. */
     const refuse = (text: string, answer: unknown = { decision: "decline" }) => {
@@ -1070,7 +1076,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     };
     /** Declines and marks the own call; a refusal nobody chose and nothing shows gets a notice. */
     const denied = (itemId: string, auto: boolean, what: string) => {
-      const parts = own ? runner.mapper.deny(itemId) : this.agents.under(threadId, runner.mapper.deny(itemId));
+      const parts = own ? runner.mapper.deny(itemId) : this.agents.under(threadId, this.seen(runner as Child, runner.mapper.deny(itemId)));
       this.emitAll(parts);
       if (auto && !parts.length) this.notice(`refused:${randomUUID()}`, `The permission mode declined ${what}.`);
     };
@@ -1120,7 +1126,7 @@ class CodexSession implements EngineSession, ThreadHandler {
           changes.length > 1 ? `Codex asks to change ${changes.length} files: ${names.join(", ")}` : moved ? `Move ${first!.path} to ${moved}` : first!.kind?.type === "delete" && `Delete ${first!.path}`,
           p.reason,
         );
-        this.approve("file", turnMode, { toolUseId: p.itemId, tool: call?.tool ?? "ApplyPatch", input: call?.input ?? { command: patch() }, title, refused: (auto) => denied(p.itemId, auto, "a file change") }, reply, requestId, threadId);
+        this.approve("file", turnMode, { toolUseId: p.itemId, tool: call?.tool ?? "ApplyPatch", input: call?.input ?? { command: patch() }, title, paths: changes.flatMap((c) => [c.path, c.kind?.move_path ?? []].flat()), refused: (auto) => denied(p.itemId, auto, "a file change") }, reply, requestId, threadId);
         return true;
       }
       case "mcpServer/elicitation/request": {
@@ -1139,7 +1145,8 @@ class CodexSession implements EngineSession, ThreadHandler {
         return true;
       }
       case "item/tool/requestUserInput":
-        if (turnMode === "dontAsk" || this.mode === "dontAsk") {
+        if (run?.inline) reply({ answers: {} });
+        else if (turnMode === "dontAsk" || this.mode === "dontAsk") {
           this.notice(`question:${randomUUID()}`, "Codex asked a question; the mode Don't ask answered it with nothing.");
           reply({ answers: {} });
         } else this.question(p, reply, requestId, threadId);
@@ -1156,7 +1163,7 @@ class CodexSession implements EngineSession, ThreadHandler {
   private approve(
     kind: "command" | "file" | "mcp",
     turnMode: PermissionMode,
-    c: { toolUseId: string; tool: string; input: unknown; title?: string; refused: (auto: boolean) => void },
+    c: { toolUseId: string; tool: string; input: unknown; title?: string; paths?: string[]; refused: (auto: boolean) => void },
     reply: (result: unknown) => void,
     requestId: number | string,
     threadId: string,
@@ -1165,7 +1172,7 @@ class CodexSession implements EngineSession, ThreadHandler {
       c.refused(auto);
       reply({ decision: "decline" });
     };
-    const verdict = verdictOf(kind, turnMode, this.mode);
+    const verdict = this.runOf(threadId)?.inline?.judge(kind, this.mode, c.paths ?? []) ?? verdictOf(kind, turnMode, this.mode);
     if (verdict === "decline") return decline(true);
     if (verdict === "accept") return reply({ decision: "accept" });
     // Its own id per request: a retry without sandbox asks again for the same item.
@@ -1336,7 +1343,7 @@ class CodexSession implements EngineSession, ThreadHandler {
 
   setAgent = async () => gap(CODEX_SUPPORT, "agents");
   refreshAgents = async () => gap(CODEX_SUPPORT, "agents");
-  inlineTask = async () => gap(CODEX_SUPPORT, "inlineTask");
+  inlineTask = (spec: InlineSpec, hooks: InlineHooks) => inlineTask(this.runHost(), spec, hooks);
   forkRun = (spec: ForkSpec, hooks: InlineHooks) => forkRun(this.runHost(), spec, hooks);
 
   private runHost(): RunHost {
@@ -1353,7 +1360,7 @@ class CodexSession implements EngineSession, ThreadHandler {
       ready: async () => this.login?.check(this.id, this.session.cwd),
       open: ({ threadId, cardId, mode }: ThreadRun, run) => {
         this.server.adopt(threadId, this.id);
-        this.agents.forked(threadId, this.id, cardId);
+        run.inline ? this.agents.inlined(threadId, this.id, cardId) : this.agents.forked(threadId, this.id, cardId);
         this.children.set(threadId, { mapper: this.agents.mapper(threadId), modes: new Set([mode]), seen: new Set(), own: true, run });
       },
       stop: async (threadId) => {

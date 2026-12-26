@@ -1622,6 +1622,27 @@ export function createDaemon(opts: {
     autoContinue.cancel(s.id);
   }
 
+  /** The `inline_task` tool of every engine. */
+  const inlineDeps: Parameters<typeof createInlineTask>[0] = {
+    enabled: () => appSettings.get().inlineTask.enabled,
+    real: (p) => real(p) ?? p,
+    run: async (id, spec, signal, toolUseId, input, moved) => {
+      const s = sessions.get(id);
+      if (!s) throw new ToolError("This engine cannot run inline tasks.");
+      // Each Engine takes its own model from the setting when the spec names none.
+      return s.run.inlineTask(spec, { signal, toolUseId, input, settings: inlineTaskSettings(appSettings.get(), s.cwd), moved });
+    },
+    start: (id, spec, toolUseId, input, taskId) => {
+      const s = sessions.get(id);
+      if (!s) throw new ToolError("This engine cannot run inline tasks.");
+      if (!s.run.inlineBackground) throw new ToolError("This engine cannot run background inline tasks.");
+      // Its own abort (Stop on the card, close, /clear, daemon exit): the call's signal ends when the call returns its placeholder.
+      return s.run.inlineTask(spec, { signal: new AbortController().signal, toolUseId, input, settings: inlineTaskSettings(appSettings.get(), s.cwd), background: true, taskId });
+    },
+    // Only the calling session's own runs: the id is looked up in that session alone.
+    output: (id, taskId) => sessions.get(id)?.run.inlineOutput?.(taskId),
+    stop: (id, taskId) => sessions.get(id)?.run.inlineStop?.(taskId),
+  };
   /** The claude-ui MCP server (CONTEXT.md "Daemon MCP server"): the tool groups every session's agent gets from the daemon. */
   const daemonMcp = createDaemonMcp({
     session: (id) => {
@@ -1637,26 +1658,8 @@ export function createDaemon(opts: {
         known: () => [opts.token, ...secrets.values()],
         enabled: () => appSettings.get().terminalAccess.enabled,
       }),
-      createInlineTask({
-        enabled: () => appSettings.get().inlineTask.enabled,
-        real: (p) => real(p) ?? p,
-        run: async (id, spec, signal, toolUseId, input, moved) => {
-          const s = sessions.get(id);
-          if (!s) throw new ToolError("This engine cannot run inline tasks.");
-          // Each Engine takes its own model from the setting when the spec names none.
-          return s.run.inlineTask(spec, { signal, toolUseId, input, settings: inlineTaskSettings(appSettings.get(), s.cwd), moved });
-        },
-        start: (id, spec, toolUseId, input, taskId) => {
-          const s = sessions.get(id);
-          if (!s) throw new ToolError("This engine cannot run inline tasks.");
-          if (!s.run.inlineBackground) throw new ToolError("This engine cannot run background inline tasks.");
-          // Its own abort (Stop on the card, close, /clear, daemon exit): the call's signal ends when the call returns its placeholder.
-          return s.run.inlineTask(spec, { signal: new AbortController().signal, toolUseId, input, settings: inlineTaskSettings(appSettings.get(), s.cwd), background: true, taskId });
-        },
-        // Only the calling session's own runs: the id is looked up in that session alone.
-        output: (id, taskId) => sessions.get(id)?.run.inlineOutput?.(taskId),
-        stop: (id, taskId) => sessions.get(id)?.run.inlineStop?.(taskId),
-      }),
+      createInlineTask(inlineDeps),
+      createInlineTask(inlineDeps, "codex"),
       ...createForkGroups(
         () => appSettings.get().fork.enabled,
         async (id, spec, signal, input, toolUseId) => {
@@ -1734,7 +1737,9 @@ export function createDaemon(opts: {
       const err = await deleteSessionById(id, false, stillWanted);
       if (err?.code !== "unknown_session") return err;
       // Nothing to delete (transcript gone, not loaded): the worker's link still lists it and holds its name.
-      if (settings.get(id)) saveSettings(() => settings.delete([id]));
+      // Links to runs that Codex still has stay: only they prove that a run was made here, and hide it.
+      const runs = settings.get(id)?.codexForks;
+      if (settings.get(id)) saveSettings(() => (settings.delete([id]), runs && Object.keys(runs).length && settings.set(id, { codexForks: runs })));
       broadcast({ type: "sessions.changed", deleted: id });
       return undefined;
     },
