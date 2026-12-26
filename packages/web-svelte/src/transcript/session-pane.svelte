@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
+  import PowerOffIcon from "@lucide/svelte/icons/power-off";
   import { capabilitiesOf, engineOf, type Effort, type GitStatus, type SessionListItem, type ModelInfo, type Part, type PermissionMode, type PromptResult, type RewindMode, type RewindPreview, type SearchHit, type SessionInfo, type SessionState } from "@claude-ui/protocol";
   import type { PointDraft } from "@web/aside.ts";
   import { promptPreview } from "@web/assistant-requests.ts";
@@ -180,6 +181,8 @@
     onAnswer: (requestId: string, answers: Record<string, string>, choices?: Record<string, string[]>) => void;
     /** The daemon is reachable; otherwise the send button is disabled. */
     connected: boolean;
+    /** Why nothing can be sent although the transcript shows: the session's Engine is off. */
+    off?: string;
     onGitStatus?: () => Promise<GitStatus | null>;
     /** `/mcp`, `/skills`, `/plugins` typed alone, `/resume` with or without text: opens that dialog instead of sending. */
     onDialog?: (dialog: DialogName, arg?: string) => void;
@@ -273,6 +276,7 @@
     onRespond,
     onAnswer,
     connected,
+    off,
     onGitStatus,
     onDialog,
     onShells,
@@ -658,8 +662,8 @@
         commands={view.commands}
         {onDialog}
         {extraCommands}
-        {onAside}
-        {onQuickCompact}
+        onAside={off ? undefined : onAside}
+        onQuickCompact={off ? undefined : onQuickCompact}
         {models}
         modelFooter={modelsError !== undefined || onModelsConnect ? { error: modelsError, onRetry: () => onModelsRetry?.(), onConnect: onModelsConnect } : undefined}
         model={view.model ?? session.model}
@@ -685,7 +689,7 @@
             if (d) draft = d;
             return r;
           })}
-        onQueue={onQueue && ((text, images) => (endsDiscussion(text) ? carryToDiscussion(text, images).then(() => undefined) : onQueue(text, images)))}
+        onQueue={off || !onQueue ? undefined : ((text, images) => (endsDiscussion(text) ? carryToDiscussion(text, images).then(() => undefined) : onQueue(text, images)))}
         {takeBack}
         onTaken={() => ((takeBack = undefined), (draft = undefined))}
         onBash={caps.shell ? onBash : undefined}
@@ -699,9 +703,9 @@
         usage={view.contextUsage}
         stats={totals(view)}
         todos={showTodoDock(view.state, view.todos, false) ? view.todos : undefined}
-        blocked={view.externalTurn ? t("app.prompt.blockedCli") : quickCompacting ? t("app.prompt.blockedCompacting") : isClearing ? t("app.prompt.blockedClearing") : undefined}
-        queueing={!view.externalTurn && isClearing}
-        blockedIcon={!view.externalTurn && isClearing ? blockedIcon : undefined}
+        blocked={off ?? (view.externalTurn ? t("app.prompt.blockedCli") : quickCompacting ? t("app.prompt.blockedCompacting") : isClearing ? t("app.prompt.blockedClearing") : undefined)}
+        queueing={!off && !view.externalTurn && isClearing}
+        blockedIcon={off ? offIcon : !view.externalTurn && isClearing ? blockedIcon : undefined}
         agents={agentsButton}
         label={t("app.prompt.label")}
         bind:inputRef={prompt}
@@ -722,6 +726,10 @@
 
 {#snippet blockedIcon()}
   <LoaderCircleIcon aria-hidden="true" class="size-4 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />
+{/snippet}
+
+{#snippet offIcon()}
+  <PowerOffIcon aria-hidden="true" class="size-4 shrink-0 text-muted-foreground" />
 {/snippet}
 
 {#snippet agentsButton()}

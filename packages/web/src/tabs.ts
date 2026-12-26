@@ -134,7 +134,10 @@ export function replaceTab(tabs: string[], old: string, id: string) {
   return tabs.includes(id) ? tabs.filter((t) => t !== old) : tabs.map((t, i) => (i === at ? id : t));
 }
 
-/** A session of Codex while the daemon offers no Codex: it is not listed, but it is still there. Its tab stays. */
+/** Codex is turned off on the machine with these engines (undefined or empty: not known). */
+export const lacksCodex = (engines: readonly { engine: Engine }[] | undefined) => !!engines?.length && !engines.some((e) => e.engine === "codex");
+
+/** A tab that can be of a session of Codex while the daemon offers no Codex: then it is not listed, but it is still there. The tab stays. */
 export const isHidden = (id: string, engines: readonly { engine: Engine }[]) => CODEX_ID.test(id) && !engines.some((e) => e.engine === "codex");
 
 /** Session tabs the daemon does not list, e.g. never prompted before a daemon restart. */

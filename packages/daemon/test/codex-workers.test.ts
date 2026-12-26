@@ -598,12 +598,13 @@ describe("a Codex worker", () => {
     }
     await until(() => warned.mock.calls.filter(([m]) => String(m).includes(LOGIN)).length === 2);
     warned.mockRestore();
-    const before = d.sent("turn/start").length;
+    const sent = () => [...d.sent("turn/start"), ...d.sent("turn/steer")];
+    const before = new Set(sent().map((p) => p.clientUserMessageId));
     await signIn(d);
     await until(() => read().length === 4 && d.state(id) === "idle");
     await new Promise((r) => setTimeout(r, 300));
     expect(read()).toEqual(["w1", "w1", "w2", "w2"]);
-    expect([...d.sent("turn/start").slice(before), ...d.sent("turn/steer")].map((p) => p.input[0].text)).toEqual([expect.stringContaining("Call worker_wait")]);
+    expect(sent().filter((p) => !before.has(p.clientUserMessageId)).map((p) => p.input[0].text)).toEqual([expect.stringContaining("Call worker_wait")]);
   });
 
   const OFF = "Codex is turned off in Settings › Engines, and only the user turns it on. Use claude or opencode.";
@@ -638,6 +639,7 @@ describe("a Codex worker", () => {
     const settled = async (c: Awaited<ReturnType<typeof claude>>, d: Daemon, id: string) => {
       const begin = Date.now();
       expect(await c.call("worker_send", { name: "w1", text: "again" })).toEqual({ error: expect.stringContaining("Codex is turned off in Settings › Engines.") });
+      for (const [tool, args] of [["worker_close", {}], ["worker_keep_open", { keepOpen: true }]] as const) expect((await c.call(tool, { name: "w1", ...args })).error, tool).toContain("Codex is turned off in Settings › Engines.");
       expect((await c.call("worker_remove", { name: "w1" })).error).toContain("Codex is turned off in Settings › Engines.");
       expect(await c.list()).toMatchObject({ sessionId: id });
       expect(await c.call("worker_wait", { timeoutMs: 1 })).toMatchObject({ events: [] });

@@ -122,6 +122,8 @@
       {/if}
     {:else if popup.aside && !aside && !page.kept}
       <p class="m-auto text-muted-foreground text-sm">{t("app.main.sessionGone")}</p>
+    {:else if sid && app.conn.engineOff(sid)}
+      <p class="m-auto px-4 text-center text-muted-foreground text-sm">{t("app.main.codexOff")}</p>
     {:else}
       <SessionSkeleton session={s} place={s && worktreeName(s.cwd, app.conn.worktrees)} />
     {/if}

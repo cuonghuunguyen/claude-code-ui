@@ -779,6 +779,7 @@ export default {
   "app.prompt.bashWaitShell": "Runs when the running shell command ends",
   "app.prompt.bashWaitTurn": "A shell command cannot steer a turn: it runs when the turn ends",
   "app.prompt.blockedCli": "A terminal CLI turn is running in this session",
+  "app.prompt.blockedOff": "Codex is off. Turn it on in Settings › Engines to go on; your text stays here.",
   "app.prompt.blockedClearing": "Clearing the conversation… your message sends when it is done",
   "app.prompt.orchestration": "Orchestration notice:",
   "app.prompt.rewind": "Rewind",

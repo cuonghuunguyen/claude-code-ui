@@ -781,6 +781,7 @@ export default {
   "app.prompt.bashWaitShell": "Chạy khi lệnh shell đang chạy kết thúc",
   "app.prompt.bashWaitTurn": "Lệnh shell không điều hướng được lượt chạy: lệnh chạy khi lượt kết thúc",
   "app.prompt.blockedCli": "Một lượt CLI terminal đang chạy trong phiên này",
+  "app.prompt.blockedOff": "Codex đang tắt. Hãy bật Codex trong Cài đặt › Engine để tiếp tục; nội dung bạn đã nhập vẫn còn ở đây.",
   "app.prompt.blockedClearing": "Đang xóa cuộc trò chuyện… tin nhắn của bạn sẽ gửi khi xong",
   "app.prompt.orchestration": "Thông báo điều phối:",
   "app.prompt.rewind": "Tua lại",

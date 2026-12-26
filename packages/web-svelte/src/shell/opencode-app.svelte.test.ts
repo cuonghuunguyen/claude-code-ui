@@ -152,6 +152,76 @@ it("a Codex session opened while Codex is off says so in its place, keeps its ti
   expect(title()).toContain("Codex chat");
 });
 
+it("a loaded tab of a Codex session stays while Codex is off, also in a worktree; it says so, sends nothing and keeps the text, and goes on when Codex is on", async () => {
+  const [codex, inTree] = ["00000000-0000-7000-8000-000000000001", "00000000-0000-7000-8000-000000000002"];
+  const row = (id: string, title: string, cwd = "/p/demo") => ({ ...item(CLAUDE, "claude"), id, cwd, engine: "codex", title, capabilities: CODEX_CAPABILITIES });
+  const engine = { engine: "codex", capabilities: CODEX_CAPABILITIES, permissionModes: ["default"] };
+  const on = { sessions: [row(codex, "Codex chat"), row(inTree, "In a worktree", "/p/demo/.claude/worktrees/feat"), item(CLAUDE, "claude")], projects: ["/p/demo"], engines: [claude, engine] };
+  const turn = async (next: object) => {
+    list = next as typeof list;
+    await act(() => opts.onSessionsChanged!({}));
+    await settle();
+  };
+  const tabs = () => [...el.querySelectorAll<HTMLElement>('[data-testid="tab"]')].map((t) => t.dataset.tabId);
+  const box = () => el.querySelector<HTMLTextAreaElement>(`[data-session-id="${codex}"] textarea`)!;
+  const type = async (text: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), text);
+      box().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await settle();
+  };
+  const enter = async () => (await act(async () => void box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))), await settle());
+  const prompts = () => sent.filter((m) => /^session\.(prompt|enqueue|bash)$|^aside/.test(m.type));
+  localStorage.setItem("claude-ui.tabs", JSON.stringify([codex, inTree]));
+  list = on;
+  await mount(tabHash(codex));
+  await type("not lost");
+
+  await turn({ ...on, sessions: [item(CLAUDE, "claude")], engines: [claude] });
+  expect(tabs()).toEqual([codex, inTree]);
+  expect(el.textContent).toContain("Codex is off. Turn it on in Settings › Engines");
+  await enter();
+  expect(box().value).toBe("not lost");
+  const key = (k: string) => act(async () => void box().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })));
+  await type("/btw why?");
+  await enter();
+  expect(box().value).toBe("/btw why?");
+  // Bash mode: `!` in an empty box, Backspace leaves it.
+  await type("");
+  await key("!");
+  await type("ls");
+  await enter();
+  expect(box().value).toBe("ls");
+  expect(prompts()).toEqual([]);
+  await type("");
+  await key("Backspace");
+  await type("not lost");
+
+  await turn(on);
+  expect(el.textContent).not.toContain("Codex is off.");
+  expect(box().value).toBe("not lost");
+  await enter();
+  expect(prompts()).toMatchObject([{ type: "session.prompt", sessionId: codex, text: "not lost" }]);
+});
+
+it("a Codex session of another computer with Codex on is not called off while Codex is off here", async () => {
+  const codex = "00000000-0000-7000-8000-000000000001";
+  const engine = { engine: "codex", capabilities: CODEX_CAPABILITIES, permissionModes: ["default"] };
+  localStorage.setItem("claude-ui.tabs", JSON.stringify([codex]));
+  list = { sessions: [{ ...item(CLAUDE, "claude"), id: codex, cwd: "/p/side", engine: "codex", title: "Codex chat", capabilities: CODEX_CAPABILITIES }], projects: ["/p/side"], engines: [claude], sideEngines: { "ssh:box": [claude, engine] }, cwdSides: { "/p/side": "ssh:box" }, sides: [{ id: "local", label: "Local", state: "ready" }, { id: "ssh:box", label: "Box", state: "ready" }] };
+  await mount(tabHash(codex));
+  expect(el.querySelector('textarea[aria-label="Prompt"]')).not.toBeNull();
+  expect(el.textContent).not.toContain("Codex is off");
+  root.unmount(); await settleDom();
+  el.remove();
+  // It cannot be opened: the reason is shown, not hidden behind another one.
+  closed = Object.assign(new Error("Box is not ready"), { code: "side_not_ready" });
+  await mount(tabHash(codex));
+  expect(document.body.textContent).toContain("Box is not ready");
+  expect(el.textContent).not.toContain("Codex is off");
+});
+
 // A click on the trigger toggles the popup: it opens it only when it is closed.
 const pickerOpen = async () => {
   // The picker of the shown session: a visited tab stays mounted, hidden.

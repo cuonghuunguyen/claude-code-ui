@@ -192,7 +192,7 @@ describe("Codex aside", () => {
     const message = "Codex is turned off in Settings › Engines.";
     expect(await fork(d, id)).toMatchObject({ type: "error", message });
     expect(await d.request({ type: "aside.open", sessionId: id, text: "and?" })).toMatchObject({ type: "error", message });
-    expect(await d.request({ type: "aside.close", sessionId: a })).toMatchObject({ type: "error", message });
+    for (const type of ["aside.close", "aside.keep"]) expect(await d.request({ type, sessionId: a })).toMatchObject({ type: "error", message });
     expect(ids(d).sort()).toEqual([id, a].sort());
     d.close();
     const next = await boot({ root: d.root, codex: "switch" });

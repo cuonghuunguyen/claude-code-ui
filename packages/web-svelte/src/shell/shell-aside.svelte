@@ -98,7 +98,7 @@
       }}
     />
   {:else if app.conn.failedTabs.has(id)}
-    <p class="m-auto text-muted-foreground text-sm">{t("app.main.loading")}</p>
+    <p class="m-auto text-muted-foreground text-sm">{t(app.conn.engineOff(id) ? "app.main.codexOff" : "app.main.loading")}</p>
   {:else}
     <SessionSkeleton session={s} />
   {/if}

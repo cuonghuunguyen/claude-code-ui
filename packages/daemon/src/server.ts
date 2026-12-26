@@ -1499,7 +1499,10 @@ export function createDaemon(opts: {
   const hhmm = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const nextLine = (m: BackMark) => /^Next:\s*(.+)$/im.exec(m.brief?.text ?? "")?.[1]?.trim();
   /** remindedAt first (a crash then loses the notification, never sends it twice), then one push (grouped for several) for the sessions no page covers with an in-app card. */
-  async function fireBack(items: Due[]) {
+  async function fireBack(all: Due[]) {
+    // A session whose Engine is off is not shown: its reminder waits until it is.
+    const items = all.filter((i) => !offOf(i.sessionId));
+    if (!items.length) return;
     const now = clock();
     const fired = new Set<string>();
     appSettings.changeMarks((marks) => {
@@ -1584,6 +1587,9 @@ export function createDaemon(opts: {
     // The web app holds the prompt while it shows the external turn; this covers a client that has not seen it yet.
     if (s.externalTurnRunning()) return { code: "external_turn", message: "A terminal CLI turn is running in this session" };
     if (s.bashRunning()) return { code: "bash_running", message: "A shell command is running in this session; stop it first" };
+    // Turned off since: what waits stays, and goes out when it is on again.
+    const offNow = offOf(s.id, s);
+    if (offNow) return offNow;
     try {
       if (s.prompt(text, images) === undefined && out) {
         out.local = true;
@@ -1606,6 +1612,8 @@ export function createDaemon(opts: {
     if (!s.isLive()) return notLive();
     if (s.externalTurnRunning()) return { code: "external_turn", message: "A terminal CLI turn is running in this session" };
     if (!s.takesQueued()) return { code: "session_busy", message: "A shell command cannot run during a turn; it runs when the turn ends" };
+    const offNow = offOf(s.id, s);
+    if (offNow) return offNow;
     try {
       s.bash(command);
     } catch (e) {
@@ -1694,7 +1702,7 @@ export function createDaemon(opts: {
     ...(opts.orchestrationLimits && { limits: opts.orchestrationLimits }),
     sessions,
     find: findSession,
-    refusal: (id) => refusals.get(id)?.message,
+    refusal: (id) => (offOf(id) ?? refusals.get(id))?.message,
     create: createSessionAt,
     // A notice during a quick compact in place waits in the session queue (sent when the compact ends): a refused one would be sent again only with the next worker event.
     prompt: async (s, text, stillWanted) => {
@@ -2729,6 +2737,7 @@ export function createDaemon(opts: {
   const ctx: DaemonContext = {
     findSession,
     restoreRefusal: (id: string) => refusals.get(id),
+    offOf: (id: string) => offOf(id),
     locate,
     titleOf,
     list,
@@ -2990,7 +2999,8 @@ export function createDaemon(opts: {
           const now = Date.now();
           for (const s of sessions.values()) {
             // An Aside whose popup is gone (browser closed, reload): thrown away, not only its CLI closed.
-            if (asideOf(s.id) && !pointRecord(s.id) && !holds.get(s.id) && now - (touched.get(s.id) ?? 0) >= idleCloseMs && !["running", "needs_input"].includes(s.info().state)) {
+            // Not while its Engine is off: the delete would be refused, each minute again.
+            if (asideOf(s.id) && !offOf(s.id, s) && !pointRecord(s.id) && !holds.get(s.id) && now - (touched.get(s.id) ?? 0) >= idleCloseMs && !["running", "needs_input"].includes(s.info().state)) {
               console.log(`session ${s.id}: aside without a popup for ${Math.round(idleCloseMs / 60_000)} min, deleted`);
               void deleteSessionById(s.id, true).then(
                 (err) => console.log(`session ${s.id}: aside delete ${err ? `failed: ${err.message}` : "done"}`),

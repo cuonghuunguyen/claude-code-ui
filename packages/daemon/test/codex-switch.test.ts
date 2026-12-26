@@ -3,8 +3,9 @@
 // The switch of Codex (Settings `codex.enabled`, docs/spec.md "Codex engine"): off costs nothing, acts without a restart and deletes nothing.
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createCodexServer } from "../src/codex-server.ts";
+import { WHILE_OFF, type SessionRequest } from "../src/engine-off.ts";
 import { alive, boot, script, until } from "./codex-boot.ts";
 
 type Daemon = Awaited<ReturnType<typeof boot>>;
@@ -61,8 +62,8 @@ it("turns on and off without a restart; a session is hidden, not changed, and co
   const calls = d.log().length;
   for (let i = 0; i < 2; i++) expect(await codexRows(d)).toEqual([]);
   expect(await engines(d)).not.toContain("codex");
-  for (const msg of [{ type: "session.prompt", text: "hi" }, { type: "session.bash", command: "ls" }, { type: "session.delete" }]) expect(await d.request({ sessionId: id, ...msg })).toMatchObject(refused);
-  for (const msg of [{ type: "session.rename", title: "x" }, { type: "session.archive", archived: true }]) expect(await d.request({ sessionId: id, ...msg })).toMatchObject({ type: "error", message: OFF });
+  for (const msg of [{ type: "session.prompt", text: "hi" }, { type: "session.bash", command: "ls" }, { type: "session.delete" }, { type: "session.rename", title: "x" }, { type: "session.archive", archived: true }])
+    expect(await d.request({ sessionId: id, ...msg })).toMatchObject(refused);
   expect(saved(d)[id]).toEqual(before);
   expect(threads(d)).toEqual([id]);
   expect(d.log()).toHaveLength(calls);
@@ -108,18 +109,84 @@ it("off after a restart: all that is saved of a session stays, also its links an
   expect(await d.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 })).toMatchObject({ type: "reply", result: { title: "Kept" } });
 });
 
-it("a message that waits stays with the reason and goes out when Codex is on again", async () => {
-  const d = await boot({ codex: "switch", ...ON });
+it("while off, each request about a session is refused or only reads and takes back, for a session and for an open aside; nothing changes", async () => {
+  const d = await boot({ codex: "switch", ...ON, script: "plain,plain" });
   const id = await d.session();
   await d.prompt(id);
   await d.idle(id);
+  const aside = (await d.request({ type: "aside.open", sessionId: id, text: "why?" })).result.session.id as string;
+  await d.request({ type: "session.subscribe", sessionId: aside, sinceSeq: 0 });
+  await until(() => d.state(aside) === "idle");
   await flip(d, false);
+  const before = saved(d);
+  const settings = structuredClone(d.appSettings.get());
+  const calls = d.log().length;
+  // What a request needs to be more than a bad one.
+  const args: Partial<Record<SessionRequest, object>> = {
+    "session.enqueue": { text: "later" },
+    "session.rename": { title: "x" },
+    "session.setModel": { model: "mock-model" },
+    "session.setPermissionMode": { mode: "plan" },
+    "worker.keepOpen": { keepOpen: true },
+    "back.set": { partId: "p", title: "t" },
+    "discussion.point": { partId: "p", title: "t", anchor: { text: "a" }, reply: "r", text: "q" },
+    "fs.upload": { name: "a.txt", data: "eA==" },
+  };
+  for (const sessionId of [id, aside])
+    for (const [type, rule] of Object.entries(WHILE_OFF)) {
+      const r = await d.request({ type, sessionId, cwd: d.project, ...args[type as SessionRequest] });
+      if (rule === "off") expect(r, type).toMatchObject(refused);
+      else expect(r.code, type).not.toBe("engine_off");
+    }
+  expect(saved(d)).toEqual(before);
+  expect(d.appSettings.get()).toEqual(settings);
+  expect(d.log()).toHaveLength(calls);
+  expect(threads(d).sort()).toEqual([id, aside].sort());
+});
+
+const LOGIN = { env: { FAKE_CODEX_PROVIDER: "openai", FAKE_CODEX_ACCOUNT: JSON.stringify({ account: { type: "apiKey" }, requiresOpenaiAuth: true }) } };
+
+it("a waiting message that starts to go while Codex is turned off stays with the reason, and goes out when it is on again", { tags: ["regression"] }, async () => {
+  const a = await boot({ codex: "switch", ...ON, ...LOGIN });
+  const id = await a.session();
+  await a.prompt(id);
+  await a.idle(id);
+  a.close();
+  // After a restart the login is read before the turn: Codex goes off in between.
+  const d = await boot({ codex: "switch", ...ON, ...LOGIN, root: a.root });
+  await d.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
+  await flip(d, false);
+  await flip(d, true);
+  const turns = d.sent("turn/start").length;
   await d.request({ type: "session.enqueue", sessionId: id, text: "later" });
+  expect(await flip(d, false)).toMatchObject({ type: "reply" });
   const queue = () => d.events(id).filter((p) => p.type === "prompt_queue").at(-1)?.items;
   await until(() => queue()?.[0]?.error === OFF);
+  expect(d.parts(id).filter((p) => p.type === "user_text" && p.text === "later")).toEqual([]);
   await flip(d, true);
-  await until(() => d.sent("turn/start").length === 2);
-  expect(d.sent("turn/start")[1].input[0].text).toBe("later");
+  await until(() => d.sent("turn/start").length > turns);
+  expect(d.sent("turn/start").at(-1).input[0].text).toBe("later");
+});
+
+it("an aside left open is not tried for deletion while off, and a due reminder waits", { tags: ["regression"] }, async () => {
+  const lines = vi.spyOn(console, "log").mockImplementation(() => {});
+  const d = await boot({ codex: "switch", ...ON, script: "plain,plain", idleCloseMs: 200, remindMs: 50 });
+  const id = await d.session();
+  await d.prompt(id);
+  await d.idle(id);
+  const aside = (await d.request({ type: "aside.open", sessionId: id, text: "why?" })).result.session.id as string;
+  await until(() => threads(d).includes(aside));
+  for (let i = 0; i < 100 && (await flip(d, false)).type === "error"; i++) await new Promise((r) => setTimeout(r, 20));
+  d.appSettings.changeMarks((m) => void (m[id] = [{ partId: "p", title: "t", at: 1, remindAt: 1 }]));
+  await new Promise((r) => setTimeout(r, 900));
+  const log = lines.mock.calls.map(([m]) => String(m)).filter((m) => m.includes("aside"));
+  lines.mockRestore();
+  expect(log).toEqual([]);
+  const mark = () => d.appSettings.get().back.marks[id]?.[0];
+  expect(mark()).toBeDefined();
+  expect(mark()!.remindedAt).toBeUndefined();
+  await flip(d, true);
+  await until(() => !!mark()?.remindedAt);
 });
 
 it("CLAUDE_UI_EXPERIMENTAL_CODEX=1 keeps Codex on, whatever the setting says, and Settings is told", async () => {

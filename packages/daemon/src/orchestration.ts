@@ -193,7 +193,7 @@ export type OrchestrationDeps = {
   codexModels?: (cwd: string) => Promise<ModelInfo[]>;
   /** Codex is turned off now: no worker starts on it and no text names it. */
   codexOff?: () => boolean;
-  /** Why `find` gave no session, when the session is there but cannot be opened now. */
+  /** Why a session that is there cannot be opened or used now. */
   refusal?: (id: string) => string | undefined;
   /** The note of a daemon that runs older code than is on disk (build-info.ts); worker_start and worker_list carry it as daemonNote. */
   buildNote?: () => string | undefined;
@@ -594,7 +594,8 @@ export function createOrchestration(deps: OrchestrationDeps) {
   }
 
   /** A direct worker by name (the other tools), or a worker below by path `a/b` (worker_read). */
-  async function worker(coordinator: string, n: string): Promise<Handle> {
+  /** `act`: it is not only read, so a loaded worker whose Engine is off is refused too. */
+  async function worker(coordinator: string, n: string, act = false): Promise<Handle> {
     let w: { id: string; name: string; cwd?: string; port?: number; side?: string } | undefined;
     if (n.includes("/")) {
       let from = coordinator;
@@ -616,7 +617,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
     const loaded = deps.sessions.get(w.id);
     refuseHeldElsewhere(w, n);
     const s = loaded ?? (await deps.find(w.id));
-    const why = s ? undefined : deps.refusal?.(w.id);
+    const why = s && !act ? undefined : deps.refusal?.(w.id);
     if (why) throw new ToolError(`Worker ${n} cannot be opened: ${why}`, "refused");
     if (!s) throw new ToolError(`Worker ${n} (session ${w.id}) was not found: its transcript is gone or outside the allowed roots.`, "unknown_session");
     if (port !== undefined && w.port !== port) deps.links.set(w.id, { port }, ["port"]);
@@ -950,7 +951,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
 
   /** worker_close and the web app's Close worker. */
   async function closeWorker(coordinator: string, n: string, silent = false, signal?: AbortSignal) {
-    const s = await worker(coordinator, n);
+    const s = await worker(coordinator, n, true);
     checkLive(signal);
     if (isRemote(s)) {
       // The Side runs the worker's own close (its workers, interrupt, CLI): same checks and error codes.
@@ -1277,7 +1278,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
         { name, text: text("text") },
         async (a, { signal }) => {
           let coordinator = cur();
-          const s = await worker(coordinator, a.name);
+          const s = await worker(coordinator, a.name, true);
           checkLive(signal);
           coordinator = cur(); // a /clear during the await moved the tree
           // No await from the cap check to the mark: parallel sends to closed workers see each other.
@@ -1479,7 +1480,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
         "Keep a worker's CLI open after its turns (true), or let it close when a turn ends settled (false).",
         { name, keepOpen: z.boolean() },
         async (a, { signal }) => {
-          const s = await worker(cur(), a.name);
+          const s = await worker(cur(), a.name, true);
           checkLive(signal);
           if (isRemote(s)) await guard(() => deps.remote!.workers.call(s.side, { type: "worker.keepOpen", sessionId: s.id, keepOpen: a.keepOpen }));
           deps.links.set(s.id, { keepOpen: a.keepOpen || undefined }, ["keepOpen"]);

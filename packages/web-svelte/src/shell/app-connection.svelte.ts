@@ -1,5 +1,5 @@
 // Connection slice: the socket, the session list, the settings projection, the follows (App.tsx 359-410, 432-436, 448-449, 459, 536-569, 587-610, 625-645, 862-998, 1053-1071, 1146-1161, 1557, 1618-1740, 2091-2101, 2231-2242).
-import { ALL_CAPABILITIES, DEFAULT_ENGINE, LOCAL_SIDE, engineCapabilities, type ListResult, type ModelsResult, type SessionInfo, type SessionListItem, type SettingsResult, type SubscribeResult, type UpdateCheckResult, type FsReadResult, type FsMediaResult, type PlanUsage, type CodexAccountResult, type RecentProject, type Worktree, type Engine, type PermissionMode } from "@claude-ui/protocol";
+import { ALL_CAPABILITIES, DEFAULT_ENGINE, LOCAL_SIDE, engineCapabilities, engineOf, type ListResult, type ModelsResult, type SessionInfo, type SessionListItem, type SettingsResult, type SubscribeResult, type UpdateCheckResult, type FsReadResult, type FsMediaResult, type PlanUsage, type CodexAccountResult, type RecentProject, type Worktree, type Engine, type PermissionMode } from "@claude-ui/protocol";
 import { clearDrafts, loadDraft, loadDraftImages, NEW_TAB_DRAFT, saveDraft, saveDraftImages } from "@web/drafts.ts";
 import { announceDraft, flushDrafts } from "@web/use-draft.ts";
 import { t } from "@/lib/runes/i18n.svelte";
@@ -16,7 +16,7 @@ import { accountScopeOf } from "@web/project-settings.ts";
 import { pushSubscription, sendSubscription } from "@web/push.ts";
 import { sideLookup } from "@web/side-info.ts";
 import { openAssistantTarget } from "@web/assistant-open.ts";
-import { FOCUS_TAB, NEW_TAB, projectName, isHidden, setAssistantCwd, staleTabs } from "@web/tabs.ts";
+import { FOCUS_TAB, NEW_TAB, projectName, isHidden, lacksCodex, setAssistantCwd, staleTabs } from "@web/tabs.ts";
 import { ownerOf } from "@web/pane-ref.ts";
 import { agentLinks, sameLinks, type AgentLinks } from "@web/workers.ts";
 import { projectCwd, projectOf } from "@web/sessions.ts";
@@ -45,6 +45,8 @@ export function createConn(app: App): ConnSlice {
   let infos = $state.raw<Record<string, SessionInfo>>({});
   let titles = $state.raw<Record<string, string>>({});
   let failedTabs = $state.raw<ReadonlySet<string>>(new Set());
+  /** Those the daemon refused because their Engine is off. */
+  let offTabs = $state.raw<ReadonlySet<string>>(new Set());
   let list = $state.raw<SessionListItem[]>([]);
   let listLoaded = $state.raw(false);
   let listCached = $state.raw(false);
@@ -100,6 +102,16 @@ export function createConn(app: App): ConnSlice {
   $effect(() => catalogue.subscribe(() => (catTick += 1)));
 
   const enginesOf = (cwd?: string) => (cwd && sideEngines[cwdSides[cwd] ?? ""]) || engines;
+  /** The machines (Side ids) that offer Codex. */
+  const withCodex = (hub: typeof engines, bySide: typeof sideEngines) => [["", hub] as const, ...Object.entries(bySide)].filter(([, list]) => list.some((e) => e.engine === "codex")).map(([side]) => side);
+  /** The session's Engine is turned off on its machine: the daemon said so, or the machine offers it no more. */
+  function engineOff(id: string): boolean {
+    if (offTabs.has(id)) return true;
+    const s = app.ws.sessionOf(id);
+    if (!s || engineOf(s) !== "codex") return false;
+    const side = sideOf.sideOf(s.cwd);
+    return lacksCodex(side === LOCAL_SIDE ? engines : sideEngines[side]);
+  }
   const sourceOf = (engine: Engine, cwd?: string): ModelSource => ({ engine, capabilities: engineCapabilities({ engine, capabilities: enginesOf(cwd).find((e) => e.engine === engine)?.capabilities ?? ALL_CAPABILITIES }), side: cwd ? cwdSides[cwd] : undefined, cwd });
   const modelsOf = (engine: Engine, cwd?: string): ModelInfo[] => (void catTick, catalogue.list(sourceOf(engine, cwd)));
   const modelFooterOf = (engine: Engine, cwd?: string): ModelFooterProps | undefined => {
@@ -138,7 +150,7 @@ export function createConn(app: App): ConnSlice {
       app.send.newSession(cwd);
       error = t("app.main.sessionGone");
     },
-    failed: (ids, message) => followFailed(ids, message),
+    failed: (ids, message, code) => followFailed(ids, message, code),
     error: (message) => (error = message),
   });
   const offFollows = follows.onChange(() => {
@@ -171,19 +183,25 @@ export function createConn(app: App): ConnSlice {
   /** Sets everything a list reply (or the cached list, `gen` undefined) shows. A real reply (`gen`) also closes the tabs of a removed project and decides the guide. */
   function applyList(reply: ListResult, sessions: ListResult["sessions"], gen?: number) {
     const { projects: listedProjects, recentProjects: listedRecent = [], permissionModes, engines: listedEngines, sideEngines: listedSideEngines, sides: listedSides, docker: listedDocker, ssh: listedSsh, cwdSides: listedCwdSides = {}, origins: listedOrigins = {}, worktrees: listedWorktrees = {} } = reply;
+    // Codex was turned off or on: a session that is hidden now keeps its tab and its title, one that failed to open meanwhile is asked again.
+    const next = listedEngines ?? engines;
+    const nextSides = listedSideEngines ?? {};
+    const codexGone = (s: { engine?: Engine; cwd: string }) => {
+      const side = listedCwdSides[s.cwd] ?? cwdSides[s.cwd] ?? LOCAL_SIDE;
+      return engineOf(s) === "codex" && lacksCodex(side === LOCAL_SIDE ? next : nextSides[side]);
+    };
     if (gen !== undefined) {
       app.cache.newer();
       // A project removed here or by another client: its session tabs close (they would show a session no longer listed).
       // The page-load hash session is kept on the first list: its own subscribe forgets it when unknown, and addProject may add its project.
       const listed = new Set(sessions.map((s) => s.id));
       const first = restored !== undefined;
-      app.ws.closeTabs(new Set(list.filter((s) => !listed.has(s.id) && !listedProjects.includes(projectCwd(s.cwd)) && !(first && s.id === shownHashId())).map((s) => s.id)));
+      app.ws.closeTabs(new Set(list.filter((s) => !listed.has(s.id) && !listedProjects.includes(projectCwd(s.cwd)) && !(first && s.id === shownHashId()) && !codexGone(s)).map((s) => s.id)));
     }
-    // Codex was turned off or on: a session that is hidden now keeps its title for its tab, one that failed to open meanwhile is asked again.
-    const next = listedEngines ?? engines;
-    const kept = list.filter((s) => isHidden(s.id, next));
+    const kept = list.filter(codexGone);
     if (kept.length) titles = { ...titles, ...Object.fromEntries(kept.map((s) => [s.id, s.title])) };
-    const back = [...failedTabs].filter((id) => isHidden(id, engines) && !isHidden(id, next));
+    const had = withCodex(engines, sideEngines);
+    const back = withCodex(next, nextSides).some((x) => !had.includes(x)) ? [...offTabs] : [];
     list = sessions.map((s) => ({ ...s, title: cleanTitle(s.title) }));
     projects = listedProjects;
     assistantCwd = reply.assistant?.cwd;
@@ -200,8 +218,8 @@ export function createConn(app: App): ConnSlice {
     else listCached = true;
     if (permissionModes) newModes = permissionModes;
     engines = next;
-    if (back.length) (error = undefined), follows.resubscribe(back);
-    sideEngines = listedSideEngines ?? {};
+    if (back.length) follows.resubscribe(back);
+    sideEngines = nextSides;
   }
 
   /** `whole`: ask without `since` (a delta that could not be applied). */
@@ -241,19 +259,22 @@ export function createConn(app: App): ConnSlice {
     app.cache.newer();
     infos = { ...infos, [id]: r.session };
     if (failedTabs.has(id)) failedTabs = new Set([...failedTabs].filter((x) => x !== id));
+    if (offTabs.has(id)) offTabs = new Set([...offTabs].filter((x) => x !== id));
     app.ws.store.dispatch({ type: "heirReplied", id });
     if (r.title) titles = { ...titles, [id]: cleanTitle(r.title) };
   }
   /** One toast and one state update for a burst of failed subscribes (a stopped side fails every one of its sessions at once). */
-  function followFailed(ids: string[], message: string) {
-    // A hidden session says why in its own place.
-    if (!engines.length || !ids.every((x) => isHidden(x, engines))) error = message;
+  function followFailed(ids: string[], message: string, code?: string) {
+    // The session says it in its own place.
+    if (code === "engine_off") offTabs = new Set([...offTabs, ...ids]);
+    else error = message;
     if (!ids.every((x) => failedTabs.has(x))) failedTabs = new Set([...failedTabs, ...ids]);
   }
   /** The session has no view any more. */
   function followDropped(id: string) {
     infos = without(infos, id);
     if (failedTabs.has(id)) failedTabs = new Set([...failedTabs].filter((x) => x !== id));
+    if (offTabs.has(id)) offTabs = new Set([...offTabs].filter((x) => x !== id));
   }
 
   /** Toasts about drafts: one after the other, each names its project. */
@@ -645,6 +666,7 @@ export function createConn(app: App): ConnSlice {
       return { modelsError: f?.error, onModelsRetry: f?.onRetry, onModelsConnect: f?.onConnect };
     },
     enginesOf,
+    engineOff,
     get models() {
       return modelsOf(DEFAULT_ENGINE);
     },

@@ -106,7 +106,7 @@
       <Button variant="secondary" size="sm" onclick={() => void check()} class="max-md:h-11" data-testid="settings-codex-check">{t("settings.engine.check")}</Button>
     </div>
     {#if status && ["running", "stopped", "failed"].includes(status.state)}
-      <CodexAccount {request} pushed={account} onChanged={() => void check()} />
+      <CodexAccount {request} running={status.state === "running"} pushed={account} onChanged={() => void check()} />
     {/if}
   {/if}
 </section>

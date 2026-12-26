@@ -2,7 +2,7 @@
   // The app: the shell state of `createApp()` rendered through the frame `App.svelte` (App.tsx App(), 4093-5178).
   // Root contexts hold stable values (a getter object, a forwarder): a context set at init never changes later.
   import { untrack } from "svelte";
-  import { avatarColors, isHidden, NEW_TAB, FOCUS_TAB } from "@web/tabs.ts";
+  import { avatarColors, NEW_TAB, FOCUS_TAB } from "@web/tabs.ts";
   import App from "../App.svelte";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
   import Backdrop from "@/components/app/backdrop.svelte";
@@ -140,7 +140,7 @@
     loadingMain={app.ws.loadingMain}
     mainShown={app.ws.mainShown}
     empty={app.ws.activeId !== NEW_TAB && app.ws.activeId !== FOCUS_TAB && !app.ws.mainShown}
-    emptyText={app.ws.activeId && isHidden(app.ws.activeId, app.conn.enginesOf()) ? t("app.main.codexOff") : undefined}
+    emptyText={app.ws.activeId && app.conn.engineOff(app.ws.activeId) ? t("app.main.codexOff") : undefined}
     phase={app.ws.phase}
     justFinished={app.ws.justFinished}
     split={app.ws.split ? { ...app.ws.split, ratio: app.split.drawnRatio } : undefined}

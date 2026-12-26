@@ -30,7 +30,7 @@ async function show(answers: Record<string, unknown>) {
     const a = answers[m.type];
     return typeof a === "function" ? a(m) : a;
   };
-  view = render(Account, { request, pushed: undefined as CodexAccountResult | undefined });
+  view = render(Account, { request, pushed: undefined as CodexAccountResult | undefined, running: undefined as boolean | undefined, onChanged: undefined as (() => void) | undefined });
   await settle();
 }
 const push = async (r: CodexAccountResult) => {
@@ -62,6 +62,28 @@ it.each<[string, CodexAccountResult, string, boolean]>([
   expect(text("settings-codex-account-state")).toBe(shown);
   expect(!!q("settings-codex-logout")).toBe(signOut);
   expect(!!q("settings-codex-login")).toBe(answer === OUT);
+});
+
+it("a Codex that started or ended after the first answer does not stand next to the other state in the line above", async () => {
+  let state: CodexAccountResult = { account: { state: "stopped" } };
+  await show({ "codex.account": () => state });
+  const onChanged = vi.fn(() => void ((view!.props as any).running = state !== STOPPED));
+  const STOPPED = state;
+  Object.assign(view!.props as any, { onChanged });
+  // The line above says that it runs.
+  state = OUT;
+  (view!.props as any).running = true;
+  await settle();
+  expect(text("settings-codex-account-state")).toBe("Not signed in");
+  // A push says that it ended: the line above is asked again.
+  state = STOPPED;
+  await push(STOPPED);
+  expect(onChanged).toHaveBeenCalled();
+  expect((view!.props as any).running).toBe(false);
+  expect(text("settings-codex-account-state")).toBe("Codex is not running.");
+  const n = calls.length;
+  await settle();
+  expect(calls).toHaveLength(n);
 });
 
 it("a stopped Codex is started only by Show account; a failure has Try again", async () => {
