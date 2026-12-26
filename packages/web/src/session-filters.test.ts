@@ -63,11 +63,10 @@ describe("filterValues", () => {
   it("engine: Codex only when an engines row or a listed session names it", () => {
     expect(filterValues("engine", "", { ...ctx, engines: ["claude", "codex"] }, []).map((v) => v.label)).toEqual(["Claude", "OpenCode", "Codex"]);
   });
-  it("the hint of @engine names the offered engines, in the language of the app", async () => {
-    expect(filterDesc("engine")).toBe("Claude or OpenCode");
-    expect(filterDesc("engine", ["claude", "codex"])).toBe("Claude, OpenCode, or Codex");
+  it("the hint of @engine names the offered engines, short enough for the sidebar in each language", async () => {
+    expect(filterDesc("engine")).toBe("Claude, OpenCode");
     await setLocalePref("vi");
-    expect(filterDesc("engine", ["codex"])).toBe("Claude, OpenCode hoặc Codex");
+    expect(filterDesc("engine", ["codex"])).toBe("Claude, OpenCode, Codex");
     await setLocalePref("system");
   });
   it("hides a value already tagged", () => {

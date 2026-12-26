@@ -114,7 +114,7 @@ function stored(method, params) {
     case "thread/read":
       return t ? { result: { thread: row(t) } } : { error: `thread not loaded: ${params.threadId}` };
     case "thread/turns/list":
-      return t ? { result: page(t.turns, params) } : { error: `thread not loaded: ${params.threadId}` };
+      return t ? { result: page(params.sortDirection === "desc" ? [...t.turns].reverse() : t.turns, params) } : { error: `thread not loaded: ${params.threadId}` };
     case "thread/name/set":
       if (!t || t.archived) return missing;
       t.name = params.name;

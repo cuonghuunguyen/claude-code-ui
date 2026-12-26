@@ -2,7 +2,7 @@
 import { ENGINES, LOCAL_SIDE } from "@claude-ui/protocol";
 import type { Engine } from "@claude-ui/protocol";
 import { ENGINE_NAME } from "./engine-name.ts";
-import { getLocale, t, type Key } from "./i18n.ts";
+import { t, type Key } from "./i18n.ts";
 import { baseName } from "./paths.ts";
 import { FILTER_KEYS, STATUS_VALUES, isKey, same, statusLabel, type FilterKey, type FilterTag } from "./session-filters.ts";
 import { projectName } from "./tabs.ts";
@@ -11,7 +11,7 @@ const DESC_KEY = { project: "sidebar.filter.desc.project", side: "sidebar.filter
 /** The engines this app offers: Codex only when a daemon or a session names it. */
 const offered = (engines?: Engine[]) => ENGINES.filter((e) => e !== "codex" || engines?.includes(e));
 /** The one-line description of a filter name in the suggestion list; for `engine` the names of the offered engines. */
-export const filterDesc = (k: FilterKey, engines?: Engine[]) => (k === "engine" ? new Intl.ListFormat(getLocale(), { type: "disjunction" }).format(offered(engines).map((e) => ENGINE_NAME[e])) : t(DESC_KEY[k]));
+export const filterDesc = (k: FilterKey, engines?: Engine[]) => (k === "engine" ? offered(engines).map((e) => ENGINE_NAME[e]).join(", ") : t(DESC_KEY[k]));
 
 export type FilterToken = { start: number; stage: "name"; query: string } | { start: number; stage: "value"; key: FilterKey; query: string };
 
