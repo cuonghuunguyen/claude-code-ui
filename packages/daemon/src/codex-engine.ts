@@ -49,10 +49,12 @@ const WIDER_NOTICE = "Permission mode changed: it applies from the next turn. A 
 const OLD_TURN = "Codex still ran the stopped turn; it was stopped again.";
 const OLD_TURN_NOTICE = `${OLD_TURN} Send the prompt again.`;
 const TURNS_CHANGED = "The turns of this session changed; it shows them now. Check them, then rewind again.";
-const REPORT_NOTICE = "Codex started a turn for the result of a subagent, with a wider permission mode than this session has now. It was stopped. The model reads the result with your next prompt.";
-const REWIND_NOTICE = "Codex started a turn for the result of a subagent during the rewind. It was stopped. The model reads the result with your next prompt.";
-const OFF_NOTICE = `Codex started a turn for the result of a subagent. It was stopped: ${CODEX_OFF} The model reads the result with your next prompt.`;
-const UNKNOWN_NOTICE = "Codex started a turn for the result of a subagent after this session let go of it, so its permission mode is not known. It was stopped. The model reads the result with your next prompt.";
+/** Codex adds it after the first answer of the model in the next turn (measured), so a turn without a tool call ends before it. */
+const RESULT_LATER = "The model gets the result during your next prompt, or only with the one after it.";
+const REPORT_NOTICE = `Codex started a turn for the result of a subagent, with a wider permission mode than this session has now. It was stopped. ${RESULT_LATER}`;
+const REWIND_NOTICE = `Codex started a turn for the result of a subagent during the rewind. It was stopped. ${RESULT_LATER}`;
+const OFF_NOTICE = `Codex started a turn for the result of a subagent. It was stopped: ${CODEX_OFF} ${RESULT_LATER}`;
+const UNKNOWN_NOTICE = `Codex started a turn for the result of a subagent after this session let go of it, so its permission mode is not known. It was stopped. ${RESULT_LATER}`;
 const JOINED_NOTICE = "Your prompt joined that turn. Send it again.";
 const JOINED_COMMAND_NOTICE = "Your command ran in that turn and ended with it. Check what it did before you run it again.";
 const AGAIN_NOTICE = `${OLD_TURN} Try again.`;
@@ -127,6 +129,8 @@ type Turn = {
   interrupted?: true;
   /** Codex said that it takes no message any more. */
   closed?: true;
+  /** Its end was shown already, as the end of the turn that it joined. */
+  ended?: true;
   usage: TokenUsage;
   failed?: true;
   limit?: true;
@@ -564,6 +568,11 @@ class CodexSession implements EngineSession, ThreadHandler {
         return this.settleOver();
       }
       if (this.turn !== turn) this.remember(turn);
+      // Answered in one that is over: the end of that one was its end.
+      else if (old?.over && !old.refused && !old.stopped) {
+        turn.ended = true;
+        return this.finish(turn);
+      }
       // Codex named that turn before only now, and this prompt joined it.
       else if (old && (old.refused || !turn.stopped)) return this.joinedOld(turn, old);
       // A Stop while the request was on its way, also one that ended the turn here.
@@ -937,7 +946,10 @@ class CodexSession implements EngineSession, ThreadHandler {
         // Its start only: the end of an earlier command can come after its turn, when the next one was sent.
         if (method === "item/started" && p.item.source === "userShell") {
           const old = this.past.get(p.turnId);
-          if (this.next?.bash && p.turnId === turn?.id) this.next = undefined;
+          if (this.next?.bash && (p.turnId === turn?.id || old?.over)) {
+            if (old?.refused && !this.next.stopped) this.notice(`old_turn:${randomUUID()}`, JOINED_COMMAND_NOTICE);
+            this.next = undefined;
+          }
           // The command joined a turn that was stopped at its start: it ends with that one.
           else if (turn?.bash && !turn.id && old?.refused) {
             turn.id = p.turnId;
@@ -1281,8 +1293,8 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.emitAll([...this.mapper.endTurn(), ...this.agents.endForks()]);
     const lost = this.settleMessages(turn);
     const key = turn.id ?? randomUUID();
-    if (turn.stopped) this.session.emit({ type: "turn_interrupted", id: `interrupted:${key}` });
-    else if (!turn.bash) this.session.emit({ type: "turn_result", id: `turn:${key}`, durationMs: durationMs ?? Date.now() - turn.at, usage: turn.usage, isError: !!turn.failed });
+    if (turn.stopped && !turn.ended) this.session.emit({ type: "turn_interrupted", id: `interrupted:${key}` });
+    else if (!turn.bash && !turn.ended) this.session.emit({ type: "turn_result", id: `turn:${key}`, durationMs: durationMs ?? Date.now() - turn.at, usage: turn.usage, isError: !!turn.failed });
     this.dropAsks(this.id);
     if (this.mail || this.owed.size) this.expect();
     this.session.turnOver();
@@ -1481,7 +1493,8 @@ class CodexSession implements EngineSession, ThreadHandler {
       // An interrupt ends the turn, not its commands.
       if (commands.length) await this.server.request("thread/backgroundTerminals/clean", { threadId: this.id });
     } catch (err) {
-      this.stopFailed(err as Error);
+      // A closed session has no one to tell. Its prompt can have joined a turn that was interrupted before.
+      if (!this.closed) this.stopFailed(err as Error);
     }
   }
 

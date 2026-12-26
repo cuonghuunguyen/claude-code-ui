@@ -290,7 +290,7 @@ describe("a turn that Codex starts for the end of a background subagent", { tags
     await report();
     await until(() => d.sent("turn/interrupt").length === 1);
     await until(() => d.state(id) === "idle");
-    expect(d.parts(id).filter((p) => p.type === "notice").map((p) => p.text)).toEqual([`Codex started a turn for the result of a subagent. It was stopped: ${OFF} The model reads the result with your next prompt.`]);
+    expect(d.parts(id).filter((p) => p.type === "notice").map((p) => p.text)).toEqual([`Codex started a turn for the result of a subagent. It was stopped: ${OFF} The model gets the result during your next prompt, or only with the one after it.`]);
   });
 });
 
