@@ -19,6 +19,8 @@ export class CodexError extends Error {
 }
 
 const TIMEOUT_MS = 20_000;
+/** They only stop something, or tell the model that something was stopped: a process that still runs takes them also while Codex is off (another daemon on the same config folder turned it off). */
+const STOPS = new Set(["turn/interrupt", "thread/backgroundTerminals/list", "thread/backgroundTerminals/clean", "thread/backgroundTerminals/terminate", "thread/inject_items"]);
 /** A stop: end of stdin, then SIGTERM after this, then SIGKILL after this again. */
 const KILL_AFTER_MS = 2000;
 const STDERR_KEPT = 2048;
@@ -33,7 +35,7 @@ const INSTALL = `"npm install -g @openai/codex"`;
 export type CodexServerOptions = {
   /** Settings `codex.path`: "" = look `codex` up on PATH. */
   path: () => string;
-  /** Codex is turned off: no process starts, `--version` included, and every request fails with `engine_off`. */
+  /** Codex is turned off: no process starts, `--version` included, and every request fails with `engine_off` (but see STOPS). */
   off?: () => boolean;
   /** Test seam: the argv prefix used while `path()` is "" (replaces the PATH lookup). */
   command?: string[];
@@ -73,6 +75,8 @@ export type CodexServer = {
   /** A process of `alone` runs. */
   helping(): boolean;
   running(): boolean;
+  /** Codex is turned off: every request that does not stop something fails. */
+  off(): boolean;
   /** The environment of the process. */
   env(): NodeJS.ProcessEnv;
   /** Each notification `method`, of any thread or none. The returned function ends it. */
@@ -441,7 +445,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
       return () => void (handlers.get(threadId) === h && handlers.delete(threadId));
     },
     adopt: (threadId, parentId) => void (!owner(threadId) && threadId !== parentId && parents.set(threadId, parentId)),
-    request: async <T>(method: string, params: unknown, timeoutMs?: number) => ask<T>(await ensure(), method, params, timeoutMs),
+    request: async <T>(method: string, params: unknown, timeoutMs?: number) => ask<T>(STOPS.has(method) && proc?.ready ? proc : await ensure(), method, params, timeoutMs),
     async alone<T>(method: string, params: unknown, waitMs: number) {
       if (closed) throw stopped();
       const own = createCodexServer({ ...o, helper: true });
@@ -459,6 +463,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     },
     helping: () => helpers.size > 0,
     running: () => !!proc?.ready,
+    off: () => !!o.off?.(),
     onUp: (cb) => void upListeners.push(cb),
     env,
     onGlobal(method, cb) {

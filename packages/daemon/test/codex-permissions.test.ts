@@ -300,6 +300,7 @@ describe("Codex reports a turn late", () => {
       adopt: () => {},
       up: true,
       running: () => server.up,
+      off: () => false,
       request: (method: string, params: object) =>
         method === "config/read" ? Promise.resolve({ config: { model: "m" } })
         : /\/list$/.test(method) && !(method === "thread/turns/list" && (params as { threadId: string }).threadId === T) ? Promise.resolve({ data: method === "thread/list" && !(params as { archived?: boolean }).archived ? kids : [] }) // no turn of another Codex
@@ -311,6 +312,8 @@ describe("Codex reports a turn late", () => {
     session.subscribe(0, (e) => parts.push(e.part));
     const raw = (method: string, p: object, threadId = T) => handler.notify(method, { threadId, ...p }, threadId);
     const notify = (method: string, turnId: string, status?: string) => raw(method, { turn: { id: turnId, status } });
+    /** Codex starts the turn `id` itself: a subagent of the turn `root` ended. */
+    const report = (id: string, root = "t1") => raw("turn/started", { turn: { id, rootTurnId: root } });
     const child = (rootTurnId: string) => raw("turn/started", { turn: { id: "child-turn", rootTurnId } }, CHILD);
     const spawn = (turnId: string) => {
       kids.push({ id: CHILD, parentThreadId: T });
@@ -325,7 +328,7 @@ describe("Codex reports a turn late", () => {
         await vi.advanceTimersByTimeAsync(0);
       }
     };
-    return { server, session, liveChanges, parts, calls, settleChild, raw, notify, child, spawn, childAsks, interrupted, of: (m: string) => calls.filter((c) => c.method === m), notices: () => parts.filter((p) => p.type === "notice").map((p) => p.text), flush: () => vi.advanceTimersByTimeAsync(0) };
+    return { server, session, liveChanges, parts, calls, settleChild, raw, notify, report, child, spawn, childAsks, interrupted, of: (m: string) => calls.filter((c) => c.method === m), notices: () => parts.filter((p) => p.type === "notice").map((p) => p.text), flush: () => vi.advanceTimersByTimeAsync(0) };
   }
   type Stub = ReturnType<typeof open>;
   /** Turn `id` runs the prompt. */
@@ -1097,5 +1100,540 @@ describe("Codex reports a turn late", () => {
     s.notify("turn/completed", "compact", "completed");
     expect(s.session.live()).toBe(true);
     expect(s.session.releaseQuery()).toBe(true);
+  });
+
+  describe("a turn that Codex starts for the end of a background subagent", { tags: ["user-visible"] }, () => {
+    const REFUSED = "Codex started a turn for the result of a subagent, with a wider permission mode than this session has now. It was stopped. The model gets the result during your next prompt, or only with the one after it.";
+    /** Turn t1 ended, its subagent runs. Without a mode: the one of the stub, bypass. */
+    async function later(mode?: "default" | "plan") {
+      const s = open();
+      if (mode) await s.session.setPermissionMode(mode);
+      await begin(s, "t1");
+      s.raw("item/completed", { turnId: "t1", item: { type: "subAgentActivity", id: "spawn", kind: "started", agentThreadId: CHILD, agentPath: "/root/reader" } });
+      s.child("t1");
+      s.notify("turn/completed", "t1", "completed");
+      const mail = () => s.raw("item/started", { turnId: "t1", item: { type: "subAgentActivity", id: "done", kind: "completed", agentThreadId: CHILD } });
+      /** The subagent ends; `id`: Codex starts this turn for it. */
+      const ends = (id?: string) => {
+        s.raw("turn/completed", { turn: { id: "child-turn", status: "completed" } }, CHILD);
+        mail();
+        if (id) s.report(id);
+      };
+      /** Codex takes the mode it was told: `RULES_MS` after its answer it is asked again. */
+      const taken = async () => {
+        s.of("thread/settings/update").at(-1)!.resolve({});
+        // The second request proves the more the later it is asked: a turn of the old mode can be told some ms after the first answer.
+        const asked = s.of("thread/settings/update").length;
+        await vi.advanceTimersByTimeAsync(499);
+        expect(s.of("thread/settings/update")).toHaveLength(asked);
+        await vi.advanceTimersByTimeAsync(1);
+        s.of("thread/settings/update").at(-1)!.resolve({});
+        await s.flush();
+      };
+      const states = () => s.parts.filter((p) => p.type === "session_state").map((p) => (p.working ? "working" : p.state));
+      const results = () => s.parts.filter((p) => p.type === "turn_result" || p.type === "turn_interrupted").map((p) => p.id);
+      const say = (turnId: string, text: string) => s.raw("item/completed", { turnId, item: { type: "agentMessage", id: text, text } });
+      const updates = () => s.of("thread/settings/update").map((c) => c.params.approvalPolicy);
+      return { ...s, mail, ends, taken, states, results, say, updates };
+    }
+
+    it("is a turn of the session: it shows its state, answer and end, takes a message and has Stop; the session never looks idle before it", async () => {
+      const s = await later();
+      expect(s.states().at(-1)).toBe("working");
+      s.ends("r1");
+      expect(s.states().slice(-2)).toEqual(["working", "running"]);
+      s.say("r1", "It ended.");
+      s.session.prompt("and now?");
+      expect(s.of("turn/steer")[0]!.params).toMatchObject({ expectedTurnId: "r1" });
+      s.of("turn/steer")[0]!.resolve({});
+      s.raw("item/completed", { turnId: "r1", item: { type: "userMessage", id: "u", clientId: s.of("turn/steer")[0]!.params.clientUserMessageId } });
+      s.notify("turn/completed", "r1", "completed");
+      expect(s.results()).toEqual(["turn:t1", "turn:r1"]);
+      expect(s.states().at(-1)).toBe("idle");
+      expect([s.interrupted(), s.notices()]).toEqual([[], []]);
+
+      s.report("r2");
+      void s.session.interrupt();
+      expect(s.interrupted()).toEqual(["r2"]);
+      s.notify("turn/completed", "r2", "interrupted");
+      expect(s.results().at(-1)).toBe("interrupted:r2");
+      // What comes after the Stop does not run, and says nothing.
+      s.report("r3");
+      expect(s.interrupted()).toEqual(["r2", "r3"]);
+      expect([s.session.currentState(), s.notices()]).toEqual(["idle", []]);
+      // Nor a subagent of the stopped turn that Codex tells about only during the next one: it names the first turn as its root.
+      await begin(s, "t2", "go on");
+      s.raw("turn/started", { turn: { id: "late", rootTurnId: "t1" } }, "00000000-0000-7000-8000-0000000000c3");
+      expect(s.interrupted()).toEqual(["r2", "r3", "late"]);
+    });
+
+    it("no such turn comes: the session is idle one second after the subagent ended; at once in Plan mode and after a Stop", async () => {
+      for (const how of ["none", "plan", "stop"]) {
+        const s = await later(how === "plan" ? "plan" : undefined);
+        s.ends();
+        if (how === "stop") void s.session.interrupt();
+        await s.flush();
+        expect([how, s.states().at(-1), s.session.releaseQuery()]).toEqual([how, how === "none" ? "working" : "idle", how !== "none"]);
+        if (how !== "none") continue;
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(s.states().at(-1)).toBe("idle");
+        expect(s.session.releaseQuery()).toBe(true);
+      }
+    });
+
+    it("a subagent that ends during a turn keeps the session at work after it only when the model did not read that", async () => {
+      const usage = { turnId: "t2", tokenUsage: { last: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, totalTokens: 2 } } };
+      for (const [read, first] of [[true, "end"], [true, "mail"], [false, "end"]] as const) {
+        const s = await later();
+        await begin(s, "t2", "second");
+        s.raw("item/started", { turnId: "t2", item: { type: "reasoning", id: "think" } });
+        // Codex tells both in either order.
+        if (first === "end") s.ends();
+        else s.mail(), s.raw("turn/completed", { turn: { id: "child-turn", status: "completed" } }, CHILD);
+        s.raw("item/started", { turnId: "t2", item: { type: "agentMessage", id: "m", text: "" } });
+        s.raw("thread/tokenUsage/updated", usage);
+        // The next request to the model has it.
+        if (read) s.raw("item/started", { turnId: "t2", item: { type: "agentMessage", id: "m2", text: "" } });
+        s.notify("turn/completed", "t2", "completed");
+        expect([read, s.states().at(-1)]).toEqual([read, read ? "idle" : "working"]);
+      }
+    });
+
+    it("runs in the session's mode, also after a change while the subagent ran", async () => {
+      const s = await later("default");
+      await s.session.setPermissionMode("bypassPermissions");
+      await s.flush();
+      expect(s.of("thread/settings/update")[0]!.params).toMatchObject({ threadId: T, approvalPolicy: "on-request", sandboxPolicy: { type: "dangerFullAccess" }, model: "m", collaborationMode: { mode: "default" } });
+      s.of("thread/settings/update")[0]!.resolve({});
+      await s.flush();
+      await s.session.setModel("default");
+      await s.flush();
+      expect(s.updates()).toHaveLength(1);
+      s.ends("r1");
+      s.session.prompt("joins");
+      expect(s.of("turn/steer")).toHaveLength(1);
+      expect(s.interrupted()).toEqual([]);
+    });
+
+    it("never runs in a wider mode: it is stopped while Codex has not taken the stricter one, also shortly after its answer", async () => {
+      for (const answer of ["none", "refused", "taken", "not confirmed", "confirmed"]) {
+        const s = await later();
+        const changed = s.session.setPermissionMode("default");
+        await s.settleChild();
+        const update = s.of("thread/settings/update")[0]!;
+        if (answer === "refused") update.reject(new Error("no"));
+        else if (answer === "confirmed") await s.taken();
+        else if (answer !== "none") update.resolve({});
+        await vi.advanceTimersByTimeAsync(answer === "not confirmed" ? 5_000 : 400);
+        await changed;
+        const before = s.interrupted().length;
+        s.report("r1");
+        const runs = answer === "confirmed";
+        expect([answer, s.interrupted().slice(before), s.session.currentState()]).toEqual([answer, runs ? [] : ["r1"], runs ? "running" : "idle"]);
+        expect(s.notices().includes(REFUSED)).toBe(!runs);
+      }
+      // An answer that a newer turn made old: Codex has the rules of that turn.
+      let s = await later();
+      void s.session.setPermissionMode("default");
+      await s.settleChild();
+      s.of("thread/settings/update")[0]!.resolve({});
+      await s.flush();
+      void s.session.setPermissionMode("bypassPermissions");
+      await begin(s, "t2", "second");
+      await vi.advanceTimersByTimeAsync(500);
+      void s.session.setPermissionMode("default");
+      s.notify("turn/completed", "t2", "completed");
+      await vi.advanceTimersByTimeAsync(0);
+      s.report("r1", "t2");
+      expect(s.interrupted().at(-1)).toBe("r1");
+      // Codex let the thread go: its rules are not known.
+      s = await later();
+      s.raw("thread/closed", {});
+      s.report("r1");
+      expect([s.interrupted(), s.session.currentState()]).toEqual([["r1"], "idle"]);
+      // The notice claims no wider mode.
+      expect(s.notices().at(-1)).toMatch(/its permission mode is not known/);
+    });
+
+    it("a prompt that is sent when it starts is answered: in that turn, or in the next one", async () => {
+      // Not sent yet: it joins.
+      let s = await later();
+      s.session.prompt("second");
+      s.ends("r1");
+      await s.flush();
+      expect(texts(s)).toEqual(["first"]);
+      expect(s.of("turn/steer").map((c) => c.params.input[0].text)).toEqual(["second"]);
+
+      for (const joined of [true, false]) {
+        s = await later();
+        s.session.prompt("second");
+        await s.flush();
+        s.ends("r1");
+        s.say("r1", "report");
+        s.raw("thread/tokenUsage/updated", { turnId: "r1", tokenUsage: { last: { inputTokens: 100, cachedInputTokens: 0, outputTokens: 50, totalTokens: 150 } } });
+        if (!joined) {
+          s.notify("turn/completed", "r1", "completed");
+          expect(s.session.currentState()).toBe("running");
+          s.notify("turn/started", "t2");
+        }
+        s.of("turn/start")[1]!.resolve({ turn: { id: joined ? "r1" : "t2" } });
+        await s.flush();
+        s.notify("turn/completed", joined ? "r1" : "t2", "completed");
+        // Each turn has its own end, with its own tokens.
+        expect(s.parts.filter((p) => p.type === "turn_result").map((p) => [p.id, p.usage.inputTokens])).toEqual([["turn:t1", 0], ["turn:r1", 100], ...(joined ? [] : [["turn:t2", 0]])]);
+        expect([s.session.currentState(), s.interrupted(), s.notices()]).toEqual(["idle", [], []]);
+      }
+      // The answer to the request comes last.
+      s = await later();
+      s.session.prompt("second");
+      await s.flush();
+      s.ends("r1");
+      s.notify("turn/completed", "r1", "completed");
+      s.of("turn/start")[1]!.resolve({ turn: { id: "r1" } });
+      await s.flush();
+      expect(s.results()).toEqual(["turn:t1", "turn:r1"]);
+    });
+
+    it("a prompt that Codex refuses in that moment leaves the turn running, and Stop ends it", async () => {
+      const s = await later();
+      s.session.prompt("second");
+      await s.flush();
+      s.ends("r1");
+      s.of("turn/start")[1]!.reject(new Error("no"));
+      await s.flush();
+      expect([s.session.currentState(), s.notices()]).toEqual(["running", ["no"]]);
+      void s.session.interrupt();
+      expect(s.interrupted()).toEqual(["r1"]);
+      s.notify("turn/completed", "r1", "interrupted");
+      expect([s.results().at(-1), s.session.currentState()]).toEqual(["interrupted:r1", "idle"]);
+    });
+
+    it("a ! command that is sent when it starts runs in it: the session ends with it, and Stop stops it", async () => {
+      for (const stop of [false, true]) {
+        const s = await later();
+        s.session.bash("ls");
+        await s.flush();
+        s.ends("r1");
+        s.of("thread/shellCommand")[0]!.resolve({});
+        s.raw("item/started", { turnId: "r1", item: { type: "commandExecution", id: "cmd", command: "ls", source: "userShell" } });
+        await s.flush();
+        expect(s.session.currentState()).toBe("running");
+        if (stop) void s.session.interrupt();
+        expect(s.interrupted()).toEqual(stop ? ["r1"] : []);
+        s.notify("turn/completed", "r1", stop ? "interrupted" : "completed");
+        expect([s.results().at(-1), s.session.currentState(), s.notices()]).toEqual([stop ? "interrupted:r1" : "turn:r1", "idle", []]);
+      }
+      // That turn ended first: the command runs in a turn of its own.
+      const s = await later();
+      s.session.bash("ls");
+      await s.flush();
+      s.ends("r1");
+      s.notify("turn/completed", "r1", "completed");
+      expect([s.results().at(-1), s.session.currentState()]).toEqual(["turn:r1", "running"]);
+      s.notify("turn/started", "cmd");
+      s.notify("turn/completed", "cmd", "completed");
+      expect([s.session.currentState(), s.interrupted()]).toEqual(["idle", []]);
+    });
+
+    it("a ! command that joined one which was stopped at its start, or was over by then, ends with it", { tags: ["regression"] }, async () => {
+      const shell = (s: Stub, method: string, turnId = "r1") => s.raw(method, { turnId, item: { type: "commandExecution", id: "cmd", command: "ls", source: "userShell", ...(method === "item/completed" && { status: "completed", exitCode: 0 }) } });
+      for (const how of ["mode", "stop"]) {
+        const s = await later();
+        if (how === "mode") {
+          void s.session.setPermissionMode("default");
+          await s.settleChild();
+        }
+        s.session.bash("ls");
+        await s.flush();
+        if (how === "stop") void s.session.interrupt();
+        s.report("r1");
+        s.of("thread/shellCommand")[0]!.resolve({});
+        shell(s, "item/started");
+        s.notify("turn/completed", "r1", "interrupted");
+        expect([how, s.results(), s.session.currentState(), s.interrupted().at(-1)]).toEqual([how, ["turn:t1", "interrupted:r1"], "idle", "r1"]);
+        const told = s.notices();
+        expect(told.at(-1)).toBe(how === "mode" ? "Your command ran in that turn and ended with it. Check what it did before you run it again." : undefined);
+        // No late word about a Stop that Codex did confirm.
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(s.notices()).toEqual(told);
+      }
+      const s = await later();
+      s.session.bash("ls");
+      await s.flush();
+      s.ends("r1");
+      s.notify("turn/completed", "r1", "completed");
+      expect(s.session.currentState()).toBe("running");
+      shell(s, "item/started");
+      expect(s.states().at(-1)).toBe("working");
+      // The next command is sent before Codex tells the end of this one.
+      s.session.bash("ls");
+      await s.flush();
+      shell(s, "item/completed");
+      expect(s.states().at(-1)).toBe("running");
+      s.notify("turn/started", "cmd");
+      s.notify("turn/completed", "cmd", "completed");
+      expect([s.states().at(-1), s.interrupted()]).toEqual(["idle", []]);
+    });
+
+    it.each(["over", "stopped at its start"])("a ! command that joined one which was %s ends, also when the next one already runs", { tags: ["regression"] }, async (how) => {
+      const s = await later();
+      const refused = how !== "over";
+      if (refused) {
+        void s.session.setPermissionMode("default");
+        await s.settleChild();
+      }
+      s.session.bash("ls");
+      await s.flush();
+      s.report("r1");
+      s.notify("turn/completed", "r1", refused ? "interrupted" : "completed");
+      if (refused) void s.session.setPermissionMode("bypassPermissions");
+      s.report("r2");
+      s.raw("item/started", { turnId: "r1", item: { type: "commandExecution", id: "cmd", command: "ls", source: "userShell" } });
+      expect(s.session.currentState()).toBe("running");
+      s.notify("turn/completed", "r2", "completed");
+      expect([s.session.currentState(), s.results().at(-1)]).toEqual(["idle", "turn:r2"]);
+      expect(s.notices().filter((n) => n.startsWith("Your command ran in that turn"))).toHaveLength(refused ? 1 : 0);
+    });
+
+    it("a prompt that was answered in one which is over ends without a second end or a notice, also when the next one was stopped at its start", { tags: ["regression"] }, async () => {
+      const s = await later();
+      s.session.prompt("second");
+      await s.flush();
+      s.ends("r1");
+      s.say("r1", "Answer of both.");
+      s.notify("turn/completed", "r1", "completed");
+      void s.session.setPermissionMode("default");
+      s.report("r2");
+      const told = s.notices();
+      s.of("turn/start")[1]!.resolve({ turn: { id: "r1" } });
+      await s.flush();
+      s.notify("turn/completed", "r2", "interrupted");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect([s.session.currentState(), s.results(), s.notices()]).toEqual(["idle", ["turn:t1", "turn:r1"], told]);
+    });
+
+    it("two of them before Codex answers a prompt: each turn ends, whichever the prompt joined", { tags: ["regression"] }, async () => {
+      for (const at of ["r1", "r2", "t2"]) {
+        const s = await later();
+        s.session.prompt("second");
+        await s.flush();
+        s.ends("r1");
+        s.notify("turn/completed", "r1", "completed");
+        s.report("r2");
+        s.of("turn/start")[1]!.resolve({ turn: { id: at } });
+        await s.flush();
+        s.notify("turn/completed", "r2", "completed");
+        if (at === "t2") s.notify("turn/started", "t2"), s.notify("turn/completed", "t2", "completed");
+        expect([at, s.results(), s.session.currentState(), s.notices()]).toEqual([at, ["turn:t1", "turn:r1", "turn:r2", ...(at === "t2" ? ["turn:t2"] : [])], "idle", []]);
+      }
+    });
+
+    it("a prompt that joined one which was stopped at its start is told so, also when the next one already runs", { tags: ["regression"] }, async () => {
+      const s = await later();
+      void s.session.setPermissionMode("default");
+      await s.settleChild();
+      s.session.prompt("second");
+      await vi.advanceTimersByTimeAsync(3_000);
+      s.report("r1");
+      s.notify("turn/completed", "r1", "interrupted");
+      // Codex took the narrower mode meanwhile.
+      await s.taken();
+      void s.session.setPermissionMode("bypassPermissions");
+      s.report("r2");
+      s.of("turn/start")[1]!.resolve({ turn: { id: "r1" } });
+      await s.flush();
+      s.notify("turn/completed", "r2", "completed");
+      expect([s.session.currentState(), s.notices().at(-1)]).toEqual(["idle", "Your prompt joined that turn. Send it again."]);
+    });
+
+    it("a session that closes while a prompt waits for it interrupts the turn of the prompt too", { tags: ["regression"] }, async () => {
+      const s = await later();
+      s.session.prompt("second");
+      await s.flush();
+      s.ends("r1");
+      void s.session.close();
+      await s.flush();
+      s.of("turn/start")[1]!.resolve({ turn: { id: "t2" } });
+      await s.flush();
+      expect(s.interrupted()).toEqual(["r1", "t2"]);
+    });
+
+    it("a session that closes while a prompt waits for it says nothing when the prompt joined it and Codex ended it already", { tags: ["regression"] }, async () => {
+      const s = await later();
+      s.session.prompt("second");
+      await s.flush();
+      s.ends("r1");
+      void s.session.close();
+      await s.flush();
+      s.of("turn/start")[1]!.resolve({ turn: { id: "r1" } });
+      await s.flush();
+      s.of("turn/interrupt").at(-1)!.reject(new Error("Codex refused the request: no active turn to interrupt"));
+      await s.flush();
+      expect(s.notices()).toEqual([]);
+    });
+
+    it("during a rewind it is stopped, and the notice blames no permission mode", { tags: ["regression"] }, async () => {
+      const s = await later();
+      s.ends();
+      await vi.advanceTimersByTimeAsync(1_100);
+      void s.session.rewind(s.parts.find((p) => p.type === "user_text").id, "conversation").catch(() => {});
+      s.report("r1");
+      expect(s.interrupted()).toEqual(["r1"]);
+      expect(s.notices()).toEqual(["Codex started a turn for the result of a subagent during the rewind. It was stopped. The model gets the result during your next prompt, or only with the one after it."]);
+    });
+
+    it("runs again after a wider mode that Codex refused was taken back", { tags: ["regression"] }, async () => {
+      const s = await later("default");
+      void s.session.setPermissionMode("bypassPermissions");
+      await s.flush();
+      s.of("thread/settings/update")[0]!.reject(new Error("timeout"));
+      await s.flush();
+      void s.session.setPermissionMode("default");
+      await s.flush();
+      expect(s.updates()).toHaveLength(2);
+      await s.taken();
+      s.ends("r1");
+      expect([s.interrupted(), s.session.currentState()]).toEqual([[], "running"]);
+    });
+
+    it("the session stays at work when a subagent ends just before the turn and Codex tells that only after it", async () => {
+      // Without a turn: Codex tells the end on the thread of the subagent first.
+      const idle = await later();
+      idle.raw("turn/completed", { turn: { id: "child-turn", status: "completed" } }, CHILD);
+      expect([idle.states().at(-1), idle.session.releaseQuery()]).toEqual(["working", false]);
+      const s = await later();
+      await begin(s, "t2", "second");
+      s.raw("turn/completed", { turn: { id: "child-turn", status: "completed" } }, CHILD);
+      s.notify("turn/completed", "t2", "completed");
+      expect([s.states().at(-1), s.session.releaseQuery()]).toEqual(["working", false]);
+      s.mail();
+      s.report("r1", "t2");
+      expect(s.states().slice(-2)).toEqual(["working", "running"]);
+    });
+
+    it("a prompt does not run with the wider mode of such a turn: it waits for its end, or is stopped with it when it joined", async () => {
+      // The mode is narrower, Codex did not take it yet.
+      const narrowed = async () => {
+        const s = await later();
+        void s.session.setPermissionMode("default");
+        await s.settleChild();
+        return s;
+      };
+      let s = await narrowed();
+      s.session.prompt("second");
+      await s.flush();
+      s.report("r1");
+      await vi.advanceTimersByTimeAsync(3_100);
+      expect(texts(s)).toEqual(["first"]);
+      s.notify("turn/completed", "r1", "interrupted");
+      await vi.advanceTimersByTimeAsync(20);
+      expect(texts(s)).toEqual(["first", "second"]);
+
+      s = await narrowed();
+      s.session.prompt("second");
+      await vi.advanceTimersByTimeAsync(3_000);
+      s.report("r1");
+      s.of("turn/start")[1]!.resolve({ turn: { id: "r1" } });
+      await s.flush();
+      // It takes no message any more.
+      s.session.prompt("third");
+      await s.flush();
+      expect(s.of("turn/steer")).toEqual([]);
+      s.notify("turn/completed", "r1", "interrupted");
+      expect(s.interrupted()).toEqual(["child-turn", "r1"]);
+      expect(s.notices().slice(-2)).toEqual([REFUSED, "Your prompt joined that turn. Send it again."]);
+      expect([s.results().at(-1), s.session.currentState()]).toEqual(["interrupted:r1", "running"]);
+
+      // That turn is over when the answer names it.
+      s = await narrowed();
+      s.session.prompt("second");
+      await vi.advanceTimersByTimeAsync(3_000);
+      s.report("r1");
+      s.notify("turn/completed", "r1", "interrupted");
+      s.of("turn/start")[1]!.resolve({ turn: { id: "r1" } });
+      await s.flush();
+      expect([s.results().at(-1), s.session.currentState()]).toEqual(["interrupted:r1", "idle"]);
+
+      // The answer names that turn before Codex began it.
+      s = await narrowed();
+      s.session.prompt("second");
+      await vi.advanceTimersByTimeAsync(3_000);
+      s.of("turn/start")[1]!.resolve({ turn: { id: "r1" } });
+      await s.flush();
+      s.report("r1");
+      expect(s.interrupted()).toEqual(["child-turn", "r1"]);
+      expect(s.notices().slice(-2)).toEqual([REFUSED, "Your prompt joined that turn. Send it again."]);
+      s.notify("turn/completed", "r1", "interrupted");
+      expect([s.results().at(-1), s.session.currentState()]).toEqual(["interrupted:r1", "idle"]);
+    });
+
+    it("Stop also ends it while the answer to a prompt is on its way", async () => {
+      for (const joined of [true, false]) {
+        const s = await later();
+        s.session.prompt("second");
+        await s.flush();
+        s.ends("r1");
+        void s.session.interrupt();
+        expect(s.interrupted()).toEqual(["r1"]);
+        s.notify("turn/completed", "r1", "interrupted");
+        if (!joined) s.notify("turn/started", "t2");
+        s.of("turn/start")[1]!.resolve({ turn: { id: joined ? "r1" : "t2" } });
+        await s.flush();
+        expect(s.interrupted()).toEqual(joined ? ["r1"] : ["r1", "t2"]);
+        if (!joined) s.notify("turn/completed", "t2", "interrupted");
+        expect([s.results().at(-1), s.session.currentState()]).toEqual([`interrupted:${joined ? "r1" : "t2"}`, "idle"]);
+      }
+    });
+
+    it("a card of another subagent stays open during it; the answer leads back to the turn", async () => {
+      const s = await later();
+      s.childAsks();
+      s.report("r1");
+      expect(s.session.currentState()).toBe("needs_input");
+      s.session.respond(s.parts.find((p) => p.type === "permission_request").requestId, { decision: "allow" });
+      expect(s.session.currentState()).toBe("running");
+    });
+
+    it("a subagent that it starts has the mode of that turn, not the one of the first turn", async () => {
+      const NEXT = "00000000-0000-7000-8000-0000000000c2";
+      const start = (s: Stub, first: "item" | "turn") => {
+        const item = () => s.raw("item/completed", { turnId: "r1", item: { type: "subAgentActivity", id: "spawn2", kind: "started", agentThreadId: NEXT, agentPath: "/root/next" } });
+        if (first === "item") item();
+        // It names the first turn as its root.
+        s.raw("turn/started", { turn: { id: "next-turn", rootTurnId: "t1" } }, NEXT);
+        if (first === "turn") item();
+      };
+      const narrower = await later();
+      void narrower.session.setPermissionMode("default");
+      await narrower.settleChild();
+      await narrower.taken();
+      await vi.advanceTimersByTimeAsync(4_000);
+      narrower.report("r1");
+      start(narrower, "item");
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(narrower.interrupted()).toEqual(["child-turn"]);
+
+      for (const first of ["item", "turn"] as const) {
+        const wider = await later("default");
+        void wider.session.setPermissionMode("bypassPermissions");
+        await wider.flush();
+        wider.of("thread/settings/update")[0]!.resolve({});
+        await wider.flush();
+        wider.ends("r1");
+        start(wider, first);
+        wider.notify("turn/completed", "r1", "completed");
+        void wider.session.setPermissionMode("default");
+        await vi.advanceTimersByTimeAsync(4_000);
+        expect([first, wider.interrupted()]).toEqual([first, ["next-turn"]]);
+      }
+    });
+
+    it("a rewind to a prompt that joined it is refused: it would cut the answer before the prompt too", async () => {
+      const s = await two();
+      Object.assign(s.stored[1], { rootTurnId: "t1" });
+      const preview = s.preview(1);
+      await s.read();
+      expect(await preview).toBe("This message joined a running turn. Codex rewinds whole turns: rewind to the prompt that started it.");
+    });
   });
 });

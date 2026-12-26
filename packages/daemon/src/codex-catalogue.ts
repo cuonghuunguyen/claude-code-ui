@@ -4,7 +4,7 @@ import { ASSISTANT_ORIGIN, CODEX_ID, CODEX_OFF, EFFORTS, gapReason, type Effort,
 import { EngineError, isModel, type CatalogueContext, type EngineCatalogue, type EngineRequest, type Settings } from "./engine-catalogue.ts";
 import { createCodexAccounts } from "./codex-account.ts";
 import { createCodexConfig } from "./codex-config.ts";
-import { CHILD_KINDS, CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, EMPTY, FORKED, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, promptsOf, readChildren, readTurns, type CodexEngine, type CodexHistory } from "./codex-engine.ts";
+import { CHILD_KINDS, CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, EMPTY, FORKED, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, promptsOf, readChildren, readTurns, startedBy, type CodexEngine, type CodexHistory } from "./codex-engine.ts";
 import { codexOneShot } from "./codex-oneshot.ts";
 import { validLinks, type ForkLinks } from "./codex-run.ts";
 import { createCodexUsage } from "./codex-usage.ts";
@@ -248,7 +248,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     if (o.before) {
       at = turns.findIndex((turn) => promptsOf(turn).includes(o.before!));
       if (at < 0) return { unavailable: "Codex never read this message; there is nothing to fork from." };
-      if (promptsOf(turns[at]!)[0] !== o.before) return { unavailable: "This message joined a running turn. Codex forks whole turns: fork from the prompt that started it." };
+      if (!startedBy(turns[at]!, o.before!)) return { unavailable: "This message joined a running turn. Codex forks whole turns: fork from the prompt that started it." };
     } else if (!at) return { unavailable: o.none ?? "The session has no messages to fork yet" };
     const { thread } = await call<{ thread: Thread }>("thread/fork", { threadId, cwd, excludeTurns: true, ...START_POLICY, config: THREAD_CONFIG, ...(at < turns.length && { beforeTurnId: turns[at]!.id }) });
     const { id } = thread;

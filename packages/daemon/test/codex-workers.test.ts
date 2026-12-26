@@ -441,7 +441,7 @@ describe("a Codex worker", () => {
     const c = await claude(d);
     await c.start();
     expect(await c.event()).not.toHaveProperty("closed");
-    expect((await c.call("worker_close", { name: "w1" })).error).toMatch(/still runs background work/);
+    expect((await c.call("worker_close", { name: "w1" })).error).toMatch(/still runs background work.*a turn_end comes only when it goes on by itself/);
     expect(await c.list()).toMatchObject({ live: true });
     expect(d.sent("thread/unsubscribe")).toEqual([]);
   });
@@ -476,6 +476,31 @@ describe("a Codex worker", () => {
     expect(await c.event()).toMatchObject({ type: "stalled", reason: "idle_waiting" });
     expect(await c.call("worker_close", { name: "w1" })).toEqual({ name: "w1", closed: true });
     expect(await c.list()).toMatchObject({ live: false });
+  });
+
+  it.each(["It ended.", ""])("that goes on by itself when its subagent ends gives a second turn_end with the new answer (%j), and is closed only then", async (reply) => {
+    const own = (method: string, id: string, status: string) => note(method, { turn: { id, rootTurnId: TURN, status, items: [], error: null } });
+    const text = (id: string, text: string) => note("item/completed", { item: { type: "agentMessage", id, text } });
+    const lines = [
+      ...childRuns, text("m1", "It runs."), own("turn/completed", TURN, "completed"),
+      { method: "item/commandExecution/requestApproval", params: { threadId: child, itemId: "c1", command: "/bin/zsh -lc 'ls'" } },
+      note("item/started", { item: { type: "subAgentActivity", id: "end", kind: "completed", agentThreadId: child } }), note("turn/completed", { threadId: child, turn: { id: "ct", status: "completed", items: [], error: null } }),
+      own("turn/started", "report", "inProgress"), ...(reply ? [text("m2", reply)] : []), own("turn/completed", "report", "completed"),
+    ];
+    const d = await start({ orchestration: { closeFinished: true }, script: [script(lines, { open: true })] });
+    const c = await claude(d);
+    const w = await c.start();
+    const end = await c.event();
+    expect(end).toMatchObject({ type: "turn_end", result: "It runs." });
+    expect(end).not.toHaveProperty("closed");
+    await d.request({ type: "session.subscribe", sessionId: w.sessionId, sinceSeq: 0 });
+    const ask = await d.card(w.sessionId);
+    // A tab would keep it open.
+    await d.request({ type: "session.unsubscribe", sessionId: w.sessionId });
+    await d.respond(ask, "allow");
+    expect(await c.event()).toMatchObject({ type: "turn_end", result: reply, closed: true });
+    expect(d.sent("turn/interrupt")).toEqual([]);
+    expect(await c.list()).toMatchObject({ state: "idle", live: false });
   });
 
   it("is closed while its subagent asks after the turn: the request is declined and the subagent stopped", async () => {
