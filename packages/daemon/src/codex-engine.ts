@@ -386,7 +386,8 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.tools.begin();
     try {
       await this.ensureLoaded();
-      if (this.turn !== turn) return;
+      // Stopped or closed meanwhile: the thread that is loaded only now has no turn to stay for.
+      if (this.turn !== turn) return void (this.turn || this.releaseQuery());
       // A command of a wider mode does not stay for this turn's model to type into.
       if (!o.bash) await this.narrow();
       if (this.turn !== turn) return;
@@ -1170,10 +1171,11 @@ class CodexSession implements EngineSession, ThreadHandler {
   /** Codex stores the thread: it had a turn. One without is lost when Codex unloads it. */
   private stored = () => !!this.turns || this.mapper.shown.size > 0;
   /**
-   * Codex holds the thread for this session, as a CLI process does for a Claude session: not before its first turn, not after a release. A restored
-   * coordinator is not live either: an event of a worker then starts a turn, which has the tools.
+   * Codex holds the thread for this session, as a CLI process does for a Claude session: not before its first turn, not after a release. A turn counts from
+   * its prompt on, also while Codex starts or loads the thread: a worker takes its place under the cap then. A restored coordinator is not live: an event
+   * of a worker then starts a turn, which has the tools.
    */
-  live = () => this.server.running() && this.loaded && (!!this.turn || this.stored());
+  live = () => !!this.turn || (this.server.running() && this.loaded && this.stored());
   reloadPlugins = async () => undefined;
   restartQuery() {
     if (!this.live()) return;

@@ -644,7 +644,7 @@ export function createDaemon(opts: {
     // The raw setting, not the key: a removed account (unknown id now) differs from Default, and its Sessions still run on its token.
     const raw = (settings: Settings, cwd: string) => projectOverrides(settings, cwd).account ?? settings.claude.account;
     for (const s of sessions.values()) {
-      if (!s.live() || raw(before, s.cwd) === raw(after, s.cwd)) continue;
+      if (s.info().engine !== "claude" || !s.live() || raw(before, s.cwd) === raw(after, s.cwd)) continue;
       if (!s.releaseQuery()) s.staleLogin = true;
       else console.log(`session ${s.id}: Project Claude account changed, CLI closed`);
     }
@@ -764,6 +764,7 @@ export function createDaemon(opts: {
   const claudeLoginChanged = () => {
     modelCaches.clear();
     for (const s of sessions.values()) {
+      if (s.info().engine !== "claude") continue;
       if (!s.releaseQuery()) s.staleLogin = true;
       else console.log(`session ${s.id}: Claude login changed, CLI closed`);
     }

@@ -33,6 +33,12 @@ async function claude(d: Daemon, mode = "default") {
   await d.request({ type: "session.setPermissionMode", sessionId: id, mode });
   return tools(d, id);
 }
+/** An OpenCode session as coordinator. */
+async function opencode(d: Daemon, mode?: string) {
+  const id: string = (await d.request({ type: "session.create", cwd: d.project, engine: "opencode" })).result.session.id;
+  if (mode) expect(await d.request({ type: "session.setPermissionMode", sessionId: id, mode })).toMatchObject({ type: "reply" });
+  return tools(d, id);
+}
 function tools(d: Daemon, id: string) {
   const call = async (name: string, args: object = {}, extra: object = {}) => {
     const r = (await d.daemon.orchestration.tools(id).find((t) => t.name === name)!.handler(args as never, extra)) as { content: { text: string }[]; isError?: boolean };
@@ -99,6 +105,74 @@ describe("a Codex worker", () => {
     expect(git(d, "branch", "--list", "feat")).toBe("");
   });
 
+  it.each([
+    [undefined, "default"],
+    ["plan", "plan"],
+    ["acceptEdits", "acceptEdits"],
+    ["bypassPermissions", "auto"],
+  ])("of an OpenCode coordinator in %s runs in %s, reports to it and closes", async (mode, want) => {
+    const d = await start({ opencode: {}, script: [say("RESULT: ok")] });
+    const c = await opencode(d, mode);
+    expect((await c.card()).title).toMatch(new RegExp(`^Start Codex worker w1 in ${want} mode`));
+    expect(await c.start()).toMatchObject({ engine: "codex", mode: want });
+    expect(await c.event()).toMatchObject({ type: "turn_end", result: "RESULT: ok" });
+    expect(d.sent("turn/start")[0].sandboxPolicy.type).toBe(want === "plan" ? "readOnly" : "workspaceWrite");
+    expect(await c.call("worker_close", { name: "w1" })).toMatchObject({ closed: true });
+    expect(await c.list()).toMatchObject({ live: false });
+  });
+
+  it("an OpenCode coordinator in Plan gives Claude and OpenCode workers plan too, and a wider mode needs the card", { tags: ["regression"] }, async () => {
+    const d = await start({ opencode: {}, orchestration: { workerCap: 9 } });
+    const c = await opencode(d, "plan");
+    // Its own mode is the wider one below the plan agent.
+    await d.request({ type: "session.setPermissionMode", sessionId: c.id, mode: "acceptEdits" });
+    await d.request({ type: "session.setAgent", sessionId: c.id, agent: "plan" });
+    expect((await c.start({ mode: "acceptEdits" })).error).toMatch(/needs the user's worker_start card.*start it in plan/);
+    for (const engine of ["claude", "opencode"]) {
+      expect((await c.card({ name: engine, engine })).title).toContain(`worker ${engine} in plan mode`);
+      const w = await c.start({ name: engine, engine });
+      expect(w).toMatchObject({ engine, mode: "plan" });
+      // The fake Claude CLI reports its own mode.
+      if (engine === "opencode") expect((await d.list()).sessions.find((s) => s.id === w.sessionId).agent).toBe("plan");
+    }
+    // Don't ask below the plan agent is still the ceiling.
+    await d.request({ type: "session.setPermissionMode", sessionId: c.id, mode: "dontAsk" });
+    expect((await c.start({ name: "w9", mode: "default" })).error).toMatch(/needs the user's worker_start card/);
+  });
+
+  it("an OpenCode worker in plan is refused where OpenCode has no plan agent: it would run as another agent", { tags: ["regression"] }, async () => {
+    const d = await start({ opencode: { agents: [{ name: "build", mode: "primary", permission: [] }] } });
+    const c = await claude(d, "plan");
+    const error = `OpenCode has no plan agent in ${d.project}, so a worker cannot run in plan there. Pass another mode, or engine claude.`;
+    expect((await c.card({ engine: "opencode", branch: "feat" })).title).toBe(`Start OpenCode worker w1: ${error.replace(/\.$/, "")}, the call will fail`);
+    expect(await c.start({ engine: "opencode", branch: "feat" })).toEqual({ error });
+    expect(git(d, "branch", "--list", "feat")).toBe("");
+    expect((await d.list()).sessions.filter((s) => s.workerName)).toEqual([]);
+    expect(await c.start({ engine: "opencode", mode: "default" })).toMatchObject({ mode: "default" });
+  });
+
+  it("an idle Codex session without a tab is released, the next prompt resumes it", async () => {
+    const d = await start({ idleCloseMs: 300, script: [say("one"), say("two")] });
+    const id: string = (await d.create()).result.session.id;
+    await d.prompt(id);
+    await until(() => d.sent("thread/unsubscribe").length === 1);
+    expect((await threads(d))[0]).toMatchObject({ id, live: false });
+    await d.prompt(id);
+    await until(() => d.sent("turn/start").length === 2);
+    expect(d.sent("thread/resume")).toEqual([expect.objectContaining({ threadId: id, ...START })]);
+  });
+
+  it("a change of the Claude account keeps an idle Codex session, for all projects and for one", { tags: ["regression"] }, async () => {
+    const d = await start({ orchestration: { closeFinished: false }, script: [say("one")] });
+    const c = await claude(d);
+    await c.start();
+    await c.event();
+    expect(await d.request({ type: "settings.set", patch: { projects: { overrides: { local: { [d.project]: { account: "cli" } } } } } })).toMatchObject({ type: "reply" });
+    expect(await d.request({ type: "settings.set", patch: { claude: { account: "cli" }, projects: { overrides: { local: { [d.project]: { account: "" } } } } } })).toMatchObject({ type: "reply" });
+    expect(await c.list()).toMatchObject({ live: true });
+    expect(d.sent("thread/unsubscribe")).toEqual([]);
+  });
+
   it("never gets more rights than its coordinator without the user's card; bypass gives auto, Don't ask is refused", async () => {
     const d = await start({ script: [say("a"), say("b")] });
     const c = await claude(d);
@@ -138,6 +212,37 @@ describe("a Codex worker", () => {
     expect(order).toEqual(["turn/start", "thread/unsubscribe", "thread/resume", "turn/start"]);
     expect(d.sent("thread/resume")).toEqual([expect.objectContaining(START)]);
     expect(await c.list()).toMatchObject({ live: true });
+  });
+
+  it("counts under the worker cap while its thread resumes", { tags: ["regression"] }, async () => {
+    const d = await start({ env: { FAKE_CODEX_RESUME_MS: "600" }, orchestration: { workerCap: 1, closeFinished: true }, script: [say("one"), say("two"), say("three")] });
+    const c = await claude(d, "acceptEdits");
+    await c.start();
+    await c.event();
+    await c.start({ name: "w2" });
+    await c.event("w2");
+    expect(await c.call("worker_send", { name: "w1", text: "again" })).toMatchObject({ delivered: "new turn" });
+    expect(await c.list()).toMatchObject({ live: true });
+    expect((await c.call("worker_send", { name: "w2", text: "again" })).error).toMatch(/Worker cap reached/);
+    expect((await c.start({ name: "w3" })).error).toMatch(/Worker cap reached/);
+    expect(await c.event()).toMatchObject({ type: "turn_end", result: "three" });
+  });
+
+  it.each(["worker_close", "worker_stop"])("with %s while its thread resumes stays closed and holds no place", { tags: ["regression"] }, async (stop) => {
+    const d = await start({ env: { FAKE_CODEX_RESUME_MS: "400" }, orchestration: { workerCap: 1, closeFinished: false }, script: [say("one"), say("two")] });
+    const c = await claude(d, "acceptEdits");
+    const w = await c.start();
+    await c.event();
+    await c.call("worker_close", { name: "w1" });
+    await c.call("worker_send", { name: "w1", text: "again" });
+    await until(() => d.sent("thread/resume").length === 1);
+    expect(await c.call(stop, { name: "w1" })).not.toHaveProperty("error");
+    expect(await c.list()).toMatchObject({ state: "idle", live: false });
+    // The resumed thread is released again.
+    await until(() => d.sent("thread/unsubscribe").length === 2);
+    expect(await c.list()).toMatchObject({ live: false });
+    expect(d.sent("turn/start").filter((p) => p.threadId === w.sessionId)).toHaveLength(1);
+    expect(await c.start({ name: "w2" })).toMatchObject({ name: "w2" });
   });
 
   it("is closed after its turn with Close finished workers; keepOpen keeps it", async () => {

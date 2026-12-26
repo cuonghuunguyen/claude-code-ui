@@ -298,7 +298,8 @@ describe("Codex reports a turn late", () => {
     const server = {
       attach: (_: string, h: never) => ((handler = h), () => {}),
       adopt: () => {},
-      running: () => true,
+      up: true,
+      running: () => server.up,
       request: (method: string, params: object) =>
         method === "config/read" ? Promise.resolve({ config: { model: "m" } })
         : /\/list$/.test(method) ? Promise.resolve({ data: method === "thread/list" && !(params as { archived?: boolean }).archived ? kids : [] }) // no turn of another Codex
@@ -323,7 +324,7 @@ describe("Codex reports a turn late", () => {
         await vi.advanceTimersByTimeAsync(0);
       }
     };
-    return { session, calls, settleChild, raw, notify, child, spawn, childAsks, interrupted, of: (m: string) => calls.filter((c) => c.method === m), notices: () => parts.filter((p) => p.type === "notice").map((p) => p.text), flush: () => vi.advanceTimersByTimeAsync(0) };
+    return { server, session, calls, settleChild, raw, notify, child, spawn, childAsks, interrupted, of: (m: string) => calls.filter((c) => c.method === m), notices: () => parts.filter((p) => p.type === "notice").map((p) => p.text), flush: () => vi.advanceTimersByTimeAsync(0) };
   }
   type Stub = ReturnType<typeof open>;
   /** Turn `id` runs the prompt. */
@@ -578,7 +579,11 @@ describe("Codex reports a turn late", () => {
     expect(s.session.live()).toBe(false);
     expect(s.session.releaseQuery()).toBe(false);
     expect(s.of("thread/unsubscribe").map((c) => c.params)).toEqual([{ threadId: T }]);
+    // The turn counts from its prompt on, also while Codex must start first.
+    s.server.up = false;
     s.session.prompt("again");
+    expect(s.session.live()).toBe(true);
+    s.server.up = true;
     await s.flush();
     expect(s.of("thread/resume")).toEqual([]);
     s.of("thread/unsubscribe")[0]!.reject(new Error("gone"));

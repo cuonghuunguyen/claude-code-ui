@@ -386,7 +386,11 @@ export function createOrchestration(deps: OrchestrationDeps) {
   /** `${coordinator}\0${name}\0${mode}` of worker_start cards the user allowed (not denied or cancelled), consumed by the next worker_start of that name: a worker above its coordinator's mode needs one. */
   const carded = new Set<string>();
   const unknownModel = (m: string | undefined, list = deps.models()) => m !== undefined && list.length > 0 && !modelRow(m, list);
-  const coordMode = (id: string): PermissionMode => deps.sessions.get(id)?.info().permissionMode ?? "default";
+  /** The coordinator's mode as a worker inherits it. Plan of OpenCode is its agent `plan`; `permissionMode` then names the mode below it. */
+  const coordMode = (id: string): PermissionMode => {
+    const s = deps.sessions.get(id)?.info();
+    return s?.engine === "opencode" && s.agent === "plan" ? "plan" : (s?.permissionMode ?? "default");
+  };
   /** The engines a worker of this daemon can run on. */
   const engines: readonly Engine[] = deps.codexModels ? [...WORKER_ENGINES, "codex"] : WORKER_ENGINES;
   /** The worker's Engine: `given`, else the coordinator's own. */
@@ -478,16 +482,24 @@ export function createOrchestration(deps: OrchestrationDeps) {
     const n = liveChildren(c);
     if (n >= max) throw new ToolError(`Children limit reached: ${n} of your workers run, the most one coordinator may run. Close one with worker_close first.`);
   };
-  /** The agent type as the CLI knows it: exact name, else the one `*:name` plugin agent. Tool errors for lookup failure, unknown, ambiguous. */
-  const resolveAgent = async (given: string, cwd: string, openCode = false, side?: string) => {
-    let list: string[];
+  /** The names of the agent types (OpenCode: its primary agents) in `cwd`; a tool error when they cannot be read. */
+  const agentNames = async (cwd: string, openCode = false, side?: string): Promise<string[]> => {
     try {
-      list = side
+      return side
         ? (await deps.remote!.workers.call<{ agents: AgentInfo[] }>(side, { type: "session.agents", cwd, engine: openCode ? "opencode" : "claude" })).agents.map((x) => x.name)
         : await (openCode ? (deps.openCodeAgents?.(cwd) ?? Promise.resolve([])) : deps.agents(cwd));
     } catch (e) {
       throw new ToolError(`Agent types could not be read in ${cwd}: ${(e as Error).message}`);
     }
+  };
+  const wantsPlan = (c: string, given: PermissionMode | undefined) => (requestedMode(given).mode ?? coordMode(c)) === "plan";
+  /** OpenCode runs plan as its agent `plan`; where the configuration has none, a prompt would run as another agent. */
+  const checkPlan = async (cwd: string, side?: string) => {
+    if (!(await agentNames(cwd, true, side)).includes("plan")) throw new ToolError(`OpenCode has no plan agent in ${cwd}, so a worker cannot run in plan there. Pass another mode, or engine claude.`);
+  };
+  /** The agent type as the CLI knows it: exact name, else the one `*:name` plugin agent. Tool errors for lookup failure, unknown, ambiguous. */
+  const resolveAgent = async (given: string, cwd: string, openCode = false, side?: string) => {
+    const list = await agentNames(cwd, openCode, side);
     if (list.includes(given)) return given;
     // OpenCode agents have no plugin form.
     if (openCode) throw new ToolError(`Unknown agent ${given}. OpenCode agents here: ${list.join(", ") || "none"}.`);
@@ -1155,6 +1167,8 @@ export function createOrchestration(deps: OrchestrationDeps) {
           if (codex && a.side !== undefined && a.side !== "hub") await checkCodex(a, a.side, () => "");
           const { side, resolved: t } = await locate(a);
           if (codex) await checkCodex(a, side, () => targetDir(t));
+          const planned = openCode && wantsPlan(coordinator, a.mode);
+          if (planned) await checkPlan(targetDir(t), side?.id);
           const agent = a.agent ? await resolveAgent(a.agent, targetDir(t), openCode, side?.id) : undefined;
           // A Side lists its own models: they differ from the Hub's (its login, its OpenCode providers).
           const remoteModels = side ? (await guard(() => deps.remote!.workers.call<{ models: ModelInfo[] }>(side.id, { type: "models.list", engine, cwd: targetDir(t) }))).models : undefined;
@@ -1173,9 +1187,12 @@ export function createOrchestration(deps: OrchestrationDeps) {
           const { mode, note } = workerMode(cm, req.mode, openCode || codex || !!modelRow(model, models)?.supportsAutoMode, known.length > 0, req.fromSetting, openCode);
           if (codex && mode === "dontAsk") throw new ToolError(CODEX_DONT_ASK);
           if (openCode && !OPENCODE_MODES.includes(mode)) throw new ToolError(`OpenCode workers run in ${OPENCODE_MODES.join(", ")}: pass mode.`);
+          if (openCode && mode === "plan" && !planned) throw new ToolError("Your permission mode changed to plan during the call. Call worker_start again.");
           // A rule for worker_start skips the card: a mode above the coordinator's passes only with the user's card.
           const approved = carded.delete(`${key}\0${mode}`);
-          if ((RANK[mode] ?? 0) > (RANK[cm] ?? 0) && !approved)
+          // Plan on top of OpenCode's dontAsk does not raise the ceiling.
+          const own = deps.sessions.get(coordinator)?.info().permissionMode ?? cm;
+          if ((RANK[mode] ?? 0) > Math.min(RANK[cm] ?? 0, RANK[own] ?? 0) && !approved)
             throw new ToolError(`A worker above the coordinator's mode needs the user's worker_start card; remove the allow rule or start it in ${cm}.`);
           checkLive(signal);
           // No await from the checks to the reservation (or, for cwd, to the link): parallel calls see this worker.
@@ -1603,7 +1620,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
       const openCode = engine === "opencode";
       const codex = engine === "codex";
       const name = typeof input.name === "string" ? input.name : "?";
-      const failing = (e: Error) => ({ input, title: `Start ${codex ? "Codex " : ""}worker ${name}: ${e.message.replace(/\.$/, "")}, the call will fail` });
+      const failing = (e: Error) => ({ input, title: `Start ${openCode ? "OpenCode " : codex ? "Codex " : ""}worker ${name}: ${e.message.replace(/\.$/, "")}, the call will fail` });
       if (input.engine === "codex" && !codex) return Promise.resolve(failing(new Error(CODEX_OFF)));
       // Async: the target lookup reads the worktree list (git, stamped cache; a Side's session.list). A lookup error says the call will fail; a shape error leaves the title bare (the handler refuses it).
       return (async () => {
@@ -1616,6 +1633,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
           on = found.side;
           where = targetLabel(found.resolved) + (on ? ` on ${on.label}` : "");
           if (codex) await checkCodex(input, on, () => targetDir(found.resolved));
+          if (openCode && wantsPlan(sessionId, given)) await checkPlan(targetDir(found.resolved), on?.id);
         } catch (e) {
           if (e instanceof TargetError && e.code !== "shape") return failing(e);
           // A tool error (side not running, older Side, ambiguous name) reads the same: the handler repeats it.

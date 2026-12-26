@@ -4,7 +4,7 @@
 // FAKE_CODEX_SCRIPT=<rec,rec>: each `turn/start` or `thread/shellCommand` plays the next recording (a name of this folder, or a path) from that request on, up to
 // the next one. It holds at a recorded server request until the client answers it (another decision ends the process with a stderr line), and at a recorded client
 // request until the same method comes. A `turn/interrupt` the recording does not have ends the turn as interrupted.
-// FAKE_CODEX_RESUME_ERROR: `thread/resume` fails with this message. A `/work/proj` of a recording is the cwd of the thread.
+// FAKE_CODEX_RESUME_ERROR: `thread/resume` fails with this message. FAKE_CODEX_RESUME_MS: how long it takes. A `/work/proj` of a recording is the cwd of the thread.
 // FAKE_CODEX_DELETE_ERROR: `thread/delete` fails with this message. FAKE_CODEX_DELETE_MS: how long it takes (default 200).
 // FAKE_CODEX_DATA=<file>: the stored threads as JSON (in memory without it), read again for each request, so a test can write what another Codex does. A thread:
 // {id, cwd, name, preview, source, updatedAt, archived, parentThreadId, turns, locked, modelProvider}; `locked`: another Codex has it open. One with a
@@ -290,7 +290,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "turn/steer") return send({ id, error: { code: -32600, message: "no active turn to steer" } });
   if (method === "thread/backgroundTerminals/list") return send({ id, result: { data: [] } });
   if (method === "thread/resume" && env.FAKE_CODEX_RESUME_ERROR) return send({ id, error: { code: -32600, message: env.FAKE_CODEX_RESUME_ERROR } });
-  if (method === "thread/resume") { released.delete(params.threadId); cwd = params.cwd; cwds.set(params.threadId, cwd); return send({ id, result: { thread: { id: params.threadId } } }); }
+  if (method === "thread/resume") {
+    released.delete(params.threadId);
+    cwd = params.cwd;
+    cwds.set(params.threadId, cwd);
+    const answer = { id, result: { thread: { id: params.threadId } } };
+    return env.FAKE_CODEX_RESUME_MS ? void setTimeout(send, Number(env.FAKE_CODEX_RESUME_MS), answer) : send(answer);
+  }
   if (method === "config/read") return send({ id, result: { config: { model: "mock-model", model_reasoning_effort: env.FAKE_CODEX_EFFORT ?? "high", developer_instructions: env.FAKE_CODEX_INSTRUCTIONS ?? null }, origins: {} } });
   if (method === "model/list") {
     const row = (model, efforts, extra) => ({ id: model, model, displayName: model, description: "No real model.", hidden: false, isDefault: false, supportedReasoningEfforts: efforts.map((reasoningEffort) => ({ reasoningEffort, description: reasoningEffort })), defaultReasoningEffort: "medium", inputModalities: ["text", "image"], ...extra });
