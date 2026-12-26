@@ -14,6 +14,7 @@ import { createDaemon } from "../src/server.ts";
 import { fakeQuery } from "./fake-query.ts";
 
 export const BIN = fileURLToPath(new URL("./fixtures/codex/fake-codex-bin.mjs", import.meta.url));
+const OPENCODE = fileURLToPath(new URL("./fixtures/opencode/fake-opencode-bin.mjs", import.meta.url));
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
 const V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export const alive = (pid: number) => {
@@ -28,10 +29,10 @@ export const until = async (cond: () => boolean, ms = 15_000) => {
   expect(cond()).toBe(true);
 };
 
-const cleanups: (() => void)[] = [];
-afterEach(() => cleanups.splice(0).forEach((c) => c()));
+const cleanups: (() => unknown)[] = [];
+afterEach(() => Promise.all(cleanups.splice(0).map((c) => c())));
 
-export async function boot(o: { codex?: false; env?: Record<string, string>; transcripts?: string[]; script?: string; allowBypass?: boolean; settings?: SettingsPatch; /** The folder of an earlier boot: the daemon after a restart. */ root?: string } = {}) {
+export async function boot(o: { codex?: false; env?: Record<string, string>; transcripts?: string[]; script?: string; allowBypass?: boolean; idleCloseMs?: number; settings?: SettingsPatch; /** The fake `opencode` with these agents (none: its own) and one text turn per prompt; without it OpenCode is missing. */ opencode?: { agents?: object[] }; /** The folder of an earlier boot: the daemon after a restart. */ root?: string } = {}) {
   const root = o.root ?? realpathSync(mkdtempSync(join(tmpdir(), "cx-")));
   const project = join(root, "project");
   const other = join(root, "other");
@@ -52,6 +53,8 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
   const projects = createProjects();
   projects.open(project);
   projects.open(other);
+  const opencodeData = join(root, "opencode.json");
+  if (o.opencode) writeFileSync(opencodeData, JSON.stringify({ sessions: [], messages: {}, ...o.opencode }));
   const http = createDaemon({
     webRoot: root,
     roots: [root],
@@ -63,13 +66,14 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
     claudeDir: join(root, "claude"),
     projectsDir,
     uploadSweepMs: 0,
+    idleCloseMs: o.idleCloseMs,
     ...(o.allowBypass && { allowBypass: true }),
     history: {
       listSessions: (async () => []) as never,
       getSessionInfo: (async (id: string) => (asked.push(id), o.transcripts?.includes(id) ? { sessionId: id, cwd: project, summary: "From Claude", lastModified: 1 } : undefined)) as never,
       getSessionMessages: (async () => []) as never,
     },
-    opencode: { command: [process.execPath, join(root, "no-opencode")] },
+    opencode: o.opencode ? { command: [process.execPath, OPENCODE], env: () => ({ FAKE_OPENCODE_DATA: opencodeData }) } : { command: [process.execPath, join(root, "no-opencode")] },
     ...(o.codex !== false && { codex: { command: [process.execPath, BIN], env } }),
   });
   await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
@@ -96,7 +100,9 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
   const servers = () => log().filter((l) => l.argv?.includes("app-server")).map((l) => l.pid);
   const sent = (method: string) => log().filter((l) => l.msg?.method === method).map((l) => l.msg!.params);
   const close = () => (ws.close(), http.close());
-  cleanups.push(close);
+  // The daemon logs the end of the connection: after the last test, vitest reports that as an error.
+  const closed = new Promise<void>((r) => ws.once("close", () => setTimeout(r, 20)));
+  cleanups.push(() => (close(), closed));
   const create = (cwd = project) => request({ type: "session.create", cwd, engine: "codex" });
   const list = async () => (await request({ type: "session.list" })).result as { sessions: any[]; engines: any[]; projects: string[] };
   /** The parts of the session's events so far, the last state of each id, in order of first appearance. */
@@ -124,7 +130,7 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
   const respond = (part: { requestId: string }, decision: "allow" | "allow_always" | "deny", message?: string) => request({ type: "permission.respond", requestId: part.requestId, decision, ...(message && { message }) });
   /** The answers the daemon gave to the app-server's requests. */
   const answers = () => log().filter((l) => l.msg && !l.msg.method && l.msg.id !== undefined).map((l) => l.msg!.result ?? l.msg!.error);
-  return { root, inbox, project, other, env, asked, appSettings, request, create, list, log, servers, sent, close, parts, events, session, state, prompt, idle, card, respond, answers };
+  return { daemon: http, root, inbox, project, other, env, asked, appSettings, request, create, list, log, servers, sent, close, parts, events, session, state, prompt, idle, card, respond, answers };
 }
 
 export const THREAD = "00000000-0000-7000-8000-000000000001";

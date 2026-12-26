@@ -644,7 +644,7 @@ export function createDaemon(opts: {
     // The raw setting, not the key: a removed account (unknown id now) differs from Default, and its Sessions still run on its token.
     const raw = (settings: Settings, cwd: string) => projectOverrides(settings, cwd).account ?? settings.claude.account;
     for (const s of sessions.values()) {
-      if (!s.live() || raw(before, s.cwd) === raw(after, s.cwd)) continue;
+      if (s.info().engine !== "claude" || !s.live() || raw(before, s.cwd) === raw(after, s.cwd)) continue;
       if (!s.releaseQuery()) s.staleLogin = true;
       else console.log(`session ${s.id}: Project Claude account changed, CLI closed`);
     }
@@ -764,6 +764,7 @@ export function createDaemon(opts: {
   const claudeLoginChanged = () => {
     modelCaches.clear();
     for (const s of sessions.values()) {
+      if (s.info().engine !== "claude") continue;
       if (!s.releaseQuery()) s.staleLogin = true;
       else console.log(`session ${s.id}: Claude login changed, CLI closed`);
     }
@@ -1704,6 +1705,7 @@ export function createDaemon(opts: {
     agents: (cwd) => queuedQuery((q) => q.supportedAgents(), opts.query, { cwd, persistSession: false, env: claudeEnvFor(cwd) }).then((l) => l.map((a) => a.name)),
     models: () => knownModels(),
     openCodeModels: () => openCodeCatalogue().models(),
+    ...(opts.codex && { codexModels: async (cwd: string) => (await catalogues.byName("codex")?.models(cwd)) ?? [] }),
     remove: async (id, stillWanted) => {
       const err = await deleteSessionById(id, false, stillWanted);
       if (err?.code !== "unknown_session") return err;

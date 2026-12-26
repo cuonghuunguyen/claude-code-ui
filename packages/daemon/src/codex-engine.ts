@@ -1,7 +1,7 @@
 // The Codex Engine (docs/spec.md "Codex engine"): experimental. A session is a thread of the daemon's app-server.
 import { randomUUID } from "node:crypto";
 import { capabilitiesFromSupport, EFFORTS, gapReason, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, permissionModesFor, type Effort, type EffortLevel, type Part, type PermissionMode, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable, type TokenUsage } from "@claude-ui/protocol";
-import { gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
+import { BackgroundRunningError, gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { DeniedRetryError } from "./denied-retry.ts";
 import { clearSession, LOCAL_COMMANDS } from "./opencode-engine.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
@@ -46,6 +46,8 @@ const TURNS_CHANGED = "The turns of this session changed; it shows them now. Che
 const AGAIN_NOTICE = `${OLD_TURN} Try again.`;
 /** A Stop without Codex's `turn/completed` ends the turn here. */
 const STOP_WAIT_MS = 10_000;
+/** A cut without an answer keeps the thread this long: Codex can still do it and tell. */
+const LATE_CUT_MS = 60_000;
 /** The longest a stricter mode holds the next prompt while Codex ends what runs wider. */
 const NARROW_WAIT_MS = 3_000;
 /** Codex can start the turn of a new subagent before it reports the spawn (measured: some ms). */
@@ -105,8 +107,8 @@ const isNotice = (m: Message) => [ORCHESTRATION_NOTICE, ORCHESTRATION_KEEPWARM].
 /** What is kept of a turn that ended here, or that a rewind cut: its mode can be unknown. */
 type Past = Partial<Pick<Turn, "mode" | "stopped">>;
 
-/** What a rewind to the prompt `id` cuts: the turns `cut`, not those before them, `kept`. `changed`: some turns were not shown until now. */
-type Cut = { id: string; cut: string[]; kept: string[]; changed: boolean };
+/** What a rewind to the prompt `id` cuts: the turns `cut`, not those before them, `kept`. `changed`: some turns were not shown until now. `lostAt`: when its answer was lost. */
+type Cut = { id: string; cut: string[]; kept: string[]; changed: boolean; lostAt?: number };
 
 /** A thread and what it runs: the session's own, or a child's. */
 type Runner = {
@@ -218,6 +220,8 @@ class CodexSession implements EngineSession, ThreadHandler {
   private lastTurnMode?: PermissionMode;
   /** The app-server holds the thread and its children are known: no resume is needed. True for a created thread, not for a restored one. */
   private loaded: boolean;
+  /** The last `thread/unsubscribe`: a resume waits for its answer. */
+  private releasing?: Promise<unknown>;
   private detach?: () => void;
   /** JSON-RPC request id → card id of the requests that wait for the user. */
   private readonly asks = new Map<number | string, string>();
@@ -225,6 +229,7 @@ class CodexSession implements EngineSession, ThreadHandler {
   private received = 0;
   private receivedAt = 0;
   private rewinding = false;
+  private closed = false;
   /** A cut Codex did not answer yet: it can be done. */
   private cutting?: Cut;
   /** Makes the new session of a `/clear`. */
@@ -446,7 +451,8 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.tools.begin();
     try {
       await this.ensureLoaded();
-      if (this.turn !== turn) return;
+      // Stopped or closed meanwhile: the thread that is loaded only now has no turn to stay for.
+      if (this.turn !== turn) return void (this.turn || this.releaseQuery());
       // A command of a wider mode does not stay for this turn's model to type into.
       if (!o.bash) await this.narrow();
       if (this.turn !== turn) return;
@@ -462,6 +468,7 @@ class CodexSession implements EngineSession, ThreadHandler {
 
   private async ensureLoaded() {
     if (this.loaded) return;
+    await this.releasing;
     const ends = this.ends;
     const resume = () => this.server.request("thread/resume", { threadId: this.id, cwd: this.session.cwd, excludeTurns: true, ...START_POLICY, config: THREAD_CONFIG });
     try {
@@ -720,18 +727,28 @@ class CodexSession implements EngineSession, ThreadHandler {
   }
 
   private async cleanTerminals(threadId: string, runner: Runner) {
-    for (const c of runner.mapper.runningCommands()) {
+    const commands = runner.mapper.runningCommands();
+    for (const c of commands) {
       runner.mapper.stop(c.itemId);
       this.started.delete(c.itemId);
     }
     await this.server.request("thread/backgroundTerminals/clean", { threadId });
+    const working = this.working();
+    for (const c of commands) runner.mapper.stopped(c.itemId);
+    this.refresh(working);
   }
 
   private async stopChild(threadId: string, child: Child) {
     const turnId = child.turnId;
     if (!turnId && !child.mapper.runningCommands().length) return;
     try {
-      if (turnId) await this.server.request("turn/interrupt", { threadId, turnId });
+      if (turnId) {
+        await this.server.request("turn/interrupt", { threadId, turnId });
+        // Codex answers when the turn is over; the session must not count as working until its `turn/completed` comes.
+        const working = this.working();
+        if (child.turnId === turnId) child.turnId = undefined;
+        this.refresh(working);
+      }
       await this.cleanTerminals(threadId, child);
     } catch (err) {
       this.notice(`stop_failed:${randomUUID()}`, `Could not stop a subagent in Codex: ${(err as Error).message}`);
@@ -1230,8 +1247,11 @@ class CodexSession implements EngineSession, ThreadHandler {
     if (mode !== "conversation") throw new Error("Codex rewinds the conversation only; files stay as they are");
     if (this.turn || this.rewinding || this.clearing || this.session.currentState() !== "idle") throw new Error(BUSY);
     this.rewinding = true;
+    // As for a turn: a live session without the tools gets no notice of its workers.
+    this.tools.begin();
     try {
       await this.ensureLoaded();
+      if (this.closed) throw new Error("The session was closed");
       if (this.codexTurn) await this.stopOld(this.codexTurn, AGAIN_NOTICE);
       const cut = await this.cutAt(id);
       if (cut.changed || (lastTurn && lastTurn !== cut.cut.at(-1))) throw new Error(TURNS_CHANGED);
@@ -1240,7 +1260,12 @@ class CodexSession implements EngineSession, ThreadHandler {
       await this.revert(cut);
     } finally {
       this.rewinding = false;
-      this.wake();
+      // The close found no loaded thread to let go of.
+      if (this.closed) this.releaseQuery();
+      else {
+        if (!this.live()) this.opts.onLiveChange?.(this.id);
+        this.wake();
+      }
     }
   };
 
@@ -1258,6 +1283,7 @@ class CodexSession implements EngineSession, ThreadHandler {
         throw err;
       }
       // Only the answer can be lost.
+      cut.lostAt = Date.now();
       if (!(await this.settleLate())) throw err;
       return;
     }
@@ -1312,21 +1338,46 @@ class CodexSession implements EngineSession, ThreadHandler {
   };
 
   close = async () => {
+    this.closed = true;
     this.joining.clear();
     this.waiting = [];
     await this.interrupt().catch(() => {});
     clearTimeout(this.turn?.stopTimer);
     this.turn = undefined;
     this.detach?.();
-    if (this.server.running() && this.loaded) await this.server.request("thread/unsubscribe", { threadId: this.id }).catch(() => {});
+    const held = this.server.running() && this.loaded;
+    this.loaded = false;
+    if (held) await this.server.request("thread/unsubscribe", { threadId: this.id }).catch(() => {});
   };
 
   activity = () => ({ received: this.received, at: this.receivedAt, progress: this.received });
-  /** A restored session is not live before its first turn: a worker's event then starts one, which has the tools. */
-  live = () => this.server.running() && this.loaded;
+  /** Codex stores the thread: it had a turn. One without is lost when Codex unloads it. */
+  private stored = () => !!this.turns || this.mapper.shown.size > 0;
+  /**
+   * Codex holds the thread for this session, as a CLI process does for a Claude session: not before its first turn, not after a release. A turn counts from
+   * its prompt on, and a rewind from its start on, also while Codex starts or loads the thread: a worker takes its place under the cap then. A restored coordinator is not live: an event
+   * of a worker then starts a turn, which has the tools.
+   */
+  live = () => !!this.turn || this.rewinding || (this.server.running() && this.loaded && this.stored());
   reloadPlugins = async () => undefined;
-  restartQuery() {}
-  releaseQuery = () => false;
+  restartQuery() {
+    if (!this.live()) return;
+    if (this.turn) throw new Error("session is running: interrupt the turn first");
+    if (this.working()) throw new BackgroundRunningError();
+    if (!this.releaseQuery()) throw new Error("session is busy: try again when its current step ends");
+  }
+  /** A rewind runs, or Codex can still do one: without the thread it would not be told. */
+  private cutOpen = () => this.rewinding || (!!this.cutting && Date.now() - (this.cutting.lostAt ?? 0) < LATE_CUT_MS);
+  /** All sessions share one process: closing one lets go of its thread, which Codex unloads 60 s later. The next prompt resumes it. */
+  releaseQuery() {
+    if (!this.live() || this.turn || this.finishing || this.cutOpen() || this.session.pendingCount() || this.working()) return false;
+    this.loaded = false;
+    // A stopped command whose end Codex did not report yet: from now on it reports nothing.
+    this.emitAll(this.mapper.lost());
+    this.releasing = this.server.request("thread/unsubscribe", { threadId: this.id }).catch(() => {});
+    this.opts.onLiveChange?.(this.id);
+    return true;
+  }
   externalTurnRunning = () => false;
   untitled = () => false;
 

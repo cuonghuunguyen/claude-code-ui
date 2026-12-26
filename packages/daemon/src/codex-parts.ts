@@ -104,6 +104,7 @@ export class CodexMapper {
   private readonly retryRefused = new Set<string>();
   private readonly denials = new Map<string, ToolCall["denial"]>();
   private readonly stopping = new Set<string>();
+  private readonly over = new Set<string>();
   /** Answers of stopped calls of daemon tools: Codex keeps none for a call that it interrupted. */
   private readonly answers = new Map<string, string>();
   private readonly background = new Set<string>();
@@ -178,6 +179,11 @@ export class CodexMapper {
     this.stopping.add(itemId);
   }
 
+  /** Codex answered that it ended the command; the completion of the item comes later. */
+  stopped(itemId: string) {
+    this.over.add(itemId);
+  }
+
   call(itemId: string): ToolCall | undefined {
     return this.calls.get(itemId)?.calls[0];
   }
@@ -195,7 +201,7 @@ export class CodexMapper {
   }
 
   runningCommands(): { itemId: string; command: string }[] {
-    return [...this.running].filter(([, i]) => i.type === "commandExecution").map(([itemId, i]) => ({ itemId, command: commandText(i) }));
+    return [...this.running].filter(([id, i]) => i.type === "commandExecution" && !this.over.has(id)).map(([itemId, i]) => ({ itemId, command: commandText(i) }));
   }
 
   output(itemId: string): string | undefined {
