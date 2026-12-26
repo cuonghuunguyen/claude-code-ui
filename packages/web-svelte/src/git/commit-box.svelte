@@ -8,6 +8,7 @@
   import { COMMIT_ASK_EVENT, takeCommitAsk } from "@web/commit-ask.ts";
   import { commitGeneratorOf } from "@web/commit-generator.ts";
   import { commitPaths } from "@web/git-changes.ts";
+  import { engineName } from "@web/engine-name.ts";
   import { ofRepo } from "@web/git-branch-menu-text.ts";
   import { runRemoteOp } from "@web/git-remote-ops.ts";
   import { cn } from "@web/lib/utils";
@@ -64,8 +65,8 @@
   const eff = $derived(commitGeneratorOf(generator.current, project ?? cwd));
   let refused = $state(false);
   const noModel = $derived((eff.engine === "opencode" && !eff.openCodeModel) || refused);
-  // A reply that came from the OpenCode fallback.
-  let fellBack = $state(false);
+  // Named after the reply: the OpenCode fallback (not the chosen engine) and Codex.
+  let writtenBy = $state<string>();
   $effect(() => {
     void [eff.engine, eff.openCodeModel, cwd];
     refused = false;
@@ -93,7 +94,7 @@
       amend = false;
       push = undefined;
       writeError = "";
-      fellBack = false;
+      writtenBy = undefined;
       gen++;
       stopWriting();
     });
@@ -131,14 +132,14 @@
     writingNow = cwd;
     writing = true;
     writeError = "";
-    fellBack = false;
+    writtenBy = undefined;
     client.request<GitCommitMessageResult>({ type: "git.commitMessage", cwd, ...(exact && { exact: true as const }), paths, ...(project && { project }) }).then(
       (r) => {
         if (id !== write) return;
         writingNow = undefined;
         writing = false;
         message = r.message;
-        fellBack = r.fellBack === true;
+        writtenBy = r.fellBack || r.engine === "codex" ? engineName(r.engine ?? "opencode") : undefined;
       },
       (e: Error & { code?: string }) => {
         if (id !== write) return;
@@ -186,7 +187,7 @@
       },
     );
   };
-  const generateLabel = $derived(t("files.changes.generateWith", { engine: eff.engine === "opencode" ? "OpenCode" : "Claude" }));
+  const generateLabel = $derived(t("files.changes.generateWith", { engine: engineName(eff.engine) }));
   const all = $derived(rows.length > 0 && rows.every((r) => checked.has(r.path)));
   const some = $derived(rows.some((r) => checked.has(r.path)));
   const box = "size-4 accent-primary focus-visible:outline-2 focus-visible:outline-ring";
@@ -240,9 +241,9 @@
       </button>
     </p>
   {/if}
-  {#if fellBack && !writeError}
+  {#if writtenBy && !writeError}
     <p role="status" class="text-muted-foreground text-xs" data-testid="commit-generated-with">
-      {t("files.changes.generatedWithOpenCode")}
+      {t("files.changes.generatedWith", { engine: writtenBy })}
     </p>
   {/if}
   {#if writeError}

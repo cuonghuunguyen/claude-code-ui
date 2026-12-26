@@ -4,7 +4,8 @@ import { ASSISTANT_ORIGIN, CODEX_ID, CODEX_OFF, EFFORTS, gapReason, type Effort,
 import { EngineError, isModel, type CatalogueContext, type EngineCatalogue, type EngineRequest, type Settings } from "./engine-catalogue.ts";
 import { createCodexAccounts } from "./codex-account.ts";
 import { createCodexConfig } from "./codex-config.ts";
-import { CHILD_KINDS, CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, EMPTY, FORKED, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, promptsOf, readChildren, readTurns, type CodexEngine, type CodexHistory } from "./codex-engine.ts";
+import { CHILD_KINDS, CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, EMPTY, FORKED, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, promptsOf, readChildren, readTurns, startedBy, type CodexEngine, type CodexHistory } from "./codex-engine.ts";
+import { codexOneShot } from "./codex-oneshot.ts";
 import { validLinks, type ForkLinks } from "./codex-run.ts";
 import { createCodexUsage } from "./codex-usage.ts";
 import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
@@ -38,7 +39,13 @@ const FOREIGN = "Codex cannot delete this session: a thread is attached to it, a
 export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer, owns: (id: string) => boolean, isOff: (settings?: Settings) => boolean): EngineCatalogue {
   /** Each session this daemon listed, created or opened. */
   const meta = new Map<string, { cwd: string; title: string }>();
-  const busy = () => [...ctx.liveSessions()].some((s) => s.info().engine === engine.name && (["running", "needs_input"].includes(s.info().state) || s.working()));
+  /** The running one-shots. */
+  let oneShots = 0;
+  /** What still needs the process and the login. */
+  const busy = () =>
+    [...ctx.liveSessions()].some((s) => s.info().engine === engine.name && (["running", "needs_input"].includes(s.info().state) || s.working()))
+      ? "A Codex session is running. Stop it first."
+      : oneShots > 0 && "Codex is writing a commit message. Stop it first.";
   const off = () => (isOff() ? { code: "engine_off", message: CODEX_OFF } : undefined);
   const accounts = createCodexAccounts(
     server,
@@ -241,7 +248,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     if (o.before) {
       at = turns.findIndex((turn) => promptsOf(turn).includes(o.before!));
       if (at < 0) return { unavailable: "Codex never read this message; there is nothing to fork from." };
-      if (promptsOf(turns[at]!)[0] !== o.before) return { unavailable: "This message joined a running turn. Codex forks whole turns: fork from the prompt that started it." };
+      if (!startedBy(turns[at]!, o.before!)) return { unavailable: "This message joined a running turn. Codex forks whole turns: fork from the prompt that started it." };
     } else if (!at) return { unavailable: o.none ?? "The session has no messages to fork yet" };
     const { thread } = await call<{ thread: Thread }>("thread/fork", { threadId, cwd, excludeTurns: true, ...START_POLICY, config: THREAD_CONFIG, ...(at < turns.length && { beforeTurnId: turns[at]!.id }) });
     const { id } = thread;
@@ -361,9 +368,10 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     refuseSettings: (patch) => {
       const now = ctx.appSettings.get();
       const next = { ...now, codex: { ...now.codex, ...patch.codex } };
-      if (isOff(now) || !isOff(next)) return undefined;
-      if (busy()) return { code: "codex_busy", message: "A Codex session is running. Stop it first." };
-      return server.helping() ? { code: "codex_busy", message: "Codex is downloading a plugin or marketplace. Wait until that is done." } : undefined;
+      const turnsOff = !isOff(now) && isOff(next);
+      const why = (turnsOff || (oneShots > 0 && next.codex.path !== now.codex.path)) && busy();
+      if (why) return { code: "codex_busy", message: why };
+      return turnsOff && server.helping() ? { code: "codex_busy", message: "Codex is downloading a plugin or marketplace. Wait until that is done." } : undefined;
     },
     config,
     listScope: "folders",
@@ -436,6 +444,10 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     quickCompact: async () => ({ unavailable: gapReason(CODEX_SUPPORT.quickCompact)! }),
     commands: async () => CODEX_COMMANDS,
     agents: async () => ({ agents: [] }),
+    oneShot: async (r) => {
+      oneShots++;
+      return codexOneShot(server, accounts, r).finally(() => oneShots--);
+    },
     models: async (cwd) => {
       const { data } = await call<{ data: { model: string; displayName: string; description: string; hidden: boolean; isDefault: boolean }[] }>("model/list", {});
       const shown = data.filter((m) => !m.hidden);

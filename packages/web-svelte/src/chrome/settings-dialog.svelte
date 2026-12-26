@@ -9,10 +9,11 @@
   // never reach the daemon. Eleven groups under four headings; rarely changed rows sit in a collapsed Advanced block.
   // A later setting is one more row in SECTIONS or a section component; a later section joins a group in `groups`.
   import { untrack } from "svelte";
-  import { DEFAULT_COMMIT_INSTRUCTION, LOCAL_SIDE, type ClaudeAccountInfo, type CodexAccountResult, type DockerState, type Engine, type Settings, type SettingsPatch, type SettingsResult, type SideInfo, type UpdateCheckResult } from "@claude-ui/protocol";
+  import { DEFAULT_COMMIT_INSTRUCTION, LOCAL_SIDE, type ClaudeAccountInfo, type CodexAccountResult, type DockerState, type Engine, type ListResult, type Settings, type SettingsPatch, type SettingsResult, type SideInfo, type UpdateCheckResult } from "@claude-ui/protocol";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import FolderCogIcon from "@lucide/svelte/icons/folder-cog";
   import type { Request } from "@web/client.ts";
+  import { engineName } from "@web/engine-name.ts";
   import { isImeKey } from "@web/ime.ts";
   import type { Key } from "@web/i18n.ts";
   import { onDaemonMachine } from "@web/open-external-menu.ts";
@@ -71,8 +72,10 @@
     onAddons?: () => void;
     /** An Engine's login or logout happened: its model lists are stale. */
     onProvidersChanged?: (engine: Engine) => void;
-    /** The last push about the login of Codex. */
-    codexAccount?: CodexAccountResult;
+    /** The last push about the login of Codex, per machine (Side id). */
+    codexAccounts?: Record<string, CodexAccountResult>;
+    /** The Engines of each Side. */
+    sideEngines?: ListResult["sideEngines"];
     onRestartGuide?: () => void;
     /** Opens the Project settings dialog of `project` (the Settings dialog closes). */
     onProjectSettings?: () => void;
@@ -86,7 +89,7 @@
     /** The project shown: its own commit message instruction gets a row in Settings › Files & Git. */
     project?: { cwd: string; name: string; /** Side id of the Project; absent = `local`. */ side?: string };
   };
-  let { open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onProvidersChanged, codexAccount, onLogin, onRestartGuide, onProjectSettings, push, sides, docker: _docker, update, onCheckUpdate, project }: Props = $props();
+  let { open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onProvidersChanged, codexAccounts, sideEngines, onLogin, onRestartGuide, onProjectSettings, push, sides, docker: _docker, update, onCheckUpdate, project }: Props = $props();
 
   let settings = $state.raw<Settings>();
   let error = $state<string>();
@@ -160,7 +163,10 @@
   const rk = (sec: string, key: string, part: "label" | "hint") => t(`settings.row.${sec}.${key}.${part}` as Key);
   /** The select option's text: its catalog key, or the value itself for a setting value of VS Code's Git extension (true, subFolders, openEditors). */
   const optionLabel = (o?: { value: string; label?: Key }) => o && (o.label ? t(o.label) : o.value);
-  const known = (r: Row) => !!settings?.[r.sec] && (r.key !== "codexModel" || !!settings.codex?.enabled || !!daemon?.codexForced);
+  const codexOn = $derived(!!settings?.codex?.enabled || !!daemon?.codexForced);
+  const known = (r: Row) => !!settings?.[r.sec] && (!["codexModel", "commitMessageCodexModel"].includes(r.key) || codexOn);
+  /** Codex is a choice only while it is on. */
+  const choices = (r: Extract<Row, { kind: "select" }>) => (r.key === "commitMessageEngine" && !codexOn ? r.options.filter((o) => o.value !== "codex") : r.options);
   const jiraOverridden = $derived((["url", "email", "template", "jql"] as const).filter((k) => overrides.jira?.[k]).map((k) => t(`jira.${k}` as Key)).join(", "));
 
   // One entry per group, in list order; `category` puts it under a heading. A group holds one or more sections.
@@ -217,8 +223,8 @@
     {@const id = `settings-${r.sec}-${r.key}`}
     {@const label = rk(r.sec, r.key, "label")}
     <!-- The warm process is Claude only. -->
-    {@const warmOff = r.sec === "git" && r.key === "commitMessageWarm" && settings.git.commitMessageEngine === "opencode"}
-    {@const hint = warmOff ? t("settings.git.warmOpenCode") : rk(r.sec, r.key, "hint")}
+    {@const warmOff = r.sec === "git" && r.key === "commitMessageWarm" && (settings.git.commitMessageEngine ?? "claude") !== "claude"}
+    {@const hint = warmOff ? t("settings.git.warmOther", { engine: engineName(settings.git.commitMessageEngine) }) : rk(r.sec, r.key, "hint")}
     {@const value = (settings[r.sec] as Record<string, unknown>)[r.key]}
     {@const patch = (v: unknown) => ({ [r.sec]: { [r.key]: v } }) as SettingsPatch}
     {@const marked = overriddenIn.has(`${r.sec}.${r.key}`)}
@@ -235,17 +241,20 @@
           {#if r.sec === "git" && r.key === "commitMessageOpenCodeModel" && settings.git.commitMessageEngine === "opencode" && !settings.git.commitMessageOpenCodeModel}
             <span class="block text-warning text-xs" data-testid="settings-git-modelMissing">{t("settings.git.modelMissing")}</span>
           {/if}
+          {#if r.key === "commitMessageEngine" && value === "codex" && !codexOn}
+            <span class="block text-warning text-xs" data-testid="settings-git-codexOff">{t("settings.git.codexOff")}</span>
+          {/if}
           {#if marked}<OverriddenMarker id="{id}-overridden" onOpen={openProject} />{/if}
         </div>
         {#if r.kind === "switch"}
           <Switch on={value === true} {label} held={saving || warmOff} onToggle={(on) => void save(patch(on))} title={label} describedBy={described} testId={id} />
         {:else if r.kind === "select"}
-          <Select value={String(value)} items={r.options.map((o) => ({ value: o.value, label: optionLabel(o) ?? o.value }))} onValueChange={(v) => v && void save(patch(r.parse ? r.parse(v) : v))}>
+          <Select value={String(value)} items={choices(r).map((o) => ({ value: o.value, label: optionLabel(o) ?? o.value }))} onValueChange={(v) => v && void save(patch(r.parse ? r.parse(v) : v))}>
             <SelectTrigger {id} aria-describedby={described} aria-label={label} data-testid={id} class="w-44 max-md:data-[size=default]:h-11">
               <SelectValue>{#snippet children(v)}{optionLabel(r.options.find((o) => o.value === v)) ?? v}{/snippet}</SelectValue>
             </SelectTrigger>
             <SelectContent>
-              {#each r.options as o (o.value)}
+              {#each choices(r) as o (o.value)}
                 <SelectItem value={o.value} label={optionLabel(o)} data-testid="{id}-{o.value}">
                   {optionLabel(o)}
                 </SelectItem>
@@ -418,7 +427,7 @@
           <!-- An older daemon has no Auto mode options: no block. -->
           {#if settings.opencode?.autoUnsure !== undefined}{@render daemonSection(SECTIONS.openCodeAutoMode)}{/if}
           <!-- An older daemon has no switch for Codex: no section. -->
-          {#if settings.codex?.enabled !== undefined}<CodexSection codex={settings.codex} forced={!!daemon?.codexForced} account={codexAccount} {saving} {save} {request} />{/if}
+          {#if settings.codex?.enabled !== undefined}<CodexSection codex={settings.codex} forced={!!daemon?.codexForced} accounts={codexAccounts} {sides} {sideEngines} sidesKnown={!!daemon?.codexSides} {side} {saving} {save} {request} />{/if}
         {:else}
           {@render loading()}
         {/if}

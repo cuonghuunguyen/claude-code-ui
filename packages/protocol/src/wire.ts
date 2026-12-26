@@ -25,7 +25,7 @@ export const PERMISSION_MODES: PermissionMode[] = ["default", "acceptEdits", "pl
 /** The agent runtimes a session can run on (ADR 0012); the engine of a session follows its id (UUID version 4 = claude, `ses_` = opencode, UUID version 7 = codex). */
 export const ENGINES = ["claude", "opencode", "codex"] as const;
 export type Engine = (typeof ENGINES)[number];
-/** The Engines of the commit message generator, and of workers while Codex is off (orchestration.ts adds it). */
+/** The Engines of workers while Codex is off (orchestration.ts adds it). */
 export const WORKER_ENGINES = ["claude", "opencode"] as const satisfies readonly Engine[];
 /** The Engine of a session or draft that names none (an older daemon, a Claude-only request). */
 export const DEFAULT_ENGINE: Engine = "claude";
@@ -205,6 +205,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "session.firstSend"; cwd: string; once: string }
   /** Binary and version of OpenCode, never starts its server. Reply OpenCodeStatus. */
   | { type: "opencode.status" }
+  /** Every `codex.*` request is for the Codex of `side` (absent: of the Hub), which has its own binary and login; an unknown `side` is refused (`unknown_side`), never answered by the Hub. */
   /** Binary and version of Codex, never starts its app-server (runs `codex --version`). Reply CodexStatus. Refused (`unknown_type`) by a daemon without the Codex engine. */
   | { type: "codex.status" }
   /** The login of Codex. Without `start` a stopped app-server stays stopped (`stopped`). Reply CodexAccountResult. */
@@ -773,6 +774,8 @@ export type ServerMessage =
   | { type: "account_usage"; key: string; usage: PlanUsage | null }
   /** Plan usage of the login of an Engine with one login of its own (Codex), on connect and on each change. `usage` null: none known, or no plan limits. Never a Claude account's. */
   | { type: "engine_usage"; engine: Engine; usage: PlanUsage | null }
+  /** `engine_usage` of a Side, from the Hub. A type of its own: a page that does not know it would show the limits as the Hub's. */
+  | { type: "side.engine_usage"; side: string; engine: Engine; usage: PlanUsage | null }
   /** Output of an attached terminal. */
   | { type: "terminal.output"; terminalId: string; data: string }
   /** The terminal's shell exited (or it was closed); sent to every attached connection. The terminal is gone. */
@@ -781,8 +784,10 @@ export type ServerMessage =
   | { type: "terminal.opened"; cwd: string; terminal: TerminalInfo }
   /** To every connection when OpenCode read a changed provider set (after a login or logout): its model list is stale. */
   | { type: "opencode.providersChanged" }
-  /** To every connection when the login of Codex changed, Codex ended, or a sign-in through a page ended. */
+  /** To every connection when the login of Codex changed, Codex ended, or a sign-in through a page ended. Never the address or the code of a sign-in. */
   | ({ type: "codex.account" } & CodexAccountResult)
+  /** `codex.account` of a Side, from the Hub (see `side.engine_usage`). */
+  | ({ type: "side.codex.account"; side: string } & CodexAccountResult)
   /** To every connection of this daemon after `settings.set`. */
   | { type: "settings_changed"; settings: Settings; jiraToken?: boolean; jiraTokens?: string[]; claudeAccounts?: ClaudeAccountInfo[] }
   /** On connect: this daemon runs older code than is on disk (a source checkout changed after the start, or a newer install waits for a restart). `note` says which. */
@@ -1398,7 +1403,7 @@ export type ProjectOverrides = {
   account?: string;
   inlineTask?: { model?: string; openCodeModel?: string; codexModel?: string };
   /** Commit message generator of the Project (GH-984); a field not set inherits `git.commitMessage*`. */
-  commitMessage?: { engine?: Engine; model?: string; openCodeModel?: string };
+  commitMessage?: { engine?: Engine; model?: string; openCodeModel?: string; codexModel?: string };
   history?: { enabled?: boolean };
   jira?: { url?: string; email?: string; jql?: string; template?: string };
   /** Whether the Assistant has access to this Project (docs/spec.md "Assistant: access"); `full` after the user switched it or approved a request, else (unset, `none`) no access. */
@@ -1455,6 +1460,8 @@ export type Settings = { orchestration: { enabled: boolean; /** Live workers of 
     commitMessageModel: string;
     /** `provider/model` for Generate on OpenCode, also the fallback when Claude is not logged in; `""` = not set. */
     commitMessageOpenCodeModel: string;
+    /** A Codex model for Generate on Codex; `""` = the one of Codex's configuration. */
+    commitMessageCodexModel: string;
   };
   /** Custom names and icons (GH-515), shared by every browser. Key: project cwd, or side id (`local`, `wsl:<distro>`, `docker:<name>`). A patch replaces the whole map. */
   labels: { projects: Record<string, Label>; sides: Record<string, Label> };
@@ -1491,7 +1498,7 @@ export type SettingsPatch = { [S in keyof Settings]?: Partial<Settings[S]> };
 export type ClaudeAccountInfo = { id: string; name: string };
 /** An editor the hub can open a path in. */
 export type EditorId = "code" | "cursor" | "idea";
-export type SettingsResult = { settings: Settings; daemon?: { host: string; version?: string; desktopForcedOff?: true; /** CLAUDE_UI_EXPERIMENTAL_CODEX=1 turns Codex on, whatever `codex.enabled` says. */ codexForced?: true; /** The daemon's own environment has CLAUDE_CODE_OAUTH_TOKEN: the Default Claude account is that token. */ claudeEnvToken?: true; /** This daemon can hold a sleep inhibitor (`supported`) and the last failure (`error`, kept until the setting is turned off); absent from a side or an older daemon. */ keepAwake?: { supported: boolean; error?: string }; /** The OS launcher shortcut exists; absent: this daemon cannot make one (side, older daemon, other OS). */ shortcut?: { installed: boolean }; /** Editors found on the hub (fs.openExternal `with`); absent from a side or an older daemon. */ editors?: { id: EditorId | "custom"; label: string }[] }; /** A Jira token is saved for the global Jira URL (the token itself is write-only). */ jiraToken?: boolean; /** The daemon takes `settings.project` (a per-Project overrides patch); absent from an older daemon, which only takes the whole map. */ projectPatch?: true; /** The Jira origins (scheme + host + port; not secret) that have a saved token: the global URL's and the Project overrides'. Absent from an older daemon, which has no Jira per Project. */ jiraTokens?: string[]; /** The saved Claude token accounts, without tokens. */ claudeAccounts?: ClaudeAccountInfo[]; /** An old-format token was cleared by a security update and none is saved since (GH-487). */ jiraTokenReset?: true };
+export type SettingsResult = { settings: Settings; daemon?: { host: string; version?: string; desktopForcedOff?: true; /** CLAUDE_UI_EXPERIMENTAL_CODEX=1 turns Codex on, whatever `codex.enabled` says. */ codexForced?: true; /** `codex.*` requests take `side`; absent from an older daemon, which would run them for its own Codex. */ codexSides?: true; /** The daemon's own environment has CLAUDE_CODE_OAUTH_TOKEN: the Default Claude account is that token. */ claudeEnvToken?: true; /** This daemon can hold a sleep inhibitor (`supported`) and the last failure (`error`, kept until the setting is turned off); absent from a side or an older daemon. */ keepAwake?: { supported: boolean; error?: string }; /** The OS launcher shortcut exists; absent: this daemon cannot make one (side, older daemon, other OS). */ shortcut?: { installed: boolean }; /** Editors found on the hub (fs.openExternal `with`); absent from a side or an older daemon. */ editors?: { id: EditorId | "custom"; label: string }[] }; /** A Jira token is saved for the global Jira URL (the token itself is write-only). */ jiraToken?: boolean; /** The daemon takes `settings.project` (a per-Project overrides patch); absent from an older daemon, which only takes the whole map. */ projectPatch?: true; /** The Jira origins (scheme + host + port; not secret) that have a saved token: the global URL's and the Project overrides'. Absent from an older daemon, which has no Jira per Project. */ jiraTokens?: string[]; /** The saved Claude token accounts, without tokens. */ claudeAccounts?: ClaudeAccountInfo[]; /** An old-format token was cleared by a security update and none is saved since (GH-487). */ jiraTokenReset?: true };
 /** Spans of the daemon the monitor times (code constants; never a user value). */
 /** First-send marks a browser reports (`perf.client`), ms since send pressed; a closed list. */
 export const PERF_CLIENT_MARKS = ["firstSend.sent", "firstSend.info", "firstSend.taken", "firstSend.tab"] as const;

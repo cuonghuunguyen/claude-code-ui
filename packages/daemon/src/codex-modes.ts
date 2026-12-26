@@ -6,8 +6,8 @@ export const CODEX_MODES: PermissionMode[] = ["default", "acceptEdits", "plan", 
 
 /** `thread/start` and `thread/resume`: a resumed thread otherwise keeps the policy of its last turn, also full access. */
 export const START_POLICY = { sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user" } as const;
-/** `config` of `thread/start` and `thread/resume`: without the first, Codex asks no questions outside Plan mode. */
-export const THREAD_CONFIG = { "features.default_mode_request_user_input": true, suppress_unstable_features_warning: true } as const;
+/** `config` of `thread/start` and `thread/resume`: without the first, Codex asks no questions outside Plan mode; without the second, it starts no turn when a background subagent ends. */
+export const THREAD_CONFIG = { "features.default_mode_request_user_input": true, "features.wake_on_agent_messages": true, suppress_unstable_features_warning: true } as const;
 
 const WORKSPACE = { type: "workspaceWrite", writableRoots: [] as string[], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false } as const;
 const READ_ONLY = { type: "readOnly", networkAccess: false } as const;

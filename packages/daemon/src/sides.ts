@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { join, posix } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { perf, type PerfSpanHandle } from "./perf.ts";
-import { DEFAULT_ENGINE, ENGINES, LOCAL_SIDE, NODE_MIN, type Engine, NODE_MIN_MAJOR, type ClientMessage, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SshAddResult, type DockerState, type SideInfo, type SidePhase, type SideSetup } from "@claude-ui/protocol";
+import { DEFAULT_ENGINE, ENGINES, LOCAL_SIDE, NODE_MIN, type Engine, NODE_MIN_MAJOR, type ClientMessage, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SshAddResult, type DockerState, type SideInfo, type SidePhase, type SideSetup, type Worktree } from "@claude-ui/protocol";
 import type { BundleSource, Exec } from "./docker-side.ts";
 import type { GitRunOptions, GitRunOutput, GitRunner } from "./git-runner.ts";
 import { SideGone } from "./wsl-git.ts";
@@ -24,7 +24,8 @@ import { MEDIA_PIECE_TIMEOUT_MS } from "./media.ts";
 import type { Push } from "./push.ts";
 import { logPrefix, MAX_SIDE_LINE_CHARS, parseSideFrame, schemaOverlap, SIDE_SCHEMA, type Schema } from "./side-frame.ts";
 import { routeOf, type Route } from "./side-routes.ts";
-import { sideSettings } from "./settings.ts";
+import { knowsCodexCommit, sideSettings } from "./settings.ts";
+import { accountResultOf, codexErrorOf, codexReplyOf, usageOf } from "./side-codex.ts";
 import { marksOk } from "./back-marks.ts";
 import { discussionsOk } from "./discussions.ts";
 /** Server messages that stream before the reply of their request (`reqId`): a Side's are relayed until the reply or error. */
@@ -635,6 +636,8 @@ export function createSides(opts: {
   exitMessage?: (id: string, code: number | null, stderr: string) => string | undefined;
   /** The Docker engine state found by the last discover() (`session.list` reply `docker`); undefined: unknown yet or no docker command. */
   dockerState?: () => DockerState | undefined;
+  /** Wait before the Codex switch goes again to a Side that could not take it (default 30 s). */
+  codexRetryMs?: number;
   /** Minimum ms between two discover() runs (default 5000; tests 0). */
   discoverMs?: number;
   onPush?: (p: PushPayload) => void;
@@ -668,6 +671,8 @@ export function createSides(opts: {
   const sides = new Map<string, Side>(opts.targets.map((t) => [t.id, { ...t, state: "off", conns: new Map(), gits: new Map() }]));
   const localDirs = (opts.localDirs ?? (opts.posixLocal ? [homedir()] : [])).map((p) => posix.normalize(p).replace(/(.)\/+$/, "$1")).filter(canonical);
   const routers = new Set<Router>();
+  /** Sides that still have to take the Codex switch. */
+  const retries = new Map<string, NodeJS.Timeout>();
   const changeListeners = new Set<() => void>();
   const changed = () => changeListeners.forEach((l) => l());
   const runningListeners = new Set<() => void>();
@@ -1359,6 +1364,20 @@ export function createSides(opts: {
         if (signal?.aborted) abort();
       });
     },
+    /**
+     * Codex stayed on at Side `id` when the Hub turned it off (`codex_busy`): the switch alone goes again, with the Hub's value of that moment, until the Side takes it.
+     * One timer per Side, whatever pages are open. It ends when the Side stops or its user starts it: the next sync decides.
+     */
+    retryCodex(id: string, on: () => boolean) {
+      if (retries.has(id)) return;
+      const next = () => retries.set(id, setTimeout(() => void again(), opts.codexRetryMs ?? 30_000).unref());
+      const again = async () => {
+        const r = this.attachStarted(id) ? await this.call(id, { type: "settings.set", patch: { codex: { enabled: on() } }, reqId: "" } as ClientMessage, 10_000) : undefined;
+        if (retries.has(id) && r?.type === "error" && (r.code === "codex_busy" || r.code === "side_timeout")) next();
+        else retries.delete(id);
+      };
+      next();
+    },
     learn,
     requestSide,
     noteRequest,
@@ -1406,6 +1425,8 @@ export function createSides(opts: {
       clearInterval(poll);
       timers.forEach((t) => clearTimeout(t));
       timers.clear();
+      retries.forEach((t) => clearTimeout(t));
+      retries.clear();
       sides.forEach((s) => s.proc?.kill());
     },
   };
@@ -1448,6 +1469,10 @@ export function createRouter(opts: {
   mediaTimeoutMs?: number;
   /** Longest wait for a side's list in the lookup of an unlisted session ID (default LOOKUP_TIMEOUT_MS); no answer: the side lists nothing. */
   lookupTimeoutMs?: number;
+  /** Codex is on at this Hub (default: off). */
+  codexOn?: () => boolean;
+  /** The user's own name of a Side (Settings `labels.sides`). */
+  sideName?: (id: string) => string | undefined;
   media?: (id: string, msg: Extract<ClientMessage, { type: "fs.media" }>, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
   /** artifact.preview of a side's session: the hub forwards it, issues its own URL for the side's page and streams the bytes (server.ts sidePage); `call` asks that side. Absent: refused with side_unsupported. */
   page?: (id: string, msg: ClientMessage, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
@@ -1496,6 +1521,10 @@ export function createRouter(opts: {
     for (const p of parts) if (!(p && typeof p === "object" && "ref" in p)) noteRequest(id, p as never);
     return true;
   };
+  const codexReply = (m: Extract<ServerMessage, { type: "reply" }>, kind: string): ServerMessage => {
+    const result = codexReplyOf(kind, m.result);
+    return result === undefined ? { type: "error", reqId: m.reqId, code: "side_failed", message: "The Claude UI there gave an answer that this one cannot read." } : { ...m, result };
+  };
   const sideConflict = (reqId: string): ServerMessage => ({ type: "error", reqId, code: "side_conflict", message: "more than one side has this session" });
   const conflict = (m: ServerMessage & { reqId?: string }): ServerMessage => ({ type: "error", reqId: m.reqId, code: "side_conflict", message: "the side named a session it does not own" });
   /** One message of side `id`, after the ones before it (a claim may wait for the local check). */
@@ -1526,7 +1555,7 @@ export function createRouter(opts: {
         const engine = (m.result as { session?: { engine?: unknown } } | null)?.session?.engine ?? create.engine ?? DEFAULT_ENGINE;
         if ((ENGINES as readonly unknown[]).includes(engine)) opts.onCreated!(id, create, engine as Engine);
       }
-      return send(m);
+      return send(m.type === "error" ? codexErrorOf(m, () => opts.sideName?.(id) ?? sides.list().find((s) => s.id === id)?.label ?? id) : m.type === "reply" && kind.startsWith("codex.") ? codexReply(m, kind) : m);
     }
     if (m.type === "event") {
       const owner = sides.sessionSide.get(m.sessionId);
@@ -1537,8 +1566,15 @@ export function createRouter(opts: {
       return send(m);
     }
     // Plan usage is the local accounts'; a side's would overwrite it.
-    // The Codex login and its limits shown are the local ones, too.
-    if (m.type === "plan_usage" || m.type === "account_usage" || m.type === "engine_usage" || m.type === "codex.account") return;
+    if (m.type === "plan_usage" || m.type === "account_usage") return;
+    // The login of an Engine and its limits are of one machine. Under other types: a page that knows no `side` would show them as the Hub's.
+    if (m.type === "engine_usage") {
+      const usage = usageOf(m.usage);
+      return m.engine === "codex" && usage !== undefined ? send({ type: "side.engine_usage", side: id, engine: m.engine, usage }) : undefined;
+    }
+    if (m.type === "codex.account") return send({ type: "side.codex.account", side: id, ...accountResultOf(m) });
+    // Of a Side of that Side.
+    if (m.type === "side.engine_usage" || m.type === "side.codex.account") return;
     // The browser's connection has the Hub's identity and epoch (GH-771); a side's hello would replace it.
     if (m.type === "daemon_hello") return;
     // The Side's whole settings never reach the browser (they would replace the Hub's): its Back marks and Discussions join the Hub's view.
@@ -1612,18 +1648,63 @@ export function createRouter(opts: {
   sides.addRouter(router);
   sides.ready().forEach((id) => router.attach(id));
 
+  /** Bumped by each `git.commitMessage` and its cancel: one that still waits for `commitRefusal` is over then. */
+  let commitGen = 0;
+  /**
+   * Why a Side may not write this commit message. It uses the Engine of its own settings. Those can differ from the Hub's: an older Side does not get the choice of Codex, a sync
+   * can be late or fail, and a Side that its user started has its own. Then the code would go to, or not to, Codex against the choice. A Worktree uses the entry of its main
+   * checkout: only the Side knows that one. In doubt refused.
+   */
+  async function commitRefusal(id: string, { cwd, project }: Extract<ClientMessage, { type: "git.commitMessage" }>): Promise<string | undefined> {
+    const at = project ?? cwd;
+    const timeoutMs = opts.lookupTimeoutMs ?? LOOKUP_TIMEOUT_MS;
+    const get = { type: "settings.get", reqId: "" } as ClientMessage;
+    const settingsIn = (r: ServerMessage) => (r.type === "reply" ? (r.result as Partial<SettingsResult> | null)?.settings : undefined);
+    const [hub, side] = (await Promise.all([opts.localCall(get), sideCall(id, get, timeoutMs)])).map(settingsIn);
+    if (!hub?.git) return "The settings cannot be read, so the engine for commit messages is not known. Try again.";
+    const choices = (s: typeof side, key: string) => {
+      const own = new Map(Object.entries(s?.projects?.overrides?.[key] ?? {}));
+      const isCodex = (folder: string) => (own.get(folder)?.commitMessage?.engine ?? s?.git?.commitMessageEngine) === "codex";
+      const all = s?.git?.commitMessageEngine === "codex";
+      /** Only the folder's own entry, or the one of its main checkout, tells. */
+      return { isCodex, has: (folder: string) => own.has(folder), unclear: !own.has(at) && [...own.keys()].some((f) => isCodex(f) !== all) };
+    };
+    const here = choices(hub, id);
+    const there = choices(side, LOCAL_SIDE);
+    let [wanted, used] = [here.isCodex(at), there.isCodex(at)];
+    if (here.unclear || there.unclear) {
+      const l = await sideCall(id, { type: "session.list", reqId: "" } as ClientMessage, timeoutMs);
+      const rows = Object.entries((l.type === "reply" ? (l.result as { worktrees?: Record<string, Worktree[]> } | null)?.worktrees : undefined) ?? {}).filter(([p, w]) => p === at || w.some((x) => x.path === at));
+      const main = rows[0]?.[1].find((w) => w.main)?.path;
+      if (main === undefined) return `Codex is chosen for a project in ${kindName(id)}, and claude-ui cannot tell if this folder belongs to it. Choose the engine for this folder in its project settings.`;
+      // The Projects of the same repository count too: one can be a link to the main checkout.
+      if (here.unclear) wanted = here.isCodex(main) || rows.some(([p]) => here.has(p) && here.isCodex(p));
+      if (there.unclear) used = there.isCodex(main);
+    }
+    if (wanted && !knowsCodexCommit(side)) return `Codex cannot write commit messages in ${kindName(id)}. Choose another engine for this project in its settings.`;
+    if (wanted === used) return undefined;
+    return `The settings of Claude UI in ${kindName(id)} name ${wanted ? "another engine than Codex" : "Codex"} for this commit message, not the engine chosen here. Try again in a moment. If you started Claude UI there yourself, choose the same engine there.`;
+  }
   /** The hub's app settings (but its launcher options, its Claude account and other Sides' project overrides) on a Hub it started: a coordinator there gets the same orchestration settings. */
-  async function syncSettings(id: string, settings?: Settings) {
-    if (!settings) {
+  async function syncSettings(id: string, result?: SettingsResult) {
+    if (!result?.settings) {
       const r = await opts.localCall({ type: "settings.get", reqId: "" } as ClientMessage);
       if (r.type !== "reply") return;
-      settings = (r.result as SettingsResult).settings;
+      result = r.result as SettingsResult;
     }
+    const { settings } = result;
+    const codexOn = opts.codexOn ?? (() => false);
     // The Side's own settings: its `labels.sides` map is merged (a patch replaces the map) and a Hub value an older sync wrote there is cleaned up once.
     const cur = await sideCall(id, { type: "settings.get", reqId: "" } as ClientMessage, 10_000);
     const own = cur?.type === "reply" ? (cur.result as SettingsResult | null)?.settings : undefined;
-    const patch = sideSettings(settings, id, own?.labels && own.app ? own : undefined);
+    const patch = sideSettings(settings, id, own?.labels && own.app ? own : undefined, codexOn());
     const r = await sideCall(id, { type: "settings.set", patch, reqId: "" } as ClientMessage);
+    // A Codex session or a plugin download runs there, so Codex cannot go off yet: the rest goes now, the switch once that has ended.
+    if (r.type === "error" && r.code === "codex_busy") {
+      const { codex: _codex, ...rest } = patch;
+      await sideCall(id, { type: "settings.set", patch: rest, reqId: "" } as ClientMessage);
+      sides.retryCodex(id, codexOn);
+    }
     // A Side of an older version refuses the whole patch for the unknown section: send the rest.
     if (r.type === "error" && /unknown setting projects/.test(r.message)) {
       const { projects: _projects, ...rest } = patch;
@@ -1763,7 +1844,7 @@ export function createRouter(opts: {
   async function settingsChange(msg: Msg) {
     const r = await opts.localCall(msg);
     send(r);
-    if (r.type === "reply") for (const id of conns.keys()) if (sides.attachStarted(id)) void syncSettings(id, (r.result as SettingsResult).settings);
+    if (r.type === "reply") for (const id of conns.keys()) if (sides.attachStarted(id)) void syncSettings(id, r.result as SettingsResult);
   }
   const hubOwn: { [T in ClientMessage["type"]]?: (msg: Msg) => Promise<unknown> } = {
     "side.start": async (msg) => {
@@ -1883,6 +1964,13 @@ export function createRouter(opts: {
             }
             return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Opening in an app is not available for files in ${kindName(id)}` });
           case "forward":
+            if (msg.type === "git.commitMessageCancel") commitGen++;
+            if (msg.type === "git.commitMessage") {
+              const gen = ++commitGen;
+              const why = await commitRefusal(id, msg);
+              if (gen !== commitGen) return send({ type: "error", reqId: msg.reqId, code: "cancelled", message: "cancelled" });
+              if (why) return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: why });
+            }
             return forward(id, rest as ClientMessage);
         }
       }

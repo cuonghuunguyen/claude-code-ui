@@ -4,11 +4,11 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { codexPluginLimits } from "../src/codex-plugins.ts";
 import { createCodexServer } from "../src/codex-server.ts";
 import { WHILE_OFF, type SessionRequest } from "../src/engine-off.ts";
-import { alive, boot, script, until } from "./codex-boot.ts";
+import { alive, boot, script, THREAD, TURN, until, type Line } from "./codex-boot.ts";
 
 type Daemon = Awaited<ReturnType<typeof boot>>;
 const OFF = "Codex is turned off in Settings › Engines.";
@@ -244,4 +244,71 @@ it("the process does not start while Codex is off, whoever asks", { tags: ["cont
   off = false;
   await expect(s.request("x", {})).rejects.toThrow("Codex did not start");
   await s.close();
+});
+
+describe("a turn that Codex starts for the end of a background subagent", { tags: ["user-visible"], timeout: 30_000 }, () => {
+  const KID = "00000000-0000-7000-8000-0000000000c1";
+  const note = (method: string, params: object): Line => ({ notify: true, method, params });
+  const over = (threadId: string, id: string, status = "completed") => note("turn/completed", { threadId, turn: { id, status, items: [], error: null, durationMs: 1 } });
+  /** The turn of the prompt ended and its subagent asks; `report()` answers: the subagent ends, and Codex starts the turn "report" by itself. */
+  async function waiting() {
+    const lines: Line[] = [
+      note("item/completed", { item: { type: "subAgentActivity", id: "spawn", kind: "started", agentThreadId: KID, agentPath: "/root/reader", startedAtMs: 1 } }),
+      note("turn/started", { threadId: KID, turn: { id: "kid", rootTurnId: TURN } }),
+      over(THREAD, TURN),
+      { method: "item/commandExecution/requestApproval", params: { threadId: KID, turnId: "kid", itemId: "c1", command: "/bin/zsh -lc 'touch a'" } },
+      over(KID, "kid"),
+      note("item/started", { item: { type: "subAgentActivity", id: "done", kind: "completed", agentThreadId: KID } }),
+      note("turn/started", { turn: { id: "report", rootTurnId: TURN } }),
+      { client: true, method: "turn/interrupt", params: {} },
+      over(THREAD, "report", "interrupted"),
+    ];
+    const d = await boot({ codex: "switch", ...ON, script: script(lines, { open: true }) });
+    const id = await d.session();
+    await d.prompt(id);
+    const card = await d.card(id);
+    await until(() => d.parts(id).some((p) => p.type === "turn_result"));
+    return { d, id, report: () => d.respond(card, "allow") };
+  }
+
+  it("Codex cannot be turned off until it is over", async () => {
+    const { d, id, report } = await waiting();
+    expect(await flip(d, false)).toMatchObject({ type: "error", code: "codex_busy" });
+    await report();
+    await until(() => d.state(id) === "running");
+    expect(await flip(d, false)).toMatchObject({ type: "error", code: "codex_busy" });
+    await d.request({ type: "session.interrupt", sessionId: id });
+    await until(() => d.state(id) === "idle");
+    expect(d.sent("turn/interrupt").map((p) => p.turnId)).toEqual(["report"]);
+    expect(await flip(d, false)).toMatchObject({ type: "reply" });
+  });
+
+  it("does not run when another daemon turned Codex off meanwhile", async () => {
+    const { d, id, report } = await waiting();
+    // The settings file is shared: this daemon gets no `settings.set`.
+    d.appSettings.set({ codex: { enabled: false } });
+    await report();
+    await until(() => d.sent("turn/interrupt").length === 1);
+    await until(() => d.state(id) === "idle");
+    expect(d.parts(id).filter((p) => p.type === "notice").map((p) => p.text)).toEqual([`Codex started a turn for the result of a subagent. It was stopped: ${OFF} The model gets the result during your next prompt, or only with the one after it.`]);
+  });
+});
+
+it("another daemon turned Codex off while a turn runs here: Stop still ends it, its command and its subagents, and Stop agent tells the parent", { tags: ["regression"] }, async () => {
+  const item = (method: string, item: object): Line => ({ notify: true, method, params: { item } });
+  const kid = (threadId: string) => [item("item/completed", { type: "subAgentActivity", id: threadId, kind: "started", agentThreadId: threadId, agentPath: "/root/reader", startedAtMs: 1 }), { notify: true, method: "turn/started", params: { threadId, turn: { id: `turn-${threadId}`, rootTurnId: TURN } } } as Line];
+  const lines = [...kid("kid"), item("item/started", { type: "commandExecution", id: "c1", status: "inProgress", source: "unifiedExecStartup", command: "/bin/zsh -lc 'sleep 60'" })];
+  const d = await boot({ codex: "switch", ...ON, script: script(lines, { open: true }) });
+  const id = await d.session();
+  await d.prompt(id);
+  await until(() => d.parts(id).some((p) => p.type === "tool_call" && p.status === "running"));
+  d.appSettings.set({ codex: { enabled: false } });
+  await d.request({ type: "session.stopSubagent", sessionId: id, subagentId: "kid" });
+  expect(d.sent("thread/inject_items")).toMatchObject([{ threadId: id }]);
+  await d.request({ type: "session.interrupt", sessionId: id });
+  await until(() => d.state(id) === "idle");
+  expect(d.sent("turn/interrupt").map((p) => p.threadId)).toEqual(["kid", id]);
+  await until(() => d.sent("thread/backgroundTerminals/clean").some((p) => p.threadId === id));
+  expect(d.parts(id).filter((p) => p.type === "notice")).toEqual([]);
+  expect(d.servers()).toHaveLength(1);
 });

@@ -171,11 +171,12 @@ const SCENARIOS: Record<string, (r: Run) => Promise<unknown>> = {
     const child = "mock: js text((await tools.exec_command({cmd: 'cat notes.txt'})).output)\nmock: say The child read it.";
     await r.turn((await r.start({ model: "mock-code" })).id, `${spawnV2(child)}\nmock: tool collaboration/wait_agent {"timeout_ms":20000}\nmock: say The child reported.`);
   },
-  // The parent ends first. Codex starts no second turn of the parent when the child ends.
+  // The parent ends first. With this flag Codex starts a turn of the parent when the child ends.
   "subagent-bg": async (r) => {
-    const t = await r.turn((await r.start({ model: "mock-code" })).id, `${spawnV2("mock: js await tools.exec_command({cmd: 'sleep 1'})\nmock: say The child is late.")}\nmock: say The parent ends.`);
-    await r.until("the end of the child", (m) => m.method === "item/completed" && m.params.item.type === "subAgentActivity" && m.params.item.kind === "completed", t.from);
-    await new Promise((done) => setTimeout(done, 1000));
+    const child = "mock: js text((await tools.exec_command({cmd: 'sleep 1; cat notes.txt'})).output)\nmock: say The child is late.";
+    const { id } = await r.start({ model: "mock-code", config: { "features.wake_on_agent_messages": true } });
+    const t = await r.turn(id, `${spawnV2(child)}\nmock: say The parent ends.`);
+    await r.until("the end of the report turn", (m) => m.method === "turn/completed" && m.params.threadId === id && m.params.turn.id !== t.id, t.from);
   },
   // Multi-agent v1: `collabAgentToolCall` items. The child asks for a permission.
   "subagent-v1": async (r) => {

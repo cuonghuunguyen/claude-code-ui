@@ -67,13 +67,13 @@ export function createConn(app: App): ConnSlice {
   let configChanged = $state.raw<Record<string, number>>({});
   let reloadFailed = $state.raw<Set<string>>(new Set());
   let reposSeq = $state.raw(0);
-  /** The last word of the daemon on the login of Codex (Settings › Engines). */
-  let codexAccount = $state.raw<CodexAccountResult>();
-  /** The last push said "signed out". */
-  let codexOut: boolean | undefined;
+  /** The last word of each machine (Side id) on the login of its Codex (Settings › Engines). */
+  let codexAccounts = $state.raw<Record<string, CodexAccountResult>>({});
+  /** Per machine: the last push said "signed out". */
+  const codexOut: Record<string, boolean | undefined> = {};
   let plan = $state.raw<PlanUsage | null>(null);
   let accountUsage = $state.raw<Record<string, PlanUsage | null>>({});
-  let engineUsage = $state.raw<Partial<Record<Engine, PlanUsage | null>>>({});
+  let engineUsage = $state.raw<Record<string, PlanUsage | null>>({});
   let update = $state.raw<UpdateInfo>();
   let updateShown = $state.raw(0);
   let stale = $state.raw<string>();
@@ -201,7 +201,8 @@ export function createConn(app: App): ConnSlice {
     const kept = list.filter(codexGone);
     if (kept.length) titles = { ...titles, ...Object.fromEntries(kept.map((s) => [s.id, s.title])) };
     const had = withCodex(engines, sideEngines);
-    const codexIsBack = withCodex(next, nextSides).some((x) => !had.includes(x));
+    const newlyOn = withCodex(next, nextSides).filter((x) => !had.includes(x));
+    const codexIsBack = newlyOn.length > 0;
     const back = codexIsBack ? [...offTabs] : [];
     // The reason is gone.
     if (codexIsBack && error?.includes(CODEX_OFF)) error = undefined;
@@ -223,6 +224,8 @@ export function createConn(app: App): ConnSlice {
     engines = next;
     if (back.length) follows.resubscribe(back);
     sideEngines = nextSides;
+    // What a Side said about its models while its Codex was off.
+    for (const side of newlyOn) if (side) retryCodexModels(side);
   }
 
   /** `whole`: ask without `since` (a delta that could not be applied). */
@@ -352,9 +355,11 @@ export function createConn(app: App): ConnSlice {
 
   const globalKey = () => accountScopeOf({ overrides: undefined, cwdSides, worktrees, account: settingsView?.claudeAccount ?? "", accounts: settingsView?.claudeAccounts ?? [] }, undefined).key;
 
-  /** Asks for the model list of Codex again. One nobody asked for starts no Codex. */
-  function retryCodexModels() {
-    const src = sourceOf("codex");
+  /** Asks for the model list of the Codex of a machine again. One nobody asked for starts no Codex. */
+  function retryCodexModels(side = LOCAL_SIDE) {
+    const cwd = Object.keys(cwdSides).find((c) => cwdSides[c] === side);
+    if (side !== LOCAL_SIDE && !cwd) return;
+    const src = sourceOf("codex", side === LOCAL_SIDE ? undefined : cwd);
     if (catalogue.error(src) || catalogue.list(src).length) catalogue.retry(src);
   }
 
@@ -371,16 +376,16 @@ export function createConn(app: App): ConnSlice {
       },
       onPlanUsage: (u) => (app.cmds.noteStatus(globalKey(), u), (plan = u)),
       onAccountUsage: (key, u) => (app.cmds.noteStatus(key, u), (accountUsage = { ...accountUsage, [key]: u })),
-      onEngineUsage: (engine, u) => (engineUsage = { ...engineUsage, [engine]: u }),
+      onEngineUsage: (engine, u, side = LOCAL_SIDE) => (engineUsage = { ...engineUsage, [`${side}|${engine}`]: u }),
       onProvidersChanged: catalogue.providersChanged,
-      onCodexAccount: (r) => {
-        codexAccount = r;
+      onCodexAccount: (r, side = LOCAL_SIDE) => {
+        codexAccounts = { ...codexAccounts, [side]: r };
         const state = r.account?.state;
         if (!state || state === "stopped") return;
         // Codex can list other models with another login. The first push can be the first change, too.
         const out = state === "signedOut";
-        if (out !== codexOut) retryCodexModels();
-        codexOut = out;
+        if (out !== codexOut[side]) retryCodexModels(side);
+        codexOut[side] = out;
       },
       onSettingsChanged: (m) => {
         const codex = settingsView?.codexSetup;
@@ -625,8 +630,8 @@ export function createConn(app: App): ConnSlice {
     get plan() {
       return plan;
     },
-    get codexAccount() {
-      return codexAccount;
+    get codexAccounts() {
+      return codexAccounts;
     },
     get accountUsage() {
       return accountUsage;

@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { PermissionMode } from "@claude-ui/protocol";
 import { policyOf, START_POLICY, stricterOf } from "./codex-modes.ts";
-import { callRun, Run, type RunHost, type Verdict } from "./codex-run.ts";
+import { callRun, Run, SMALL_CONFIG, type RunHost, type Verdict } from "./codex-run.ts";
 import { ToolError } from "./daemon-mcp.ts";
 import { INLINE_OUTPUT_TOKENS, withDenials, type InlineHooks, type InlineResult, type InlineSpec } from "./inline-types.ts";
 import { clean, clip, INLINE_SYSTEM } from "./opencode-inline.ts";
@@ -13,25 +13,7 @@ type Json = Record<string, any>;
 type Grant = Pick<InlineSpec, "tools" | "mcp">;
 
 /** A small context, and no tool that the call did not grant: no subagents, no web, no apps or plugins (they bring MCP servers), no questions. */
-const LEAN = {
-  "agents.enabled": false,
-  "features.multi_agent": false,
-  "features.multi_agent_v2": false,
-  "features.wake_on_agent_messages": false,
-  "features.goals": false,
-  "features.memories": false,
-  "features.image_generation": false,
-  "features.view_image": false,
-  "features.apps": false,
-  "features.plugins": false,
-  "features.default_mode_request_user_input": false,
-  web_search: "disabled",
-  include_permissions_instructions: false,
-  include_environment_context: true,
-  project_doc_max_bytes: 0,
-  "skills.include_instructions": false,
-  suppress_unstable_features_warning: true,
-};
+const LEAN = { ...SMALL_CONFIG, "features.wake_on_agent_messages": false, include_environment_context: true };
 /** The permission profile of a run without `Bash`. */
 const PROFILE = "claude-ui-inline";
 

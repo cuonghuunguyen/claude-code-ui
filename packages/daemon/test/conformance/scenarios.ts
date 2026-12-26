@@ -290,12 +290,12 @@ SCENARIOS.push(
 );
 
 // Background subagent and file rewind. A background subagent: the call returns at once, the card runs until the child ended, and the parent reports back in a turn the engine did not start
-// by a prompt (Claude: the CLI starts it; OpenCode 1 answers in the same busy period, OpenCode 2 in a second turn). File rewind: the engine asks its runtime to restore the files of a prompt.
+// by a prompt (Claude: the CLI starts it; OpenCode 1 answers in the same busy period, OpenCode 2 and Codex in a second turn). File rewind: the engine asks its runtime to restore the files of a prompt.
 SCENARIOS.push(
   {
     name: "background subagent reports back",
     feature: "backgroundSubagents",
-    fixtures: { claude: "rec-subagent-bg", opencode1: "rec-subagent-bg", opencode2: "rec-subagent" },
+    fixtures: { claude: "rec-subagent-bg", opencode1: "rec-subagent-bg", opencode2: "rec-subagent", codex: "subagent-bg" },
     async play(run) {
       run.start("have a background subagent read notes.txt");
       // The answer after the card ended is the report-back: the session may be idle before it (Claude, OpenCode 1), so settle only after it.
@@ -313,12 +313,29 @@ SCENARIOS.push(
       if (lastChild > ended) throw new Error(`the card ended (event ${ended}) before the child's last step (event ${lastChild})`);
     },
     expected: [
-      { kind: "user_text", child: false },
-      { kind: "subagent", status: "done", fork: false },
-      { kind: "tool", tool: "Read", status: "done", child: true },
-      { kind: "tool_result", error: false, child: true },
-      { kind: "assistant_text", child: true },
-      { kind: "assistant_text", child: false },
+      {
+        adapters: ["claude", "opencode1", "opencode2"],
+        steps: [
+          { kind: "user_text", child: false },
+          { kind: "subagent", status: "done", fork: false },
+          { kind: "tool", tool: "Read", status: "done", child: true },
+          { kind: "tool_result", error: false, child: true },
+          { kind: "assistant_text", child: true },
+          { kind: "assistant_text", child: false },
+        ],
+      },
+      {
+        // Codex reads a file with a command.
+        adapters: ["codex"],
+        steps: [
+          { kind: "user_text", child: false },
+          { kind: "subagent", status: "done", fork: false },
+          { kind: "tool", tool: "Bash", status: "done", child: true },
+          { kind: "tool_result", error: false, child: true },
+          { kind: "assistant_text", child: true },
+          { kind: "assistant_text", child: false },
+        ],
+      },
     ],
     optional: ["thinking", { kind: "assistant_text", child: false }, { kind: "tool_result", error: false, child: false }, { kind: "user_text", child: true }],
   },

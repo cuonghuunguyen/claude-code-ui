@@ -8,7 +8,9 @@ import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import type { ClientMessage, ServerMessage } from "@claude-ui/protocol";
 import { createRouter, createSides, dockerSide, type SideProcess } from "../src/sides.ts";
+import { codexErrorOf } from "../src/side-codex.ts";
 import { createListVersions } from "../src/list-versions.ts";
+import { DEFAULTS, parseSettings } from "../src/settings.ts";
 
 const LOCAL = "11111111-1111-4111-8111-111111111111";
 const A1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -919,6 +921,89 @@ describe("hub session list versions (GH-767)", () => {
   });
 });
 
+describe("Codex of a side", () => {
+  /** A Hub of a Side that was started by it: `settings` = the Side's own, `refuse` = its answer to the first patch with a switch. */
+  async function synced(settings: object, codex: { path: string; enabled: boolean }, refuse?: string, forced = false) {
+    const patches: any[] = [];
+    let left = refuse ? 3 : 0;
+    const a = fakeSide((m) => {
+      if (m.type === "settings.get") return { settings };
+      if (m.type !== "settings.set") return m.type === "session.list" ? EMPTY : null;
+      patches.push(m.patch);
+      if (!left || !m.patch.codex) return null;
+      left--;
+      a.out({ type: "error", reqId: m.reqId, code: refuse, message: "A Codex session is running. Stop it first." });
+      return undefined;
+    });
+    const hub = { ...DEFAULTS, sessions: { ...DEFAULTS.sessions, engine: "codex" }, codex };
+    const page = { codexOn: () => forced || codex.enabled, localCall: async (m: ClientMessage) => ({ type: "reply", reqId: m.reqId, result: { settings: hub } }) as ServerMessage };
+    const t = await setup(a, undefined, undefined, { sides: { codexRetryMs: 80 }, router: page });
+    const started = vi.spyOn(t.sides, "attachStarted").mockReturnValue(true);
+    /** Another page of the Hub: it syncs when it opens. */
+    const open = () => createRouter({ sides: t.sides, send: () => {}, local: async () => {}, isLocalSession: async () => false, ...page });
+    await t.req({ type: "settings.set", patch: {} });
+    return { patches, t, started, open };
+  }
+  const known = { app: { name: "", icon: "" }, labels: { projects: {}, sides: {} } };
+
+  it("the switch of the Hub reaches a Side that has one, never the path; an older Side gets nothing of Codex", async () => {
+    const { patches } = await synced({ ...known, codex: { path: "/side/codex", enabled: false } }, { path: "/hub/codex", enabled: true });
+    expect(patches).toEqual([expect.objectContaining({ codex: { enabled: true }, sessions: expect.objectContaining({ engine: "codex" }) })]);
+    const forced = await synced({ ...known, codex: { path: "", enabled: false } }, { path: "", enabled: false }, undefined, true);
+    expect(forced.patches[0].codex, "on by the Hub's environment").toEqual({ enabled: true });
+    const old = await synced(known, { path: "/hub/codex", enabled: true });
+    expect(JSON.stringify(old.patches)).not.toContain("codex");
+    expect(old.patches).toHaveLength(1);
+  });
+
+  it("a Side where Codex is busy takes the other settings at once; later only the switch goes again, once per Side for all pages, until it is taken", async () => {
+    const { patches, t, open } = await synced({ ...known, codex: { path: "", enabled: true } }, { path: "", enabled: false }, "codex_busy");
+    expect(patches.map((p) => p.codex)).toEqual([{ enabled: false }, undefined]);
+    expect(patches[1].orchestration).toEqual(DEFAULTS.orchestration);
+    const second = open();
+    await t.settle();
+    expect(patches).toHaveLength(4);
+    second.close();
+    t.router.close();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(patches.slice(4), "refused once more, then taken").toEqual([{ codex: { enabled: false } }, { codex: { enabled: false } }]);
+    t.sides.close();
+  });
+
+  it("a Side that its user started in the meantime does not get the switch", async () => {
+    const { patches, t, started } = await synced({ ...known, codex: { path: "", enabled: true } }, { path: "", enabled: false }, "codex_busy");
+    started.mockReturnValue(false);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(patches).toHaveLength(2);
+    t.sides.close();
+  });
+
+  it.each([
+    ["codex_missing", 'Codex is not installed or not on PATH. Install it with "npm install -g @openai/codex", or set its path in Settings › Engines.', 'Docker: a: Codex is not installed or not on PATH. Install it with "npm install -g @openai/codex" there.'],
+    ["models_failed", "Only the Windows Codex was found (C:/x); it cannot run for this WSL distro. Install Codex inside the distro with \"npm\", or set its Linux path in Settings › Engines.", 'Docker: a: Only the Windows Codex was found (C:/x); it cannot run for this WSL distro. Install Codex inside the distro with "npm" there.'],
+    ["codex_signed_out", "Codex is not signed in. Sign in in Settings › Engines › Codex.", "Docker: a: Codex is not signed in. Sign in in Settings › Engines › Codex."],
+    ["codex_missing", "No Codex binary at /x/codex. Correct the path in Settings › Engines.", "Docker: a: No Codex binary at /x/codex. Correct the path in the settings of the Claude UI there."],
+    ["bad_cwd", "No such folder", "No such folder"],
+    ["no text", undefined, undefined],
+  ])("an error names the machine whose Codex it is about; one without a text still answers: %s", async (code, message, shown) => {
+    const a = fakeSide((m) => (m.type === "session.create" ? void a.out({ type: "error", reqId: m.reqId, code, message }) : null));
+    const t = await setup(a);
+    const got = (await t.req({ type: "session.create", cwd: "/a", side: "docker:a" })) as { code?: string; message?: string }[];
+    expect(got.map((m) => [m.code, m.message])).toEqual([[code, shown]]);
+  });
+});
+
+it("a long error of a Side does not hold up the Hub", () => {
+  const start = performance.now();
+  for (const code of ["codex_failed", "x"]) {
+    const m = codexErrorOf({ type: "error", code, message: `${"Codex ".repeat(100_000)}› Engines` } as never, () => "Docker: a") as { message: string };
+    if (code === "codex_failed") expect(m.message.length).toBeLessThan(2100);
+  }
+  // Text as long as the limit still ends like the hint.
+  codexErrorOf({ type: "error", code: "x", message: `${"Codex ".repeat(300)}, or set its path in Settings › Engines` } as never, () => "Docker: a");
+  expect(performance.now() - start).toBeLessThan(500);
+});
+
 describe("GH-771: daemon_hello and snapshot refs through the hub", () => {
   it("a side's daemon_hello is not relayed to the browser", async () => {
     const a = fakeSide();
@@ -929,15 +1014,48 @@ describe("GH-771: daemon_hello and snapshot refs through the hub", () => {
     expect(t.sent.filter((m) => m.type === "daemon_hello")).toEqual([]);
   });
 
-  it("a side's plan_usage, account_usage, engine_usage and codex.account are not relayed: the Hub shows its own accounts", async () => {
+  it("a side's plan_usage and account_usage are not relayed; the login and the limits of its Codex are, named, without anything else in them", async () => {
     const a = fakeSide();
     const t = await setup(a);
+    const later = { type: "codex.account", account: { state: "stopped" }, login: { id: "l1", ok: false, error: "expired", url: "https://auth.example.com/x", code: "ABCD-1234" }, url: "https://auth.example.com/x" };
     a.out({ type: "plan_usage", usage: null });
     a.out({ type: "account_usage", key: "", usage: null });
     a.out({ type: "engine_usage", engine: "codex", usage: null });
-    a.out({ type: "codex.account", account: { state: "signedOut" } });
+    a.out(later);
+    // Of a Side of that Side: not its own.
+    a.out({ type: "side.engine_usage", engine: "codex", usage: null, side: "docker:b" });
+    a.out({ type: "side.codex.account", account: { state: "signedOut" }, side: "docker:b" });
     await t.settle();
-    expect(t.sent.filter((m) => m.type === "plan_usage" || m.type === "account_usage" || m.type === "engine_usage" || m.type === "codex.account")).toEqual([]);
+    expect(t.sent.filter((m) => m.type === "plan_usage" || m.type === "account_usage" || /engine_usage|codex.account/.test(m.type))).toEqual([
+      { type: "side.engine_usage", side: "docker:a", engine: "codex", usage: null },
+      { type: "side.codex.account", side: "docker:a", account: { state: "stopped" }, login: { id: "l1", ok: false, error: "expired" } },
+    ]);
+  });
+
+  it("what a Side says about its Codex reaches a page only as checked, short fields", async () => {
+    const long = "x".repeat(5000);
+    const url = "https://auth.example.com/x";
+    const a = fakeSide((m) => (m.type === "codex.account" ? { account: { state: "chatgpt", plan: 5, url }, url } : m.type === "codex.status" ? { state: "missing", path: "/x/codex", message: "No Codex binary at /x/codex. Correct the path in Settings › Engines.", url } : m.type === "codex.logout" ? null : m.type === "session.list" ? EMPTY : null));
+    const t = await setup(a, undefined, undefined, { router: { sideName: () => "Build box" } });
+    const window = { kind: "session", label: long, percent: 5, resetsAt: "soon", severity: 1, active: 1, url };
+    for (const usage of [{ windows: 1, status: "allowed" }, { windows: [], status: "x" }, "x", undefined]) a.out({ type: "engine_usage", engine: "codex", usage });
+    a.out({ type: "engine_usage", engine: "claude", usage: null });
+    a.out({ type: "engine_usage", engine: "codex", usage: { plan: {}, windows: [window, window, null, { kind: "x" }], status: "allowed", url } });
+    a.out({ type: "codex.account", account: { state: "chatgpt", email: {}, plan: long, url }, login: { id: "l1", ok: "yes", error: long } });
+    a.out({ type: "codex.account", account: { state: "x" }, login: 1 });
+    await t.settle();
+    const cut = `${"x".repeat(200)}…`;
+    expect(t.sent.filter((m) => m.type === "side.engine_usage" || m.type === "side.codex.account")).toEqual([
+      { type: "side.engine_usage", side: "docker:a", engine: "codex", usage: { plan: null, windows: [{ kind: "session", label: cut, percent: 5, resetsAt: null, severity: "", active: false }], status: "allowed" } },
+      { type: "side.codex.account", side: "docker:a", account: { state: "chatgpt", plan: cut }, login: { id: "l1", error: `${"x".repeat(2000)}…` } },
+      { type: "side.codex.account", side: "docker:a" },
+    ]);
+    expect(await t.req({ type: "codex.account", side: "docker:a" })).toMatchObject([{ type: "reply", result: { account: { state: "chatgpt" } } }]);
+    expect(JSON.stringify(await t.req({ type: "codex.status", side: "docker:a" }))).toContain('"message":"No Codex binary at /x/codex. Correct the path in the settings of the Claude UI there."');
+    expect(JSON.stringify(t.sent)).not.toContain(url);
+    a.out({ type: "error", code: "codex_failed", message: "Codex stopped" } as never);
+    await t.settle();
+    expect(t.sent.at(-1), "the user's own name of the Side").toMatchObject({ message: "Build box: Codex stopped" });
   });
 
   it("session.subscribe known reaches the owning side unchanged; a reply with refs passes and is relayed whole", async () => {
@@ -951,4 +1069,118 @@ describe("GH-771: daemon_hello and snapshot refs through the hub", () => {
     expect(r.find((m) => m.type === "reply")).toMatchObject({ result: { snapshot } });
     expect(t.sides.sessionSide.get(A1)).toBe("docker:a");
   });
+});
+
+it("Generate for a Side is refused while Codex is chosen there: the Side would send the code to another engine (contract)", { tags: ["contract"] }, async () => {
+  const a = fakeSide((m) => (m.type === "git.commitMessage" ? { message: "m" } : m.type === "session.list" ? { ...EMPTY, worktrees: { "/p": [{ path: "/p", main: true }] } } : null));
+  let settings = parseSettings({ git: { commitMessageEngine: "codex" }, projects: { overrides: { "docker:a": { "/own": { commitMessage: { engine: "claude" } } }, local: { "/p": { commitMessage: { engine: "claude" } } } } } });
+  const t = await setup(a, undefined, undefined, { router: { localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: m.type === "settings.get" ? { settings } : m.type === "session.list" ? EMPTY : {} }) } });
+  const ask = (project: string) => t.req({ type: "git.commitMessage", side: "docker:a", cwd: project, paths: ["a"], project });
+  expect(await ask("/p")).toEqual([expect.objectContaining({ type: "error", code: "side_unsupported", message: expect.stringContaining("Codex cannot write commit messages") })]);
+  expect(frames(a, "git.commitMessage")).toEqual([]);
+  expect(await ask("/own")).toEqual([expect.objectContaining({ type: "reply", result: { message: "m" } })]);
+  settings = parseSettings({ projects: { overrides: { "docker:a": { "/own": { commitMessage: { engine: "codex" } } } } } });
+  expect(await ask("/own")).toEqual([expect.objectContaining({ type: "error", code: "side_unsupported" })]);
+  expect(await ask("/p")).toEqual([expect.objectContaining({ type: "reply" })]);
+  expect(frames(a, "git.commitMessage")).toHaveLength(2);
+});
+
+it("Generate in a Worktree of a Side follows its main checkout; when the Hub cannot tell the engine, it is refused (contract)", { tags: ["contract", "regression"] }, async () => {
+  const wt = (path: string, main = false) => ({ path, main });
+  const worktrees = { "/main": [wt("/main", true), wt("/wt")], "/link": [wt("/real", true), wt("/link-wt")], "/link2": [wt("/main", true)], "/plain": [wt("/plain", true), wt("/plain-wt")], "/own": [wt("/elsewhere", true), wt("/own")], "/bare-wt": [wt("/bare-wt")] };
+  let list: object | undefined = { ...EMPTY, projects: Object.keys(worktrees), worktrees };
+  let held: (() => void) | undefined;
+  let hold = false;
+  const a = fakeSide((m) => {
+    if (m.type === "git.commitMessage") return { message: "m" };
+    if (m.type !== "session.list" || !hold) return m.type === "session.list" ? list : null;
+    held = () => a.out({ type: "reply", reqId: m.reqId, result: list });
+    return undefined;
+  });
+  const codex = { commitMessage: { engine: "codex" as const } };
+  const claude = { commitMessage: { engine: "claude" as const } };
+  const over = (o: object, engine = "claude") => parseSettings({ git: { commitMessageEngine: engine }, projects: { overrides: { "docker:a": o } } });
+  let settings: unknown = over({ "/main": codex, "/link": codex, "/elsewhere": codex, "/own": claude });
+  const t = await setup(a, undefined, undefined, { router: { lookupTimeoutMs: 500, localCall: async (m) => (m.type === "settings.get" && !settings ? { type: "error", reqId: m.reqId, code: "x", message: "x" } : { type: "reply", reqId: m.reqId, result: m.type === "settings.get" ? { settings } : EMPTY }) } });
+  /** `project`: false = a client that names none. */
+  const ask = async (cwd: string, project: string | false = cwd) => {
+    const r = (await t.req({ type: "git.commitMessage", side: "docker:a", cwd, paths: ["a"], ...(project && { project }) })) as { type: string; code?: string; message?: string }[];
+    return r[0]!.type === "reply" ? "sent" : `${r[0]!.code}: ${r[0]!.message}`;
+  };
+  const chosen = expect.stringMatching(/^side_unsupported: Codex cannot write/);
+  const doubt = expect.stringMatching(/^side_unsupported: Codex is chosen for a project .* cannot tell/);
+  expect(await ask("/wt")).toEqual(chosen);
+  expect(await ask("/wt", false)).toEqual(chosen);
+  // The Project was added by a link to its main checkout.
+  expect(await ask("/link-wt")).toEqual(chosen);
+  expect(await ask("/link2")).toEqual(chosen);
+  // Not in the list of the Side, and a list without the main checkout.
+  expect(await ask("/unlisted")).toEqual(doubt);
+  expect(await ask("/bare-wt")).toEqual(doubt);
+  expect(frames(a, "git.commitMessage")).toEqual([]);
+  // An own entry decides; a repository without Codex is sent.
+  expect(await ask("/own")).toBe("sent");
+  expect(await ask("/plain-wt")).toBe("sent");
+  expect(await ask("/plain")).toBe("sent");
+  // Codex for all, another engine for the main checkout.
+  settings = over({ "/main": claude }, "codex");
+  expect(await ask("/wt")).toBe("sent");
+  expect(await ask("/plain-wt")).toEqual(chosen);
+  // Codex nowhere: the Side is not asked.
+  settings = over({ "/main": claude });
+  const lists = frames(a, "session.list").length;
+  expect(await ask("/unlisted")).toBe("sent");
+  expect(frames(a, "session.list")).toHaveLength(lists);
+  const sent = frames(a, "git.commitMessage").length;
+  // A Side that does not answer, and settings that cannot be read.
+  settings = over({ "/main": codex });
+  list = undefined;
+  expect(await ask("/plain-wt")).toEqual(doubt);
+  settings = undefined;
+  expect(await ask("/plain-wt")).toMatch(/^side_unsupported: The settings cannot be read/);
+  // Cancel while the Side is asked: nothing is sent later.
+  settings = over({ "/main": codex });
+  list = { ...EMPTY, worktrees };
+  hold = true;
+  const before = t.sent.length;
+  const pending = t.router.handle({ type: "git.commitMessage", side: "docker:a", cwd: "/plain", paths: ["a"], reqId: "late" } as never);
+  await vi.waitFor(() => expect(held).toBeDefined());
+  void t.router.handle({ type: "git.commitMessageCancel", side: "docker:a", cwd: "/plain", reqId: "stop" } as never);
+  held!();
+  await pending;
+  await t.settle();
+  expect(t.sent.slice(before).find((m) => "reqId" in m && m.reqId === "late")).toMatchObject({ type: "error", code: "cancelled" });
+  expect(frames(a, "git.commitMessage")).toHaveLength(sent);
+});
+
+it("Generate goes to a Side only when its own settings agree with the Hub about Codex for that folder (contract)", { tags: ["contract"] }, async () => {
+  const worktrees = { "/p": [{ path: "/p", main: true }, { path: "/wt", main: false }] };
+  let there: object | undefined;
+  const a = fakeSide((m) => (m.type === "git.commitMessage" ? { message: "m" } : m.type === "settings.get" ? there && { settings: there } : m.type === "session.list" ? { ...EMPTY, worktrees } : null));
+  const settingsOf = (engine: string, key: string, folder?: string) => parseSettings({ git: { commitMessageEngine: engine }, projects: { overrides: folder ? { [key]: { "/p": { commitMessage: { engine: folder } } } } : {} } });
+  let hub = settingsOf("claude", "docker:a");
+  const t = await setup(a, undefined, undefined, { router: { lookupTimeoutMs: 200, localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: m.type === "settings.get" ? { settings: hub } : EMPTY }) } });
+  /** `[global, of the Project /p]` at the Hub and at the Side. */
+  const ask = async (cwd: string, here: [string, string?], side: [string, string?] | "between" | "silent") => {
+    hub = settingsOf(here[0], "docker:a", here[1]);
+    const { commitMessageCodexModel: _, ...git } = DEFAULTS.git;
+    there = side === "silent" ? undefined : side === "between" ? { ...DEFAULTS, git } : settingsOf(side[0], "local", side[1]);
+    const [r] = (await t.req({ type: "git.commitMessage", side: "docker:a", cwd, project: cwd, paths: ["a"] })) as { type: string; message?: string }[];
+    return r!.type === "reply" ? "sent" : r!.message;
+  };
+  expect(await ask("/p", ["codex"], ["codex"])).toBe("sent");
+  expect(await ask("/unlisted", ["codex"], ["codex"]), "no Project has its own choice").toBe("sent");
+  for (const cwd of ["/p", "/wt"]) expect(await ask(cwd, ["claude", "codex"], ["claude", "codex"]), cwd).toBe("sent");
+  const sent = frames(a, "git.commitMessage").length;
+  const other = expect.stringContaining("name another engine than Codex");
+  const codex = expect.stringContaining("name Codex for this commit message");
+  // The sync failed or is not there yet, or the Side has its own settings.
+  expect(await ask("/p", ["codex"], ["claude"])).toEqual(other);
+  expect(await ask("/wt", ["claude", "codex"], ["claude"])).toEqual(other);
+  expect(await ask("/p", ["claude"], ["codex"])).toEqual(codex);
+  expect(await ask("/wt", ["claude"], ["claude", "codex"])).toEqual(codex);
+  expect(await ask("/p", ["codex"], "between")).toMatch(/^Codex cannot write commit messages/);
+  expect(await ask("/p", ["codex"], "silent")).toMatch(/^Codex cannot write commit messages/);
+  expect(frames(a, "git.commitMessage")).toHaveLength(sent);
+  expect(await ask("/p", ["claude"], "silent"), "Codex is chosen nowhere").toBe("sent");
 });

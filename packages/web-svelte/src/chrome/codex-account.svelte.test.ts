@@ -22,7 +22,7 @@ afterEach(() => {
 });
 
 /** `answers`: per message type a value, or a function of the message. */
-async function show(answers: Record<string, unknown>) {
+async function show(answers: Record<string, unknown>, remote = false) {
   calls = [];
   vi.spyOn(window, "open").mockReturnValue(tab as never);
   const request = async (m: any) => {
@@ -30,7 +30,7 @@ async function show(answers: Record<string, unknown>) {
     const a = answers[m.type];
     return typeof a === "function" ? a(m) : a;
   };
-  view = render(Account, { request, pushed: undefined as CodexAccountResult | undefined, running: undefined as boolean | undefined, onChanged: undefined as (() => void) | undefined });
+  view = render(Account, { request, remote, pushed: undefined as CodexAccountResult | undefined, running: undefined as boolean | undefined, onChanged: undefined as (() => void) | undefined });
   await settle();
 }
 const push = async (r: CodexAccountResult) => {
@@ -176,9 +176,12 @@ it("the browser sign-in opens the page in a tab made by the click; an unsafe add
   expect(q("settings-codex-login-error")).not.toBeNull();
 });
 
-it("on another machine the browser sign-in is not offered and the code is chosen", async () => {
-  onDaemonMachine.mockReturnValue(false);
-  await show({ "codex.account": OUT, "codex.login": DEVICE });
+it.each([
+  ["a browser elsewhere", false, false],
+  ["Codex on a Side", true, true],
+])("%s: the browser sign-in is not offered and the code is chosen", async (_name, onMachine, remote) => {
+  onDaemonMachine.mockReturnValue(onMachine);
+  await show({ "codex.account": OUT, "codex.login": DEVICE }, remote);
   expect([...document.querySelectorAll<HTMLInputElement>('[data-testid="settings-codex-method"]')].map((e) => [e.value, e.checked])).toEqual([["device", true], ["apiKey", false]]);
 });
 

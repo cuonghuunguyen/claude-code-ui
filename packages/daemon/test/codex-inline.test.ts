@@ -192,6 +192,9 @@ describe("an inline task of a Codex session", () => {
     expect(d.parts(id).filter((p) => p.type === "question")).toEqual([]);
     expect(answer(d)).toMatchObject({ status: "done", text: "Alone." });
     expect(d.sent("thread/start").filter((p) => p.baseInstructions)).toHaveLength(1);
+    // Codex starts no turn of the thread for a subagent, and the session waits for none.
+    expect(thread(d).config).toMatchObject({ "features.wake_on_agent_messages": false });
+    expect(d.events(id).filter((p) => p.type === "session_state").map((p) => (p.working ? "working" : p.state)).slice(-2)).toEqual(["running", "idle"]);
   });
 
   it.each([
