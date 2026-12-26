@@ -4,10 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem, Workspace } from "@claude-ui/protocol";
 import { DEFAULTS } from "../../../daemon/src/settings.ts";
 import { clearDrafts } from "@web/drafts.ts";
-import { renderApp, replies, resetFakeDaemon, sent, settingsChanged, settle } from "./app-test-utils.svelte.ts";
+import { renderApp, replies, resetFakeDaemon, sent, sessionsChanged, settingsChanged, settle, tabIds, toast } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
+// Session ids are uuids: a URL hash takes only those.
+const APP = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+const API = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
 const item = (id: string, cwd: string, state: SessionListItem["state"] = "idle"): SessionListItem => ({ id, cwd, state, model: "default", permissionMode: "default", effort: "default", permissionModes: ["default"], title: id, lastActivity: 0, archived: false, transcript: true });
 const BACKEND: Workspace = { id: "be", name: "Backend", icon: "🛠️", projects: ["/work/api", "/work/off"] };
 const settings = (list: Workspace[] | undefined) => ({ ...DEFAULTS, workspaces: list && { list } });
@@ -22,8 +25,8 @@ async function start(o: { old?: boolean } = {}) {
   list = [BACKEND];
   projects = ["/work/app", "/work/api"];
   Object.assign(replies, {
-    "session.list": () => ({ sessions: [item("app-session", "/work/app", "needs_input"), item("api-session", "/work/api"), { ...item("worker-session", "/work/app"), coordinatorId: "api-session", workerName: "helper" }], projects: [...projects], recentProjects: [{ cwd: "/work/docs", sessionCount: 1, lastActivity: Date.now() }] }),
-    "session.subscribe": (m: { sessionId: string }) => ({ logEpoch: "e1", session: item(m.sessionId, "/work/api") }),
+    "session.list": () => ({ sessions: [item(APP, "/work/app", "needs_input"), item(API, "/work/api"), { ...item("worker-session", "/work/app"), coordinatorId: API, workerName: "helper" }], projects: [...projects], recentProjects: [{ cwd: "/work/docs", sessionCount: 1, lastActivity: Date.now() }] }),
+    "session.subscribe": (m: { sessionId: string }) => ({ logEpoch: "e1", session: item(m.sessionId, m.sessionId === APP ? "/work/app" : "/work/api") }),
     "models.list": { models: [] },
     "session.commands": { commands: [] },
     "session.agents": { agents: [] },
@@ -145,7 +148,7 @@ const addRecent = async () => {
 
 describe("workspaces: review findings", { tags: ["regression"] }, () => {
   it("a worker of a member project shows when its coordinator's project is outside", async () => {
-    extra = { "session.list": { sessions: [item("coord", "/work/app"), item("api-session", "/work/api"), { ...item("w1", "/work/api", "running"), coordinatorId: "coord", workerName: "helper" }], projects: ["/work/app", "/work/api"] } };
+    extra = { "session.list": { sessions: [item("coord", "/work/app"), item(API, "/work/api"), { ...item("w1", "/work/api", "running"), coordinatorId: "coord", workerName: "helper" }], projects: ["/work/app", "/work/api"] } };
     await start();
     await pick("be");
     expect(page.el.querySelector('[data-testid="session-group"]')!.textContent).toContain("w1");
@@ -275,5 +278,176 @@ describe("workspaces: review findings", { tags: ["regression"] }, () => {
     await deleteBackend();
     expect(q("workspace-button")!.textContent).toContain("All");
     expect(q("toast")?.textContent ?? "").not.toContain("was deleted");
+  });
+});
+
+// CodeMirror measures a file tab with an API jsdom lacks.
+Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+
+/** GH-157 part B: each workspace has its own tabs. All's are under the keys the tabs were always under. */
+describe("tabs of each workspace", () => {
+  const ALL_TABS = [APP, API];
+  const allStored = () => JSON.parse(localStorage.getItem("claude-ui.tabs") ?? "[]") as string[];
+  const stored = (id: string) => (JSON.parse(localStorage.getItem(`claude-ui.tabs:${id}`) ?? "null") ?? undefined) as string[] | undefined;
+  const useTabs = (tabs: string[]) => localStorage.setItem("claude-ui.tabs", JSON.stringify(tabs));
+  const save = (id: string, tabs: string[], active = tabs[0]) => (localStorage.setItem(`claude-ui.tabs:${id}`, JSON.stringify(tabs)), localStorage.setItem(`claude-ui.active-tab:${id}`, active!));
+  const shownTabs = () => tabIds(page.el);
+  const activeTab = () => page.el.querySelector<HTMLElement>('[data-testid="tab-strip"] [data-testid="tab"] [role="tab"][aria-selected="true"]')?.closest<HTMLElement>('[data-testid="tab"]')?.dataset.tabId;
+  const hashTo = async (hash: string) => {
+    history.replaceState(null, "", hash);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await settle();
+  };
+  /** settings.get answers only when the returned function is called. */
+  const lateSettings = () => {
+    let answer!: () => void;
+    const reply = new Promise<unknown>((r) => (answer = () => r({ settings: settings([BACKEND]) })));
+    extra = { "settings.get": () => reply };
+    return async () => {
+      answer();
+      await settle();
+    };
+  };
+  beforeEach(() => history.replaceState(null, "", location.pathname));
+
+  it("a workspace known only when the settings arrive does not take All's tabs", async () => {
+    useTabs(ALL_TABS);
+    sessionStorage.setItem("claude-ui.workspace", "be");
+    const answer = lateSettings();
+    await start();
+    expect(shownTabs()).toEqual(ALL_TABS);
+    await answer();
+    expect(shownTabs()).toEqual([API]);
+    expect(stored("be")).toEqual([API]);
+    expect(allStored()).toEqual(ALL_TABS);
+  });
+
+  it("its stored tabs show at once without a cached list, and All's stay", async () => {
+    useTabs(ALL_TABS);
+    save("be", [API]);
+    sessionStorage.setItem("claude-ui.workspace", "be");
+    const answer = lateSettings();
+    await start();
+    expect(shownTabs()).toEqual([API]);
+    await answer();
+    expect(shownTabs()).toEqual([API]);
+    expect(allStored()).toEqual(ALL_TABS);
+  });
+
+  it("a workspace deleted elsewhere: All's tabs show and its stored ones go", async () => {
+    useTabs(ALL_TABS);
+    await start();
+    await pick("be");
+    settingsChanged({ settings: settings([]) });
+    await settle();
+    expect(shownTabs()).toEqual(ALL_TABS);
+    expect(allStored()).toEqual(ALL_TABS);
+    await vi.waitFor(() => expect(stored("be")).toBeUndefined());
+  });
+
+  it("switch and back shows the same tabs and active tab, also after a reload", async () => {
+    useTabs(ALL_TABS);
+    await start();
+    await hashTo(`#${APP}`);
+    await pick("be");
+    expect(shownTabs()).toEqual([API]);
+    q("tab-new")!.click();
+    await settle();
+    await pick("all");
+    expect(shownTabs()).toEqual(ALL_TABS);
+    expect(activeTab()).toBe(APP);
+    await pick("be");
+    expect(shownTabs()).toEqual([API, "new"]);
+    expect(activeTab()).toBe("new");
+    page.unmount();
+    await start();
+    expect(shownTabs()).toEqual([API, "new"]);
+    expect(allStored()).toEqual(ALL_TABS);
+  });
+
+  it("a session outside opens in a workspace that has it; one in the open workspace stays", async () => {
+    useTabs([API]);
+    await start();
+    await pick("be");
+    await hashTo(`#${APP}`);
+    expect(q("workspace-button")!.textContent).toContain("All");
+    expect(activeTab()).toBe(APP);
+    expect(toast(page.el)!.textContent).toContain("Switched to All");
+    expect(stored("be")).toEqual([API]);
+    await pick("be");
+    await hashTo(`#${API}`);
+    expect(q("workspace-button")!.textContent).toContain("Backend");
+  });
+
+  it("a link to a session outside at page load leaves no tab in the workspace", async () => {
+    useTabs([]);
+    save("be", [API]);
+    sessionStorage.setItem("claude-ui.workspace", "be");
+    history.replaceState(null, "", `#${APP}`);
+    await start();
+    expect(q("workspace-button")!.textContent).toContain("All");
+    expect(shownTabs()).toContain(APP);
+    await vi.waitFor(() => expect(stored("be")).toEqual([API]));
+  });
+
+  it("a removed project's tabs close in the other workspaces too", async () => {
+    useTabs(ALL_TABS);
+    save("be", [API]);
+    await start();
+    projects = ["/work/app"];
+    replies["session.list"] = () => ({ sessions: [item(APP, "/work/app")], projects: ["/work/app"] });
+    sessionsChanged({});
+    await settle();
+    await vi.waitFor(() => expect(stored("be")).toEqual([]));
+    expect(shownTabs()).toEqual([APP]);
+  });
+
+  it("a first message sent before a switch opens its session in the workspace it was sent from", async () => {
+    useTabs([]);
+    let reply!: (v: unknown) => void;
+    extra = { "session.create": () => new Promise((r) => (reply = r)) };
+    await start();
+    await pick("be");
+    q("tab-new")!.click();
+    await settle();
+    const box = page.el.querySelector<HTMLTextAreaElement>("textarea")!;
+    box.value = "hello";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle();
+    await pick("all");
+    const before = shownTabs();
+    reply({ session: item("new-session", "/work/api") });
+    await settle();
+    await vi.waitFor(() => expect(stored("be")).toContain("new-session"));
+    expect(shownTabs()).toEqual(before);
+    expect(stored("be")).toContain("new-session");
+    expect(allStored()).not.toContain("new-session");
+  });
+
+  it("a file tab with unsaved changes stays a tab of its workspace through a switch", async () => {
+    const path = "/work/api/a.ts";
+    const ref = `file:${API}:${path}`;
+    useTabs([]);
+    save("be", [API, ref], ref);
+    sessionStorage.setItem("claude-ui.workspace", "be");
+    localStorage.setItem("claude-ui.editorTabs", JSON.stringify({ v: 1, tabs: [{ path, item: true }], recent: [] }));
+    sessionStorage.setItem("claude-ui.editorDrafts", JSON.stringify({ [path]: { draft: "edited", mtime: 1 } }));
+    extra = { "fs.read": { content: "x", mtime: 1 } };
+    await start();
+    await pick("all");
+    // Past the debounce of the editor storage.
+    await settle(600);
+    expect(JSON.parse(localStorage.getItem("claude-ui.editorTabs")!).tabs).toEqual([{ path, item: true }]);
+    await pick("be");
+    expect(shownTabs()).toContain(ref);
+    // Its project removed while another workspace shows: the file goes back to Files with its draft.
+    await pick("all");
+    replies["session.list"] = () => ({ sessions: [item(APP, "/work/app")], projects: ["/work/app"] });
+    sessionsChanged({});
+    await settle();
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem("claude-ui.editorTabs")!).tabs).toEqual([{ path }]), { timeout: 5_000 });
+    expect(sessionStorage.getItem("claude-ui.editorDrafts")).toContain("edited");
   });
 });

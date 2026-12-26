@@ -246,6 +246,7 @@ export function createConn(app: App): ConnSlice {
     // Its pane tabs go with it (its file tabs go back to Files through the effect on `tabs`); the shown session's neighbour becomes active when it was deleted.
     const before = app.ws.store.get().active;
     app.ws.store.dispatch({ type: "forget", id: sessionId, deleted });
+    app.workspaces.edit((m) => m.forgetOwners(new Set([sessionId])));
     if (deleted && app.ws.store.get().active && app.ws.store.get().active !== before) app.ws.afterOpen(before);
   }
 
@@ -586,7 +587,8 @@ export function createConn(app: App): ConnSlice {
     },
     /** The page reads the view cache first (at most 300 ms), then connects; the cached state is committed before any socket event. Without a cache: at once. */
     start() {
-      restored = untrack(() => app.ws.tabs);
+      // The tabs of every workspace: those of deleted sessions go at the first list.
+      restored = untrack(() => [...app.ws.tabs, ...app.workspaces.saved().flatMap((s) => s.tabs)]);
       if (!app.cache.enabled) return connectApp();
       let off = false;
       let stop: (() => void) | undefined;

@@ -130,7 +130,9 @@ export function createTabs(app: App): TabsSlice {
   watch(
     () => [app.ws.tabs, app.ws.closedTabs],
     () => {
-      const keep = new Set([...app.ws.tabs, ...app.ws.closedTabs.map((c) => c.id), ...(app.bubble?.target ? [app.bubble.target] : [])]);
+      // Tabs of the other workspaces keep their stamps too.
+      const all = [{ tabs: app.ws.tabs, closed: app.ws.closedTabs }, ...app.workspaces.saved()];
+      const keep = new Set([...all.flatMap((s) => [...s.tabs, ...s.closed.map((c) => c.id)]), ...(app.bubble?.target ? [app.bubble.target] : [])]);
       used = pruneUsed(seedUsed(used, app.ws.tabs, Date.now()), keep);
       shownActivity = pruneShownActivity(shownActivity, keep);
     },

@@ -14,6 +14,7 @@ import { displayTitle } from "@web/sessions.ts";
 import { isSession } from "@web/split.ts";
 import { partOf } from "@web/store.ts";
 import { FOCUS_TAB, NEW_TAB, runFromHash } from "@web/tabs.ts";
+import { loadSaved, persistFor } from "@web/workspace-tabs.ts";
 import { type WorkspaceEffect, createWorkspaceLayout, loadWorkspace, noPersist, popupWorkspace, stripOf } from "@web/workspace-layout.ts";
 import { shownPrompt } from "@/components/app/config-dialog.svelte";
 import { justFinished as justFinishedRune, rootLifecycle } from "@/lib/runes/lifecycle.svelte";
@@ -39,8 +40,8 @@ export function createWs(app: App): WsSlice {
       newKey: pendingKey,
       perform: (e) => performLayout(e),
     },
-    app.popup ? popupWorkspace(app.popup.aside ? undefined : app.popup.target, lgRune.current) : loadWorkspace(location.hash, lgRune.current),
-    app.popup ? noPersist : undefined,
+    app.popup ? popupWorkspace(app.popup.aside ? undefined : app.popup.target, lgRune.current) : loadWorkspace(location.hash, lgRune.current, loadSaved(app.workspaces.stored)),
+    app.popup ? noPersist : persistFor(() => app.workspaces.stored),
   );
   let lay = $state.raw(store.get());
   const off = store.onChange(() => (lay = store.get()));
@@ -121,6 +122,8 @@ export function createWs(app: App): WsSlice {
     // The session shows in a Popup window already: that window comes forward, never a second copy (GH-1243).
     if (isSession(id) && app.popups.isPopped(id)) return void app.popups.focus(id);
     openUi(id);
+    // A session outside the open workspace opens in one that has it.
+    if (id && app.workspaces.reach(id)) return;
     store.dispatch({ type: "open", id, fromUrl: keepHash });
   }
 
@@ -141,6 +144,7 @@ export function createWs(app: App): WsSlice {
     // The layout moves the tab key, pin, place, dock and split slot to `to`; the shown tab opens it.
     if (isShown) openUi(to);
     store.dispatch({ type: "heir", from, to });
+    app.workspaces.edit((m) => m.renameTab(from, to));
   }
 
   /** Opens the subagent view of `id` in the active session tab, or its session view; a history entry each, so browser Back returns. */
@@ -155,6 +159,7 @@ export function createWs(app: App): WsSlice {
     if (!gone.size) return;
     if (gone.has(ownerOf(hashTab() ?? ""))) openUi(undefined);
     store.dispatch({ type: "dropOwners", owners: [...gone] });
+    app.workspaces.edit((m) => m.forgetOwners(gone));
   }
 
   /** Closes the tab; the session stays in the sidebar. A live session is followed in the background only (its CLI closes after the idle time), any other is unsubscribed. */
@@ -205,6 +210,7 @@ export function createWs(app: App): WsSlice {
         openUi(tab);
         // A link to a session: it opens at the bottom, also when its tab is open and scrolled up (like a notification click).
         bumpScroll(tab);
+        app.workspaces.reach(tab);
       }
       store.dispatch({ type: "url", tab, run: runFromHash(location.hash) });
     };

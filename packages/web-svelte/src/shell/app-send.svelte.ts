@@ -22,6 +22,7 @@ import { draftToken, rotateDraftToken, uploadOwnerFor, uploadWithRetry, type Upl
 import { signalOnly as signalOnlyRune } from "@/lib/runes/signal.svelte";
 import { t } from "@/lib/runes/i18n.svelte";
 import { startSession, type FirstSendState } from "@web/start-session.ts";
+import { ALL } from "@web/workspaces.ts";
 import type { App, ConfigureMsg, SendSlice } from "./app-types.ts";
 import { raf, watch } from "./runes.svelte.ts";
 
@@ -348,7 +349,7 @@ export function createSend(app: App): SendSlice {
   }
 
   /** The session tab of a first send the daemon took: the pending bubble, the panels' state and the tab itself move to the session. */
-  function finishFirstSend(session: SessionInfo) {
+  function finishFirstSend(session: SessionInfo, from = app.workspaces.stored) {
     optimistic = movePending(optimistic, session.id);
     // GH-430: the panels keep their state across the first prompt: the Changes diff mode and each area's selected pane carry over to the session.
     const choice = sessionDiffChoice.get(NEW_TAB);
@@ -357,6 +358,12 @@ export function createSend(app: App): SendSlice {
     if (hist[NEW_TAB]) {
       const { [NEW_TAB]: h, ...rest } = hist;
       app.panels.paneHist = { ...rest, [session.id]: h };
+    }
+    // The user switched meanwhile: the session opens in the workspace the message was sent from, and the user stays. That workspace deleted: All.
+    const to = app.workspaces.list.some((w) => w.id === from) ? from : ALL;
+    if (to !== app.workspaces.stored) {
+      app.workspaces.edit((m) => m.placeSession(to, session.id));
+      return void app.conn.follows.background(session.id);
     }
     app.ws.openUi(session.id);
     app.ws.store.dispatch({ type: "created", id: session.id });
@@ -370,6 +377,7 @@ export function createSend(app: App): SendSlice {
     setError(undefined);
     if (status() !== "connected") throw new Error(`the daemon is ${status()}`);
     const key = pendingKey();
+    const from = app.workspaces.stored;
     const perfMarks = firstSendMarks();
     // A retry is a new send: only its own failure may say the daemon took the message (the auto-open below waits for that).
     unprompted.sent = undefined;
@@ -396,7 +404,7 @@ export function createSend(app: App): SendSlice {
         () => void (draftUpload = rotateDraftToken()),
         perfMarks,
       );
-      finishFirstSend(session);
+      finishFirstSend(session, from);
       done = true;
     } catch (e) {
       optimistic = dropPending(optimistic, NEW_TAB, key);
@@ -421,7 +429,9 @@ export function createSend(app: App): SendSlice {
   }
 
   /** The new-session tab, starting in `cwd`: by default the active session's project, else the newest project. */
-  function newSession(cwd?: string) {
+  /** `added`: the folder was just added and did not join the open workspace (the toast says why): no switch. */
+  function newSession(cwd?: string, added = false) {
+    if (cwd && !added) app.workspaces.reachCwd(cwd);
     const id = app.ws.activeId;
     const of = id && id !== NEW_TAB ? app.ws.sessionOf(ownerOf(id))?.cwd : undefined;
     draftCwd = defaultDraftCwd({ cwd, activeCwd: of && app.workspaces.has(of) ? of : undefined, startable, assistantCwd: app.conn.assistantCwd, current: draftCwd });
