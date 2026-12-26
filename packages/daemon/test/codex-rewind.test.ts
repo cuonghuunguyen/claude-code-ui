@@ -64,6 +64,8 @@ describe("Codex rewind", () => {
     expect(used()).toBe(700);
     expect((await preview(d, id, second!)).result).toEqual({ filesChanged: [], insertions: 0, deletions: 0, conversation: true, modes: ["conversation"], filesKept: true, lastTurn: turn(2) });
     for (const mode of ["code", "both"]) expect(await rewind(d, id, second!, mode)).toMatchObject({ type: "error", code: "rewind_failed", message: expect.stringContaining("files stay") });
+    // The preview the user confirmed did not have the third turn.
+    expect(await d.request({ type: "session.rewind", sessionId: id, userMessageId: second, mode: "conversation", lastTurn: turn(1) })).toMatchObject({ type: "error", message: expect.stringContaining("The turns of this session changed") });
     expect(d.sent("thread/revert")).toEqual([]);
     expect((await rewind(d, id, second!)).type).toBe("reply");
     expect(d.sent("thread/revert")).toEqual([{ threadId: id, beforeTurnId: turn(1) }]);

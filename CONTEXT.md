@@ -206,7 +206,7 @@ Returning a session to a checkpoint: code only, conversation only, or both. Same
 _Avoid_: undo, revert
 
 **Daemon MCP server**:
-The `claude-ui` MCP server the daemon gives each session (an SDK server for Claude, a `/opencode-mcp` route for OpenCode). Tool groups register into it; the first is the agent's access to the open terminals.
+The `claude-ui` MCP server the daemon gives each session (an SDK server for Claude, a `/opencode-mcp` route for OpenCode). Codex gets the same tools without MCP. Tool groups register into it; the first is the agent's access to the open terminals.
 _Avoid_: built-in MCP, internal tools
 
 **Tool card**:

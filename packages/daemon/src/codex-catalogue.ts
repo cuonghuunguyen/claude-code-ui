@@ -5,6 +5,7 @@ import { EngineError, isModel, type CatalogueContext, type EngineCatalogue } fro
 import { CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, readTurns } from "./codex-engine.ts";
 import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
 import { CodexError, type CodexServer } from "./codex-server.ts";
+import { toolParams } from "./codex-tools.ts";
 import { Session, type SessionOpts, type SessionSettings } from "./session.ts";
 
 /** A Codex thread id is a UUID of version 7. A Claude transcript can have one too: the Claude catalogue keeps those (claude-catalogue.ts `foreignId`). */
@@ -128,7 +129,8 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
 
   /** A session on a new thread, known here and saved; undefined when the folder is being removed. */
   async function make(cwd: string, settings: () => Parameters<EngineCatalogue["create"]>[1]): Promise<Session | undefined> {
-    const result = await call<{ thread?: { id?: unknown } }>("thread/start", { cwd, ...START_POLICY, config: THREAD_CONFIG });
+    const tools = await toolParams(server, cwd, ctx.sessionOpts(settings())).catch((err) => Promise.reject(failure(err)));
+    const result = await call<{ thread?: { id?: unknown } }>("thread/start", { cwd, ...START_POLICY, config: THREAD_CONFIG, ...tools });
     const id = result?.thread?.id;
     if (typeof id !== "string" || !isCodexId(id)) throw new EngineError("codex_failed", "Codex started a thread without an id claude-ui knows");
     if (ctx.isRemoving(cwd) || !existsSync(cwd)) {

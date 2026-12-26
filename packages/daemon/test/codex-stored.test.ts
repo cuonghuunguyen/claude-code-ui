@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createCodexEngine } from "../src/codex-engine.ts";
 import { Session } from "../src/session.ts";
-import { alive, boot, script, THREAD, until } from "./codex-boot.ts";
+import { alive, boot, script, THREAD, toolCall, until } from "./codex-boot.ts";
 
 type Daemon = Awaited<ReturnType<typeof boot>>;
 const id7 = (n: number) => `01a2ae61-37c6-7953-82d1-${String(n).padStart(12, "0")}`;
@@ -635,5 +635,69 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
     expect(records.saved[CHILD].turns).toHaveLength(999);
     b.say("turn/started", "one too many");
     expect(records.saved).toEqual({});
+  });
+});
+
+describe("the daemon's tools in a stored Codex session", () => {
+  const settings = { orchestration: { enabled: true } };
+  const wait = (callId: string) => script(toolCall("orchestration", "worker_wait", {}, callId));
+
+  it.each([false, true])("a coordinator opened after a restart is woken by its worker and reads the event (after a bash command: %s)", async (bash) => {
+    const start = script(toolCall("orchestration", "worker_start", { name: "w1", engine: "claude", cwd: "/work/proj", prompt: "go" }, "c1"));
+    const a = await boot({ settings, allowBypass: true, script: [start, wait("c2"), wait("c3")].join(",") });
+    const id = await a.session("bypassPermissions");
+    await a.prompt(id);
+    // The worker ended its turn and the coordinator read that.
+    await until(() => a.answers().length === 2);
+    await a.idle(id);
+    const worker = (await a.list()).sessions.find((s) => s.workerName === "w1")!.id as string;
+    a.close();
+
+    const d = await boot({ root: a.root, settings, allowBypass: true, transcripts: [worker], script: [...(bash ? ["shell"] : []), wait("c4"), wait("c5")].join(",") });
+    const before = d.answers().length;
+    await listed(d, id);
+    // Codex has the thread's tools: the list shows a session that does not run, not one without them.
+    expect((await open(d, id)).result.session.state).toBe("idle");
+    expect(await row(d, id)).toMatchObject({ live: false });
+    if (bash) {
+      expect(await d.request({ type: "session.bash", sessionId: id, command: "ls" })).toMatchObject({ type: "reply" });
+      await until(() => d.sent("thread/shellCommand").length === 1 && d.state(id) === "idle");
+    }
+    await open(d, worker);
+    await d.prompt(worker, "again");
+    await until(() => d.answers().length > before);
+    expect(d.sent("turn/start").at(-1)!.input[0].text).toContain("Worker w1: turn end");
+    expect(d.answers()[before]).toMatchObject({ success: true });
+    expect(d.answers()[before].contentItems[0].text).toContain('"turn_end"');
+    expect(await row(d, id)).not.toHaveProperty("live");
+    // Codex keeps the tools with the thread and takes none here.
+    const [resume] = d.sent("thread/resume");
+    expect(resume).toMatchObject({ threadId: id });
+    for (const key of ["dynamicTools", "developerInstructions"]) expect(resume).not.toHaveProperty(key);
+  });
+
+  it("a session of the CLI gets no tools: it is told nothing of them, takes prompts, and a call would still be judged", async () => {
+    const d = await withThreads((d) => [cliThread(d)], { settings, script: `${script([])},${script(toolCall("orchestration", "worker_start", { name: "w1", engine: "claude", cwd: "/work/proj", prompt: "go" }, "c1"))}` });
+    await listed(d, CLI);
+    await open(d, CLI);
+    await d.prompt(CLI);
+    await d.idle(CLI);
+    for (const params of [...d.sent("thread/resume"), ...d.sent("turn/start")]) expect(JSON.stringify(params)).not.toMatch(/dynamicTools|developerInstructions|worker_/);
+    expect(d.sent("thread/start")).toEqual([]);
+    await d.prompt(CLI);
+    await d.respond(await d.card(CLI), "deny");
+    await until(() => d.answers().length === 1);
+    expect(d.answers()[0]).toMatchObject({ success: false });
+    expect((await d.list()).sessions.map((s) => s.id)).toEqual([CLI]);
+  });
+
+  it("the history shows a call with the name of the tool and its answer; a refused one is an error with the reason", async () => {
+    const item = (id: string, tool: string, success: boolean, text: string) => ({ type: "dynamicToolCall", id, namespace: "orchestration", tool, arguments: {}, status: success ? "completed" : "failed", contentItems: [{ type: "inputText", text }], success });
+    const d = await withThreads((d) => [cliThread(d, { turns: [{ ...say(10, "one"), items: [item("c1", "worker_list", true, "[]"), item("c2", "worker_start", false, "The user refused this call.")] }] })], { settings });
+    await listed(d, CLI);
+    await open(d, CLI);
+    await until(() => d.parts(CLI).filter((p) => p.type === "tool_result").length === 2);
+    expect(d.parts(CLI).filter((p) => p.type === "tool_call").map((p) => [p.tool, p.status])).toEqual([["mcp__orchestration__worker_list", "done"], ["mcp__orchestration__worker_start", "error"]]);
+    expect(d.parts(CLI).filter((p) => p.type === "tool_result").map((p) => [p.output, p.isError])).toEqual([["[]", false], ["The user refused this call.", true]]);
   });
 });

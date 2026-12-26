@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCodexEngine } from "../src/codex-engine.ts";
 import type { ThreadHandler } from "../src/codex-server.ts";
+import { ORCHESTRATION_NOTICE } from "@claude-ui/protocol";
 import { Session } from "../src/session.ts";
 import { boot, script, until } from "./codex-boot.ts";
 
@@ -247,13 +248,14 @@ describe("Codex permissions", () => {
         command({ threadId: "00000000-0000-7000-8000-00000000ffff" }),
         { method: "execCommandApproval", params: {} },
         { method: "item/permissions/requestApproval", params: { itemId: "p1" } },
-        { method: "item/tool/call", params: {} },
+        { method: "item/tool/call", params: { threadId: "00000000-0000-7000-8000-00000000ffff" } },
+        { method: "somethingNew", params: {} },
       ]),
     });
     const id = await d.session();
     await d.prompt(id);
     await d.idle(id);
-    expect(d.answers()).toEqual([{ decision: "decline" }, { decision: "denied" }, { permissions: {}, scope: "turn" }, expect.objectContaining({ code: -32601 })]);
+    expect(d.answers()).toEqual([{ decision: "decline" }, { decision: "denied" }, { permissions: {}, scope: "turn" }, expect.objectContaining({ success: false }), expect.objectContaining({ code: -32601 })]);
     expect(d.events(id).filter((p) => p.type === "permission_request")).toEqual([]);
   });
 
@@ -622,6 +624,40 @@ describe("Codex reports a turn late", () => {
     expect(s.notices()).toEqual(['Codex did not read "delete everything" before the turn ended. Send it again.']);
   });
 
+  it("a worker notice waits for the end of /compact, starts no turn after a Stop of it, and is refused during a rewind", async () => {
+    const notice = `${ORCHESTRATION_NOTICE} Worker w1: turn end.`;
+    const s = await two();
+    const compact = async (id: string) => {
+      s.session.prompt("/compact");
+      await s.flush();
+      s.notify("turn/started", id);
+      s.session.prompt(notice);
+      await s.flush();
+    };
+    await compact("c1");
+    expect(texts(s)).toEqual(["first", "second"]);
+    s.notify("turn/completed", "c1", "completed");
+    await s.flush();
+    expect(texts(s)).toEqual(["first", "second", notice]);
+    s.notify("turn/started", "t3");
+    s.notify("turn/completed", "t3", "completed");
+    await compact("c2");
+    // What waits for a stricter mode runs after a Stop, a notice does not.
+    await s.session.setPermissionMode("default");
+    void s.session.interrupt();
+    s.notify("turn/completed", "c2", "interrupted");
+    await s.flush();
+    expect(texts(s)).toEqual(["first", "second", notice]);
+    const cut = s.rewind(1);
+    const shown = s.parts.length;
+    expect(() => s.session.prompt(notice)).toThrow("Rewinding");
+    await s.read();
+    s.of("thread/revert")[0]!.resolve({});
+    expect(await cut).toBe("ok");
+    expect(s.parts.slice(shown).filter((p) => p.type === "user_text")).toEqual([]);
+    expect(texts(s)).toEqual(["first", "second", notice]);
+  });
+
   it.each([false, true])("a /compact that Codex starts after it was given up is interrupted (Stop pressed: %s)", async (stop) => {
     const s = open();
     await begin(s, "t1");
@@ -777,6 +813,23 @@ describe("Codex reports a turn late", () => {
     expect(s.shown()).toEqual(["first", "third", "waits for the stricter mode", "answer 3"]);
   });
 
+  it("a cut that Codex does late, during a /compact, keeps the message that waits for its end", async () => {
+    const s = await two();
+    const lost = s.rewind(1);
+    await s.read();
+    s.of("thread/revert")[0]!.reject(TIMEOUT);
+    await s.read();
+    expect(await lost).toBe(TIMEOUT.message);
+    s.session.prompt("/compact");
+    await s.read();
+    expect(s.of("thread/compact/start")).toHaveLength(1);
+    s.session.prompt("waits for the compact");
+    s.stored.pop();
+    s.raw("thread/reverted", {});
+    await s.read();
+    expect(s.shown()).toEqual(["first", "waits for the compact"]);
+  });
+
   it("a turn that another Codex was killed in can be cut, once it is shown", async () => {
     const s = await two();
     s.stored.push({ ...s.other, status: "interrupted", completedAt: null });
@@ -875,5 +928,25 @@ describe("Codex reports a turn late", () => {
     await s.flush();
     s.of("thread/resume")[0]!.reject(new Error("Codex refused the request: thread x already has an active writer"));
     expect(await cut).toBe("This session is open in another Codex. Close it there and try again.");
+  });
+
+  it.each([true, false])("after a Stop a waiting notice of a worker starts no turn, a waiting message of the user does (turn ended before the Stop: %s)", { tags: ["regression"] }, async (ended) => {
+    for (const user of [false, true]) {
+      const s = open();
+      await begin(s, "t1");
+      s.child("t1");
+      s.childAsks();
+      await s.session.setPermissionMode("acceptEdits");
+      s.session.prompt(`${ORCHESTRATION_NOTICE} Worker w1: turn end.`);
+      if (user) s.session.prompt("mine");
+      if (ended) s.notify("turn/completed", "t1", "completed");
+      await s.flush();
+      void s.session.interrupt();
+      await s.flush();
+      if (!ended) s.notify("turn/completed", "t1", "interrupted");
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(texts(s)).toEqual(user ? ["first", "mine"] : ["first"]);
+      expect(s.session.currentState()).toBe(user ? "running" : "idle");
+    }
   });
 });

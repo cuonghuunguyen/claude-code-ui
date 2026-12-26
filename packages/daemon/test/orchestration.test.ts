@@ -1054,6 +1054,41 @@ describe("orchestration", () => {
     }
   });
 
+  it("a stopped worker_start keeps a session that the user has used already, with its folder and branch", { tags: ["regression"] }, async () => {
+    enable();
+    const repo = gitRepo(join(root, "wt-used"));
+    const coord = await coordinator(repo);
+    const ctl = new AbortController();
+    // The session is listed before its first prompt: the user writes in it, then the call is stopped.
+    const sync = vi.spyOn(Session.prototype, "sync").mockImplementationOnce(async function (this: Session) {
+      this.prompt("hold");
+      ctl.abort();
+      return undefined as never;
+    });
+    onTestFinished(() => sync.mockRestore());
+    const r = await call(coord, "worker_start", { name: "used", project: repo, branch: "used", prompt: "never sent" }, { signal: ctl.signal });
+    const [w] = (await call(coord, "worker_list")).workers;
+    const path = join(realpathSync(repo), ".claude", "worktrees", "used");
+    expect(r).toEqual({ error: `The call was stopped before it took effect. Not removed: session ${w.sessionId} (it was used meanwhile), worktree ${path}, branch used.` });
+    expect(w).toMatchObject({ name: "used", state: "running" });
+    expect(existsSync(path)).toBe(true);
+    expect(git(repo, "branch", "--list", "used")).toContain("used");
+    expect(runsOf(w.sessionId).flatMap((x) => x.texts)).toEqual(["hold"]);
+    await call(coord, "worker_close", { name: "used" });
+  });
+
+  it("a worker_remove stopped while the session is looked up deletes nothing", { tags: ["regression"] }, async () => {
+    enable();
+    const coord = await coordinator();
+    await call(coord, "worker_start", { name: "rm-stop", cwd: dirB, prompt: "hi" });
+    await call(coord, "worker_close", { name: "rm-stop" });
+    const ctl = new AbortController();
+    const removed = call(coord, "worker_remove", { name: "rm-stop" }, { signal: ctl.signal });
+    ctl.abort();
+    expect(await removed).toEqual({ error: "The call was stopped before it took effect." });
+    expect((await call(coord, "worker_list")).workers).toMatchObject([{ name: "rm-stop" }]);
+  });
+
   it("worker_remove refuses a running worker and a worker waiting for input, and tells the coordinator to close it first", async () => {
     enable();
     const coord = await coordinator();

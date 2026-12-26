@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect } from "vitest";
 import WebSocket from "ws";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ServerMessage } from "@claude-ui/protocol";
+import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ServerMessage, type SettingsPatch } from "@claude-ui/protocol";
 import { transcriptFile } from "../src/claude-catalogue.ts";
 import { createProjects } from "../src/projects.ts";
 import { createSettings } from "../src/settings.ts";
@@ -31,7 +31,7 @@ export const until = async (cond: () => boolean, ms = 15_000) => {
 const cleanups: (() => void)[] = [];
 afterEach(() => cleanups.splice(0).forEach((c) => c()));
 
-export async function boot(o: { codex?: false; env?: Record<string, string>; transcripts?: string[]; script?: string; allowBypass?: boolean; /** The folder of an earlier boot: the daemon after a restart. */ root?: string } = {}) {
+export async function boot(o: { codex?: false; env?: Record<string, string>; transcripts?: string[]; script?: string; allowBypass?: boolean; settings?: SettingsPatch; /** The folder of an earlier boot: the daemon after a restart. */ root?: string } = {}) {
   const root = o.root ?? realpathSync(mkdtempSync(join(tmpdir(), "cx-")));
   const project = join(root, "project");
   const other = join(root, "other");
@@ -46,6 +46,7 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
   const logFile = join(root, "fake.log");
   const env: Record<string, string> = { FAKE_CODEX_LOG: logFile, FAKE_CODEX_DATA: join(root, "threads.json"), ...(o.script && { FAKE_CODEX_SCRIPT: o.script }), ...o.env };
   const appSettings = createSettings();
+  if (o.settings) appSettings.set(o.settings);
   /** Claude session ids the daemon asked the SDK about. */
   const asked: string[] = [];
   const projects = createProjects();
@@ -120,7 +121,7 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
     await until(() => parts(id).filter((p) => p.type === type).length >= n);
     return parts(id).filter((p) => p.type === type)[n - 1];
   };
-  const respond = (part: { requestId: string }, decision: "allow" | "allow_always" | "deny") => request({ type: "permission.respond", requestId: part.requestId, decision });
+  const respond = (part: { requestId: string }, decision: "allow" | "allow_always" | "deny", message?: string) => request({ type: "permission.respond", requestId: part.requestId, decision, ...(message && { message }) });
   /** The answers the daemon gave to the app-server's requests. */
   const answers = () => log().filter((l) => l.msg && !l.msg.method && l.msg.id !== undefined).map((l) => l.msg!.result ?? l.msg!.error);
   return { root, inbox, project, other, env, asked, appSettings, request, create, list, log, servers, sent, close, parts, events, session, state, prompt, idle, card, respond, answers };
@@ -128,7 +129,7 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
 
 export const THREAD = "00000000-0000-7000-8000-000000000001";
 export const TURN = "00000000-0000-7000-8000-000000000002";
-type Line = { method: string; params: object; /** A notification: no answer is waited for. */ notify?: true; /** The turn waits here until the daemon sends `method`. */ client?: true };
+export type Line = { method: string; params: object; /** A notification: no answer is waited for. */ notify?: true; /** The turn waits here until the daemon sends `method`. */ client?: true; /** A request whose answer is not waited for. */ open?: true };
 
 /** A script of the fake: a turn that sends `lines` and waits for the answer to each request (of any decision). Thread and turn ids are the recording's placeholders. `open`: the turn does not complete. `method`: the request that starts it. */
 export function script(lines: Line[], o: { open?: true; method?: "thread/compact/start" | "thread/shellCommand" } = {}): string {
@@ -137,10 +138,16 @@ export function script(lines: Line[], o: { open?: true; method?: "thread/compact
     { from: "client", msg: { id: 900, method: o.method ?? "turn/start", params: { threadId: THREAD, clientUserMessageId: "client-prompt" } } },
     { from: "server", msg: { id: 900, result: { turn: { id: TURN } } } },
     { from: "server", msg: { method: "turn/started", params: { threadId: THREAD, turn: { id: TURN } } } },
-    ...lines.map((l) => (l.client ? { from: "client", msg: { id: 900 + ++id, method: l.method, params: l.params } } : { from: "server", msg: { ...(!l.notify && { id: id++ }), method: l.method, params: { threadId: THREAD, turnId: TURN, ...l.params } } })),
+    ...lines.map((l) => (l.client ? { from: "client", msg: { id: 900 + ++id, method: l.method, params: l.params } } : { from: "server", ...(l.open && { open: true }), msg: { ...(!l.notify && { id: id++ }), method: l.method, params: { threadId: THREAD, turnId: TURN, ...l.params } } })),
     ...(o.open ? [] : [{ from: "server", msg: { method: "turn/completed", params: { threadId: THREAD, turn: { id: TURN, status: "completed", items: [], error: null, durationMs: 1 } } } }]),
   ];
   const file = join(mkdtempSync(join(tmpdir(), "cxs-")), "script.jsonl");
   writeFileSync(file, all.map((l) => JSON.stringify(l)).join("\n"));
   return file;
 }
+
+/** A call of a daemon tool: its item and Codex's request. `extra` goes into both, as `threadId` of a subagent. */
+export const toolCall = (namespace: string, tool: string, args: unknown, callId: string, extra: object = {}): Line[] => [
+  { notify: true, method: "item/started", params: { item: { type: "dynamicToolCall", id: callId, namespace, tool, arguments: args, status: "inProgress", contentItems: null, success: null }, ...extra } },
+  { method: "item/tool/call", params: { callId, namespace, tool, arguments: args, ...extra } },
+];

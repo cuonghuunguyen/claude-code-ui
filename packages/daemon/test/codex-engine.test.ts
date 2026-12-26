@@ -19,13 +19,14 @@ describe("Codex engine", () => {
     expect(d.log()).toEqual([]);
   });
 
-  it("creates an empty session that is listed with its engine", async () => {
-    const d = await boot();
+  it("creates an empty session that is listed with its engine; with the daemon's tools off Codex is told nothing of them", async () => {
+    const d = await boot({ settings: { terminalAccess: { enabled: false } } });
     const created = await d.create();
     const id = created.result.session.id as string;
     expect(id).toMatch(V7);
     expect(created.result.session).toMatchObject({ engine: "codex", state: "idle", permissionMode: "default", permissionModes: ["default", "acceptEdits", "plan", "auto", "dontAsk"] });
     expect(d.sent("thread/start")).toEqual([{ cwd: d.project, sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user", config: { "features.default_mode_request_user_input": true, suppress_unstable_features_warning: true } }]);
+    expect(d.sent("config/read")).toEqual([]);
     expect((await d.list()).sessions.find((s) => s.id === id)).toMatchObject({ engine: "codex", title: "New session", cwd: d.project });
     expect((await d.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 })).type).toBe("reply");
   });
