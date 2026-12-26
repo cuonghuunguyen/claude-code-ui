@@ -212,7 +212,7 @@ SCENARIOS.push(
     name: "steering message while a turn runs",
     feature: "steering",
     manual: true,
-    fixtures: { claude: "rec-steer", opencode1: "rec-steer", opencode2: "rec-steer" },
+    fixtures: { claude: "rec-steer", opencode1: "rec-steer", opencode2: "rec-steer", codex: "steer-ask" },
     async play(run) {
       run.start(STEER_PROMPT);
       await run.waitFor("a permission request", (p) => p.type === "permission_request" && !p.settled);
@@ -229,7 +229,7 @@ SCENARIOS.push(
   {
     name: "steering message while the answer streams",
     feature: "steering",
-    fixtures: { claude: "rec-interrupt", opencode1: "rec-interrupt", opencode2: "rec-interrupt" },
+    fixtures: { claude: "rec-interrupt", opencode1: "rec-interrupt", opencode2: "rec-interrupt", codex: "interrupt" },
     async play(run) {
       // No request holds the turn: the session is running, and a prompt is a steering message to it.
       run.start("count slowly from 1 to 100");

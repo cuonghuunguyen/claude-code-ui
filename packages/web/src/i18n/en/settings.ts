@@ -33,7 +33,7 @@ export default {
   "settings.section.features": "Features",
   "settings.section.commitMessage": "Commit message",
   "settings.advanced": "Advanced ({n})",
-  "settings.codex.experimental": "Experimental: chat only so far.",
+  "settings.codex.experimental": "Experimental.",
   "settings.engine.path.label": "{engine} binary path",
   "settings.engine.path.hint": "Empty: find `{binary}` on PATH",
   "settings.opencode.autoModel.label": "Auto mode classifier model",
