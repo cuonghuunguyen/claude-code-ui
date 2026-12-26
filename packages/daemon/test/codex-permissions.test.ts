@@ -4,6 +4,7 @@
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCodexEngine } from "../src/codex-engine.ts";
+import type { ThreadHandler } from "../src/codex-server.ts";
 import { Session } from "../src/session.ts";
 import { boot, script, until } from "./codex-boot.ts";
 
@@ -284,11 +285,12 @@ describe("Codex permissions", () => {
   });
 });
 
-describe("A Codex turn that goes on after a Stop Codex did not confirm", () => {
-  // `turn/start` during a running turn joins it, with its old rights: a stubbed server, because the daemon ends the turn itself after 10 s.
+describe("Codex reports a turn late", () => {
+  // `turn/start` during a running turn joins it, with its old rights: a stubbed server, because the order of the messages and the daemon's 10 s count.
   const T = "00000000-0000-7000-8000-000000000001";
+  const CHILD = "00000000-0000-7000-8000-0000000000c1";
   function open() {
-    let handler!: { notify(method: string, p: object, threadId: string): void };
+    let handler!: ThreadHandler;
     const calls: { method: string; params: any; resolve: (v: unknown) => void; reject: (e: Error) => void }[] = [];
     const server = {
       attach: (_: string, h: never) => ((handler = h), () => {}),
@@ -298,9 +300,32 @@ describe("A Codex turn that goes on after a Stop Codex did not confirm", () => {
     const session = new Session(tmpdir(), { engine: createCodexEngine(server as never), allowBypass: true, permissionMode: "bypassPermissions" }, { id: T });
     const parts: any[] = [];
     session.subscribe(0, (e) => parts.push(e.part));
-    const notify = (method: string, turnId: string, status?: string) => handler.notify(method, { threadId: T, turn: { id: turnId, status } }, T);
-    return { session, calls, notify, of: (m: string) => calls.filter((c) => c.method === m), notices: () => parts.filter((p) => p.type === "notice").map((p) => p.text), flush: () => vi.advanceTimersByTimeAsync(0) };
+    const raw = (method: string, p: object, threadId = T) => handler.notify(method, { threadId, ...p }, threadId);
+    const notify = (method: string, turnId: string, status?: string) => raw(method, { turn: { id: turnId, status } });
+    const child = (rootTurnId: string) => raw("turn/started", { turn: { id: "child-turn", rootTurnId } }, CHILD);
+    const childAsks = () => handler.ask("item/commandExecution/requestApproval", { threadId: CHILD, itemId: "i", command: "touch x" }, () => {}, CHILD, 7);
+    const interrupted = () => calls.filter((c) => c.method === "turn/interrupt").map((c) => c.params.turnId);
+    /** Codex answers what it is asked about the child, one request after the other. */
+    const settleChild = async () => {
+      for (let i = 0; i < 4; i++) {
+        for (const c of calls) if (c.params.threadId === CHILD) c.resolve({});
+        await vi.advanceTimersByTimeAsync(0);
+      }
+    };
+    return { session, calls, settleChild, raw, notify, child, childAsks, interrupted, of: (m: string) => calls.filter((c) => c.method === m), notices: () => parts.filter((p) => p.type === "notice").map((p) => p.text), flush: () => vi.advanceTimersByTimeAsync(0) };
   }
+  type Stub = ReturnType<typeof open>;
+  /** Turn `id` runs the prompt. */
+  async function begin(s: Stub, id: string, text = "first") {
+    s.session.prompt(text);
+    await s.flush();
+    s.notify("turn/started", id);
+    s.of("turn/start").at(-1)!.resolve({ turn: { id } });
+    await s.flush();
+  }
+  const texts = (s: Stub) => s.of("turn/start").map((c) => c.params.input[0].text);
+  const unread = (text: string) => `Codex did not read "${text}" before the turn ended. Send it again.`;
+  const TIMEOUT = new Error("Codex did not answer turn/start in 20 s");
   const STILL = "Codex still ran the stopped turn; it was stopped again. Send the prompt again.";
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
@@ -361,5 +386,133 @@ describe("A Codex turn that goes on after a Stop Codex did not confirm", () => {
     expect(s.notices().at(-1)).toBe(STILL);
     s.notify("turn/completed", "old", "interrupted");
     expect(s.session.currentState()).toBe("idle");
+  });
+
+  it("a message Codex refuses after Stop is named in a notice and starts no turn", async () => {
+    const s = open();
+    await begin(s, "t1");
+    s.session.prompt("second");
+    void s.session.interrupt();
+    s.of("turn/steer")[0]!.reject(new Error("Codex refused the request: no active turn to steer"));
+    await s.flush();
+    s.notify("turn/completed", "t1", "interrupted");
+    await s.flush();
+    expect(texts(s)).toEqual(["first"]);
+    expect(s.notices()).toEqual([unread("second")]);
+    expect(s.session.currentState()).toBe("idle");
+  });
+
+  it.each([false, true])("a turn that starts when its prompt was given up is interrupted (Stop pressed: %s)", async (stop) => {
+    const s = open();
+    s.session.prompt("a");
+    await s.flush();
+    if (stop) {
+      void s.session.interrupt();
+      await vi.advanceTimersByTimeAsync(10_000);
+    }
+    s.of("turn/start")[0]!.reject(TIMEOUT);
+    await s.flush();
+    expect(s.session.currentState()).toBe("idle");
+    s.notify("turn/started", "late");
+    expect(s.interrupted()).toEqual(["late"]);
+    // So is what it spawned.
+    s.child("late");
+    await s.flush();
+    expect(s.interrupted()).toEqual(["late", "child-turn"]);
+  });
+
+  it("a prompt that joined the late turn of the prompt before is seen by that prompt's id, and the turn is stopped", async () => {
+    const s = open();
+    s.session.prompt("a");
+    await s.flush();
+    s.of("turn/start")[0]!.reject(TIMEOUT);
+    await s.flush();
+    await s.session.setPermissionMode("default");
+    await begin(s, "late", "b");
+    expect(s.interrupted()).toEqual([]);
+    const user = (n: number) => s.raw("item/started", { turnId: "late", item: { type: "userMessage", id: `u${n}`, clientId: s.of("turn/start")[n]!.params.clientUserMessageId, content: [] } });
+    user(0);
+    user(1);
+    expect(s.interrupted()).toEqual(["late"]);
+    expect(s.notices().at(-1)).toBe(STILL);
+    // What it spawned has the wide mode of the first prompt.
+    s.child("late");
+    s.notify("turn/completed", "late", "interrupted");
+    await s.settleChild();
+    expect(s.of("thread/delete").map((c) => c.params.threadId)).toEqual([CHILD]);
+    const before = s.interrupted();
+    await begin(s, "t3", "c");
+    user(2);
+    expect(s.interrupted()).toEqual(before);
+    expect(s.of("turn/start")[2]!.params).toMatchObject({ approvalPolicy: "untrusted" });
+  });
+
+  it("the late error and end of the old turn do not count for the next one, which has no id yet", async () => {
+    const s = open();
+    await begin(s, "old");
+    void s.session.interrupt();
+    await vi.advanceTimersByTimeAsync(10_000);
+    s.session.prompt("b");
+    await s.flush();
+    s.of("turn/interrupt")[1]!.reject(new Error("Codex refused the request: no active turn to interrupt"));
+    await s.flush();
+    const before = s.notices();
+    s.raw("error", { turnId: "old", willRetry: false, error: { message: "old failure" } });
+    s.notify("turn/completed", "old", "interrupted");
+    await s.flush();
+    expect(s.session.currentState()).toBe("running");
+    s.of("turn/start")[1]!.resolve({ turn: { id: "new" } });
+    s.notify("turn/started", "new");
+    s.notify("turn/completed", "new", "completed");
+    expect(s.session.currentState()).toBe("idle");
+    expect(s.notices()).toEqual(before);
+  });
+
+  it.each(["default", "bypassPermissions"] as const)("a subagent of the stopped turn that is reported when the next turn runs in %s is interrupted, and deleted when it is wider", async (mode) => {
+    const s = open();
+    await begin(s, "t1");
+    await s.session.setPermissionMode(mode);
+    if (mode === "default") s.session.prompt("second");
+    void s.session.interrupt();
+    await s.flush();
+    s.notify("turn/completed", "t1", "interrupted");
+    if (mode !== "default") s.session.prompt("second");
+    await s.flush();
+    expect(texts(s)).toEqual(["first", "second"]);
+    s.raw("thread/started", { thread: { id: CHILD, parentThreadId: T } }, CHILD);
+    s.child("t1");
+    await s.flush();
+    expect(s.interrupted()).toContain("child-turn");
+    await s.settleChild();
+    expect(s.of("thread/delete").map((c) => c.params.threadId)).toEqual(mode === "default" ? [CHILD] : []);
+  });
+
+  it("a subagent of the running turn is not taken for one of the stopped turn", async () => {
+    const s = open();
+    await begin(s, "t1");
+    void s.session.interrupt();
+    s.notify("turn/completed", "t1", "interrupted");
+    await begin(s, "t2", "second");
+    s.child("t2");
+    await s.flush();
+    expect(s.interrupted()).toEqual(["t1"]);
+  });
+
+  it("the waiting message starts the next turn only when the card of a subagent is settled", async () => {
+    const s = open();
+    await begin(s, "t1");
+    s.child("t1");
+    s.childAsks();
+    await s.session.setPermissionMode("acceptEdits");
+    s.session.prompt("second");
+    s.notify("turn/completed", "t1", "completed");
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(texts(s)).toEqual(["first"]);
+    expect(s.session.takesQueued()).toBe(false);
+    expect(() => s.session.prompt("third")).toThrow("Answer the open request of the subagent first");
+    s.session.interruptPending();
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(texts(s)).toEqual(["first", "second"]);
+    expect(s.session.currentState()).toBe("running");
   });
 });

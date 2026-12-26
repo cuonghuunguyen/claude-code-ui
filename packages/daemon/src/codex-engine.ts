@@ -73,15 +73,18 @@ type Turn = {
   stopTimer?: NodeJS.Timeout;
 };
 
+/** What is kept of a turn that ended here. */
+type Past = Pick<Turn, "mode" | "stopped">;
+
 /** A thread and what it runs: the session's own, or a child's. */
 type Runner = {
   readonly mapper: CodexMapper;
 };
 /**
  * A child thread: `turnId` while its turn runs. `modes`: those whose policy it can have. Codex keeps the one of the spawn for all its turns;
- * loaded again after it was `unloaded`, it can also have the one of that turn (multi-agent v1).
+ * loaded again after it was `unloaded`, it can also have the one of that turn (multi-agent v1). `ran`: a turn of it started since it was loaded.
  */
-type Child = Runner & { turnId?: string; readonly modes: Set<PermissionMode>; unloaded?: true };
+type Child = Runner & { turnId?: string; readonly modes: Set<PermissionMode>; unloaded?: true; ran?: true };
 
 /** The model and effort the user configured for `cwd`: read per turn, the user may edit `config.toml`. */
 export async function defaults(server: CodexServer, cwd: string | undefined): Promise<{ model: string; effort: string | null }> {
@@ -118,6 +121,8 @@ class CodexSession implements EngineSession, ThreadHandler {
   private turn?: Turn;
   /** The turn before: the user stopped it here, Codex may not have. */
   private last?: Turn;
+  /** The turns that ended here, by Codex's id: a subagent or an end of one can still be reported. */
+  private readonly past = new Map<string, Past>();
   /** The turn Codex runs, by its own messages. */
   private codexTurn?: string;
   /** Given to the running turn, not read by the model yet: a Stop loses them. By prompt id. */
@@ -170,7 +175,7 @@ class CodexSession implements EngineSession, ThreadHandler {
   bashCwdPinned = () => false;
 
   prompt(text: string, images: string[] = []): string {
-    if (!this.turn && this.session.currentState() !== "idle") throw new Error("Answer the open request of the subagent first");
+    if (!this.turn && (this.session.currentState() !== "idle" || this.session.pendingCount())) throw new Error("Answer the open request of the subagent first");
     const id = randomUUID();
     this.mapper.own.add(id);
     this.session.emit({ type: "user_text", id, text, images, at: Date.now() });
@@ -188,10 +193,11 @@ class CodexSession implements EngineSession, ThreadHandler {
     return !turn.bash && !turn.stopped && !turn.closed && !isStricter(this.mode, turn.mode);
   }
 
-  /** Sends what waits: to the running turn when it takes messages, else the first one as the next turn. */
+  /** Sends what waits: to the running turn when it takes messages, else the first one as the next turn, once no card of a subagent is open. */
   private pump() {
     const turn = this.turn;
     if (!turn) {
+      if (this.session.pendingCount()) return;
       const m = this.waiting.shift();
       if (m) this.startTurn(m);
     } else if (turn.id && turn.id === this.codexTurn && this.joins(turn)) for (const m of this.waiting.splice(0)) void this.steer(turn, m);
@@ -207,10 +213,15 @@ class CodexSession implements EngineSession, ThreadHandler {
       const { message } = err as Error;
       // Not again after another error: Codex may have it.
       if (!NOT_ACTIVE.test(message)) return this.notice(`unsent:${m.id}`, `Could not send ${this.quoted(m)} to Codex: ${message}`);
+      if (turn.stopped) return this.unread(m);
       turn.closed = true;
       this.wait(m);
       this.pump();
     }
+  }
+
+  private unread(m: Message) {
+    this.notice(`unread:${m.id}`, `Codex did not read ${this.quoted(m)} before the turn ended. Send it again.`);
   }
 
   private quoted(m: Message) {
@@ -232,12 +243,9 @@ class CodexSession implements EngineSession, ThreadHandler {
       turn.sent = true;
       const r = await this.server.request<{ turn?: { id?: string } }>("turn/start", { threadId: this.id, clientUserMessageId: m.id, input: m.input, ...policyOf(turn.mode, model, this.effort === "default" ? d.effort : this.effort) });
       turn.id ??= r?.turn?.id;
+      if (this.turn !== turn) this.remember(turn);
       // Codex named the turn before only now, and this prompt joined it.
-      if (this.turn === turn && turn.id && turn.id === this.last?.id && !turn.stopped) {
-        this.notice(`old_turn:${randomUUID()}`, OLD_TURN_NOTICE);
-        turn.stopped = true;
-        return this.stopTurn(turn);
-      }
+      else if (turn.id && this.past.has(turn.id) && !turn.stopped) return this.joinedOld(turn);
       // A Stop while the request was on its way, also one that ended the turn here.
       if (turn.stopped) await this.sendInterrupt(turn);
     });
@@ -253,6 +261,30 @@ class CodexSession implements EngineSession, ThreadHandler {
       return;
     }
     throw new Error(OLD_TURN_NOTICE);
+  }
+
+  /** The prompt of `turn` joined the turn before, with that one's rights. */
+  private joinedOld(turn: Turn) {
+    this.notice(`old_turn:${randomUUID()}`, OLD_TURN_NOTICE);
+    if (this.last) turn.mode = this.lastTurnMode = this.last.mode;
+    turn.stopped = true;
+    return this.stopTurn(turn);
+  }
+
+  private remember(turn: Turn) {
+    if (turn.id) this.past.set(turn.id, { mode: turn.mode, stopped: turn.stopped });
+  }
+
+  private turnOf(turnId: string | undefined): Past | undefined {
+    if (!turnId) return undefined;
+    return this.past.get(turnId) ?? (this.turn?.id === turnId ? this.turn : undefined);
+  }
+
+  ran = (turnId: string) => !!this.turnOf(turnId);
+
+  /** Codex speaks of another turn than `turn`: the late end of one that ended here. */
+  private foreign(turn: Turn, turnId: string) {
+    return turn.id ? turn.id !== turnId : this.past.has(turnId);
   }
 
   /** A turn of `send`, started on a loaded thread; a failure ends it with a notice. */
@@ -309,13 +341,19 @@ class CodexSession implements EngineSession, ThreadHandler {
       case "turn/started":
         this.codexTurn = p.turn.id;
         if (turn?.sent) turn.id ??= p.turn.id;
+        // Of a prompt that ended here before Codex started it.
+        if (!this.ran(p.turn.id)) this.past.set(p.turn.id, { mode: this.last?.mode ?? this.mode, stopped: true });
+        if (!turn) {
+          void this.server.request("turn/interrupt", { threadId: this.id, turnId: p.turn.id }).catch((err: Error) => this.stopFailed(err));
+          return;
+        }
         // A Stop that came before the turn had an id.
-        if (turn?.stopped) void this.sendInterrupt(turn);
+        if (turn.stopped) void this.sendInterrupt(turn);
         return this.pump();
       case "turn/completed": {
         if (this.codexTurn === p.turn.id) this.codexTurn = undefined;
         // Also the late end of a stopped turn.
-        if (!turn?.sent || (turn.id && turn.id !== p.turn.id)) return;
+        if (!turn?.sent || this.foreign(turn, p.turn.id)) return;
         turn.id = p.turn.id;
         if (p.turn.status === "interrupted") turn.stopped = true;
         if (p.turn.status === "failed") {
@@ -325,7 +363,7 @@ class CodexSession implements EngineSession, ThreadHandler {
         return this.finish(turn, p.turn.durationMs);
       }
       case "error": {
-        if (p.willRetry || !turn?.sent) return;
+        if (p.willRetry || !turn?.sent || this.foreign(turn, p.turnId)) return;
         turn.id ??= p.turnId;
         return this.fail(turn, p.error);
       }
@@ -340,7 +378,11 @@ class CodexSession implements EngineSession, ThreadHandler {
       case "item/commandExecution/terminalInteraction":
         return this.typed(this.own, p);
       default: {
-        if (p.item?.type === "userMessage") this.joining.delete(p.item.clientId);
+        if (p.item?.type === "userMessage") {
+          this.joining.delete(p.item.clientId);
+          // The prompt before, in the turn that this one took for its own: Codex started it late.
+          if (turn?.sent && !turn.stopped && this.last?.message && p.item.clientId === this.last.message.id) void this.joinedOld(turn);
+        }
         const working = this.working();
         this.record(method, p, turn?.mode ?? this.lastTurnMode);
         this.emitAll(this.mapper.event(method, p));
@@ -354,12 +396,16 @@ class CodexSession implements EngineSession, ThreadHandler {
     // Codex unloads a finished child by itself (v2 keeps 3), and loads it when the model uses it again: it stays known.
     if (method === "thread/status/changed" && p.status?.type === "notLoaded") return this.unloaded(threadId);
     const working = this.working();
-    const child = this.child(threadId);
+    // It can be reported after the next turn started, in another mode.
+    const root = method === "turn/started" ? this.turnOf(p.turn.rootTurnId) : undefined;
+    const child = this.child(threadId, root?.mode);
     switch (method) {
       case "turn/started":
+        if (root && !child.ran) child.modes.add(root.mode);
+        child.ran = true;
         child.turnId = p.turn.id;
-        if (this.halted) void this.stopChild(threadId, child);
-        else void this.narrow();
+        if (this.halted || root?.stopped) void this.stopChild(threadId, child);
+        if (!this.halted) void this.narrow();
         break;
       case "turn/completed":
         child.turnId = undefined;
@@ -392,8 +438,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.refresh(working);
   }
 
-  private child(threadId: string): Child {
-    const mode = this.lastTurnMode ?? this.mode;
+  private child(threadId: string, mode = this.lastTurnMode ?? this.mode): Child {
     let child = this.children.get(threadId);
     if (!child) this.children.set(threadId, (child = { mapper: new CodexMapper(), modes: new Set([mode]) }));
     if (child.unloaded) {
@@ -531,6 +576,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     if (this.turn !== turn) return;
     this.turn = undefined;
     this.last = turn;
+    this.remember(turn);
     clearTimeout(turn.stopTimer);
     this.emitAll(this.mapper.endTurn());
     const lost = this.settleMessages(turn);
@@ -542,7 +588,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     // After idle, like claude-engine: the queue hold of onLimitStop lands before the queue's deferred kick.
     if (turn.limit && !turn.stopped) this.opts.onLimitStop?.(this.id, undefined, true);
     else this.opts.onTurnEnded?.(this.id);
-    for (const m of lost) this.notice(`unread:${m.id}`, `Codex did not read ${this.quoted(m)} before the turn ended. Send it again.`);
+    for (const m of lost) this.unread(m);
     this.pump();
   }
 
@@ -677,6 +723,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.session.request({
       part: { type: "permission_request", id, requestId: id, toolUseId: c.toolUseId, tool: c.tool, input: c.input, ...(c.title && { title: c.title }), noEdit: true, suggestions: [], settled: false, at: Date.now() },
       reply: (r) => {
+        this.settled();
         const answeredElsewhere = !this.asks.delete(requestId);
         if (answeredElsewhere) return;
         // `accept` only, never for the session: a grant for a file or a command rule outlives the mode.
@@ -685,6 +732,11 @@ class CodexSession implements EngineSession, ThreadHandler {
         decline(false);
       },
     });
+  }
+
+  /** A message can wait for the card: it is sent once the session has settled it, right after the reply. */
+  private settled() {
+    queueMicrotask(() => this.pump());
   }
 
   private question(p: Json, reply: (result: unknown) => void, requestId: number | string) {
@@ -704,6 +756,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.session.request({
       part: { type: "question", id, requestId: id, toolUseId: p.itemId, questions, settled: false, at: Date.now() },
       reply: (r: Reply) => {
+        this.settled();
         if (!this.asks.delete(requestId)) return;
         const answers = r.kind === "answer" ? r.answers : {};
         reply({ answers: Object.fromEntries(Object.entries(answers).flatMap(([text, answer]) => (texts.has(text) ? [[texts.get(text)!, { answers: [answer] }]] : []))) });
@@ -721,8 +774,12 @@ class CodexSession implements EngineSession, ThreadHandler {
       // An interrupt ends the turn, not its commands.
       if (commands.length) await this.server.request("thread/backgroundTerminals/clean", { threadId: this.id });
     } catch (err) {
-      this.notice(`stop_failed:${randomUUID()}`, `Could not stop the turn in Codex: ${(err as Error).message}`);
+      this.stopFailed(err as Error);
     }
+  }
+
+  private stopFailed(err: Error) {
+    this.notice(`stop_failed:${randomUUID()}`, `Could not stop the turn in Codex: ${err.message}`);
   }
 
   async interrupt() {
@@ -769,7 +826,10 @@ class CodexSession implements EngineSession, ThreadHandler {
       this.notice(`crash:${randomUUID()}`, `${err.message}. Send a prompt to continue.`);
       turn.failed = true;
       this.finish(turn);
-    } else if (this.session.currentState() === "idle") this.session.setState("idle");
+    } else {
+      for (const m of this.waiting.splice(0)) this.unread(m);
+      if (this.session.currentState() === "idle") this.session.setState("idle");
+    }
     this.opts.onLiveChange?.(this.id);
   }
 
