@@ -30,8 +30,8 @@ export type ToolServers = Partial<Record<ToolKey, McpServer>>;
 export type ToolList = SdkMcpToolDefinition<any>[] | undefined;
 type ToolAnswer = { contentItems: { type: "inputText"; text: string }[]; success: boolean };
 
-/** The tools that change nothing beyond the caller's own workers. A tool that is not here is at least `act`. */
-const READ_CLASS = new Set([...READ_TOOLS, ...["terminal_list", "terminal_read"].map((t) => `mcp__${DAEMON_SERVER}__${t}`)]);
+/** The tools that change nothing beyond the caller's own workers and inline tasks. A tool that is not here is at least `act`. */
+const READ_CLASS = new Set([...READ_TOOLS, ...["terminal_list", "terminal_read", "inline_task_output", "inline_task_stop"].map((t) => `mcp__${DAEMON_SERVER}__${t}`)]);
 
 /** A group has tools of several settings: a missing one is not told from an unknown one. */
 const OFF = "This tool is turned off or unknown in this session.";

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { inWorkspace, mcpGrants } from "../src/codex-inline.ts";
+import { inlinePlaceholder } from "@claude-ui/protocol";
 import { boot, script, THREAD, toolCall, TURN, until, type Line } from "./codex-boot.ts";
 
 type Daemon = Awaited<ReturnType<typeof boot>>;
@@ -220,13 +221,6 @@ describe("an inline task of a Codex session", () => {
     expect(thread(other.d)).toBeUndefined();
   });
 
-  it("run_in_background is refused with a text that says what to do", async () => {
-    const { d } = await start(works, { args: { run_in_background: true } });
-    await until(() => !!answer(d));
-    expect(answer(d)).toMatchObject({ success: false, text: expect.stringContaining("without run_in_background") });
-    expect(thread(d)).toBeUndefined();
-  });
-
   it("one that is called after another daemon turned Codex off says that it is off", async () => {
     const d = await boot({ script: [script(callInline()), works].join(), codex: "switch", settings: { codex: { enabled: true } } });
     const id = await d.session("plan");
@@ -264,6 +258,259 @@ describe("an inline task of a Codex session", () => {
       expect(JSON.parse(output(x, id))).toMatchObject({ status: "error", error: "bad key [redacted]" });
       expect(JSON.stringify([x.inbox, x.answers()])).not.toContain(KEY);
     }
+  });
+});
+
+describe("a background inline task of a Codex session", () => {
+  const args = { run_in_background: true };
+  /** The parent's turn: the call with its placeholder, then `more`. */
+  const calls = (more: Line[] = [], o: Parameters<typeof script>[1] = {}, extra: object = {}) => script([...callInline({ ...args, ...extra }, { answer: inlinePlaceholder("i1", "List the files") }), ...more], o);
+  const held = { method: "item/commandExecution/requestApproval", params: { itemId: "c0", command: "/bin/zsh -lc 'touch b'" } };
+  const NOTICE = "inline-notice:i1";
+  async function background(run: string, o: Parameters<typeof boot>[0] & { mode?: string; call?: string; next?: string[] } = {}) {
+    const { mode, call = calls(), next = ["plain"], ...rest } = o;
+    const d = await boot({ allowBypass: true, ...rest, script: [call, run, ...next].join() });
+    const id = await d.session(mode);
+    await d.prompt(id);
+    return { d, id };
+  }
+  const final = (d: Daemon, id: string) => JSON.parse(output(d, id) ?? "{}");
+  const ended = (d: Daemon, id: string, status = "done") => until(() => final(d, id).status === status && final(d, id).background);
+  /** The turns of the session itself, by the id of the message that started each. */
+  const turns = (d: Daemon, id: string) => d.sent("turn/start").filter((p) => p.threadId === id).map((p) => (p.clientUserMessageId === NOTICE ? "notice" : p.input[0].text));
+  const told = (d: Daemon) => d.sent("thread/inject_items").flatMap((p) => p.items.map((i: any) => /<status>(\w+)<\/status>/.exec(i.content[0].text)?.[1]));
+  const shown = (d: Daemon, id: string) => d.parts(id).filter((p) => p.type === "user_text").map((p) => p.text);
+  const working = (d: Daemon, id: string) => d.events(id).filter((p) => p.type === "session_state").at(-1);
+  const stopAgent = (d: Daemon, id: string) => d.request({ type: "session.stopSubagent", sessionId: id, subagentId: "i1" });
+
+  it("goes on after its turn; its end starts a turn in the mode of then, not shown as a message, also after a restart", async () => {
+    const { d: live, id } = await background(script([say("Looking."), command, say("a.txt")]), { mode: "acceptEdits", call: calls([], {}, { tools: ["Bash"] }) });
+    const card = await live.card(id);
+    expect(card.title).toContain('Background inline task "List the files" asks');
+    await until(() => live.parts(id).some((p) => p.type === "turn_result"));
+    expect(final(live, id)).toMatchObject({ status: "running", background: true });
+    await live.request({ type: "session.setPermissionMode", sessionId: id, mode: "auto" });
+    await live.respond(card, "allow");
+    await until(() => turns(live, id).length === 2 && !working(live, id).working && live.state(id) === "idle");
+    expect(turns(live, id)).toEqual(["go", "notice"]);
+    const [text] = live.sent("turn/start").at(-1).input;
+    expect(text.text).toMatch(/^<task-notification>[^]*<status>completed<\/status>[^]*a\.txt/);
+    expect(live.sent("turn/start").at(-1)).toMatchObject({ approvalsReviewer: "auto_review" });
+    const d = await again(live, id);
+    await ended(d, id);
+    for (const x of [live, d]) {
+      expect(final(x, id)).toMatchObject({ status: "done", text: "a.txt", background: true, turns: 0 });
+      expect(steps(x, id)).toContainEqual(["assistant_text", "", "Looking."]);
+      expect(shown(x, id)).toEqual(["go"]);
+    }
+    await d.prompt(id, "more");
+    await until(() => d.sent("turn/start").length > live.sent("turn/start").length - 1);
+    expect(told(d)).toEqual([]);
+  });
+
+  it("its end waits for the running turn, and a prompt in the queue goes first; the session works until the turn for the end", async () => {
+    const { d, id } = await background(works, { call: calls([held]), next: [script([say("queued one")]), "plain"] });
+    const card = await d.card(id);
+    await ended(d, id);
+    expect(turns(d, id)).toEqual(["go"]);
+    await d.request({ type: "session.enqueue", sessionId: id, text: "queued" });
+    await d.respond(card, "deny");
+    await until(() => turns(d, id).length === 3);
+    expect(turns(d, id)).toEqual(["go", "queued", "notice"]);
+    expect(d.sent("turn/steer")).toEqual([]);
+    await until(() => d.state(id) === "idle" && !working(d, id).working);
+    // Between the turns: a worker is not closed then.
+    expect(d.events(id).filter((p) => p.type === "session_state" && p.state === "idle").map((p) => !!p.working)).toEqual([true, true, false]);
+  });
+
+  it.each([
+    ["a `!` command", { type: "session.bash", command: "sleep 1" }, "thread/shellCommand", "session.enqueue"],
+    ["a compaction", { type: "session.prompt", text: "/compact" }, "thread/compact/start", "session.prompt"],
+  ] as const)("its end waits for %s, and for a prompt that waits too", async (_, request, method, send) => {
+    // The run begins, and ends, while the command or the compaction works.
+    const { d, id } = await background(works, { env: { FAKE_CODEX_FORK_START_MS: "600" }, next: [script([held], { method }), "plain", "plain"] });
+    await d.idle(id);
+    expect(await d.request({ ...request, sessionId: id })).toMatchObject({ type: "reply" });
+    const card = await d.card(id);
+    await ended(d, id);
+    expect(await d.request({ type: send, sessionId: id, text: "typed" })).toMatchObject({ type: "reply" });
+    expect(turns(d, id)).toEqual(["go"]);
+    await d.respond(card, "deny");
+    await until(() => turns(d, id).length === 3);
+    expect(turns(d, id)).toEqual(["go", "typed", "notice"]);
+  });
+
+  it("Stop of the turn leaves it; Stop of the idle session ends it, without a turn, and the model is told once", async () => {
+    const { d, id } = await background(hangs, { call: calls([], { open: true }) });
+    await until(() => steps(d, id).length === 1);
+    await d.request({ type: "session.interrupt", sessionId: id });
+    await until(() => d.state(id) === "idle");
+    expect(working(d, id)).toMatchObject({ working: true });
+    const { threadId: run } = d.sent("turn/start")[1];
+    expect(d.sent("turn/interrupt").map((p) => p.threadId)).toEqual([id]);
+    await d.request({ type: "session.interrupt", sessionId: id });
+    await ended(d, id, "stopped");
+    expect(final(d, id)).toMatchObject({ text: "Looking." });
+    await until(() => told(d).length === 1 && !working(d, id).working);
+    expect(threads(d).find((t) => t.id === run)).toMatchObject({ archived: true });
+    await d.prompt(id, "more");
+    await until(() => turns(d, id).length === 2);
+    expect([turns(d, id), told(d)]).toEqual([["go", "more"], ["stopped"]]);
+    await d.idle(id);
+    const after = await again(d, id);
+    await ended(after, id, "stopped");
+    expect(final(after, id)).toMatchObject({ status: "stopped", text: "Looking.", background: true });
+    await after.prompt(id, "last");
+    await until(() => after.sent("turn/start").some((p) => p.input[0].text === "last"));
+    expect(told(after)).toEqual(["stopped"]);
+  });
+
+  it("a queued message that Codex refuses does not hold its end", { tags: ["regression"] }, async () => {
+    const account = { account: { type: "chatgpt", email: "a@example.com", planType: "plus" }, requiresOpenaiAuth: true };
+    const first = { ...held, params: { ...held.params, itemId: "w0" } };
+    const signedOut = { notify: true as const, method: "account/updated", params: { authMode: null, planType: null } };
+    const { d, id } = await background(works, { env: { FAKE_CODEX_PROVIDER: "openai", FAKE_CODEX_ACCOUNT: JSON.stringify(account) }, call: calls([first, signedOut, held]) });
+    const card = await d.card(id);
+    await ended(d, id);
+    await d.request({ type: "session.enqueue", sessionId: id, text: "queued" });
+    await d.respond(card, "deny");
+    await d.respond(await d.card(id, 2), "deny");
+    await until(() => turns(d, id).length === 2 && !working(d, id).working && d.state(id) === "idle");
+    expect(turns(d, id)).toEqual(["go", "notice"]);
+  });
+
+  it("a fork keeps the end of a stopped one after its first prompt and a restart", { tags: ["regression"] }, async () => {
+    const { d, id } = await background(hangs, { next: ["plain", "plain"] });
+    await until(() => steps(d, id).length === 1);
+    await d.idle(id);
+    await stopAgent(d, id);
+    await ended(d, id, "stopped");
+    const copy = (await d.request({ type: "session.fork", sessionId: id })).result.session.id;
+    await d.request({ type: "session.subscribe", sessionId: copy, sinceSeq: 0 });
+    await d.prompt(copy, "more");
+    await d.idle(copy);
+    const after = await again(d, copy);
+    await ended(after, copy, "stopped");
+    expect(final(after, copy)).toMatchObject({ text: "Looking.", model: "mock-model" });
+    expect(final(after, copy)).not.toHaveProperty("orphan");
+  });
+
+  it("Stop of the turn while its end waits: no turn, the model reads it with the next one", async () => {
+    const { d, id } = await background(works, { call: calls([], { open: true }) });
+    await ended(d, id);
+    await d.request({ type: "session.interrupt", sessionId: id });
+    await until(() => told(d).length === 1 && d.state(id) === "idle" && !working(d, id).working);
+    expect([turns(d, id), told(d)]).toEqual([["go"], ["completed"]]);
+  });
+
+  it.each([
+    ["while it ran: stopped", hangs, "stopped", { status: "stopped", orphan: true }],
+    ["before the model read its end: its result", works, "completed", { status: "done", text: "a.txt", turns: 2 }],
+  ])("the daemon ended %s; the model reads it once, with the next prompt", async (_, run, status, expected) => {
+    const { d: first, id } = await background(run, { call: calls([], { open: true }) });
+    await (run === works ? ended(first, id) : until(() => steps(first, id).length === 1));
+    const d = await again(first, id);
+    await ended(d, id, expected.status);
+    expect(final(d, id)).toMatchObject({ ...expected, background: true });
+    expect(told(d)).toEqual([]);
+    await d.prompt(id, "more");
+    await until(() => told(d).length === 1);
+    expect(told(d)).toEqual([status]);
+    const order = d.log().map((l) => l.msg?.method).filter((m) => m === "thread/inject_items" || m === "turn/start");
+    expect(order.slice(-2)).toEqual(["thread/inject_items", "turn/start"]);
+    await d.idle(id);
+    const later = await again(d, id);
+    await ended(later, id, expected.status);
+    expect(final(later, id)).toMatchObject({ ...expected, background: true });
+    await later.prompt(id, "last");
+    await until(() => later.sent("turn/start").some((p) => p.input[0].text === "last"));
+    expect(told(later)).toHaveLength(1);
+  });
+
+  it("the model reads its progress and stops it; the stop starts no turn", async () => {
+    const more = [held, ...toolCall("claude_ui", "inline_task_output", { id: "i1" }, "o1"), ...toolCall("claude_ui", "inline_task_stop", { id: "i1" }, "s1"), { client: true as const, method: "thread/inject_items", params: {} }, ...toolCall("claude_ui", "inline_task_output", { id: "i1" }, "o2")];
+    const { d, id } = await background(hangs, { call: calls(more) });
+    await until(() => steps(d, id).length === 1);
+    await d.respond(await d.card(id), "deny");
+    await d.idle(id);
+    const texts = d.answers().flatMap((a) => (a.contentItems ? [JSON.parse(a.contentItems[0].text)] : []));
+    expect(texts).toMatchObject([{ status: "running", background: true, id: "i1" }, { status: "running", title: "List the files", model: "mock-model" }, { status: "stopped" }, { status: "stopped", result: { text: "Looking." } }]);
+    expect([turns(d, id), told(d)]).toEqual([["go"], ["stopped"]]);
+  });
+
+  it.each([
+    [["Bash"], "stopped"],
+    [["Read"], "running"],
+  ])("a mode made stricter while it runs with %j: %s", async (tools, status) => {
+    const { d, id } = await background(hangs, { mode: "bypassPermissions", call: calls([], {}, { tools }) });
+    await until(() => steps(d, id).length === 1);
+    await d.idle(id);
+    await d.request({ type: "session.setPermissionMode", sessionId: id, mode: "plan" });
+    if (status === "stopped") await ended(d, id, status);
+    expect(final(d, id)).toMatchObject({ status });
+    expect(d.parts(id).filter((p) => p.type === "notice" && /background inline task "List the files" ran with a wider/.test(p.text))).toHaveLength(status === "stopped" ? 1 : 0);
+  });
+
+  it("while it runs Codex stays on, and the session is not rewound, archived or released; Stop on its card ends it", async () => {
+    const { d, id } = await background(hangs, { codex: "switch", settings: { codex: { enabled: true } }, idleCloseMs: 100 });
+    await until(() => steps(d, id).length === 1);
+    await d.idle(id);
+    expect(await d.request({ type: "settings.set", patch: { codex: { enabled: false } } })).toMatchObject({ type: "error", code: "codex_busy" });
+    const prompt = d.parts(id).find((p) => p.type === "user_text").id;
+    expect(await d.request({ type: "session.rewind", sessionId: id, userMessageId: prompt, mode: "conversation" })).toMatchObject({ type: "error", message: expect.stringContaining("inline task") });
+    expect(await d.request({ type: "session.archive", sessionId: id, archived: true })).toMatchObject({ type: "error" });
+    await d.request({ type: "session.unsubscribe", sessionId: id });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(d.sent("thread/unsubscribe")).toEqual([]);
+    await d.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
+    expect(await stopAgent(d, id)).toMatchObject({ type: "reply" });
+    await ended(d, id, "stopped");
+    await until(() => !working(d, id).working);
+    expect(turns(d, id)).toEqual(["go"]);
+  });
+
+  it("/clear ends it and tells nobody; the old session shows what it had", async () => {
+    const { d, id } = await background(hangs);
+    await until(() => steps(d, id).length === 1);
+    await d.idle(id);
+    await d.prompt(id, "/clear");
+    await until(() => d.parts(id).some((p) => p.type === "session_cleared"));
+    await ended(d, id, "stopped");
+    await until(() => threads(d).some((t) => t.id !== id && t.archived));
+    expect([turns(d, id), told(d)]).toEqual([["go"], []]);
+  });
+
+  it.each([
+    ["runs", { FAKE_CODEX_FORK_START_MS: "200" }, "turn/start"],
+    ["gets its thread", { FAKE_CODEX_START_MS: "1500" }, "thread/start"],
+  ])("a delete of the session while it %s leaves no thread and no entry", async (_, env, last) => {
+    const { d, id } = await background(hangs, { env });
+    await until(() => d.sent(last).length === 2);
+    await d.idle(id);
+    expect(await del(d, id)).toMatchObject({ type: "reply" });
+    await new Promise((r) => setTimeout(r, 1_800));
+    expect(threads(d)).toEqual([]);
+    expect(JSON.parse(readFileSync(join(d.root, "sessions.json"), "utf8"))).not.toHaveProperty(id);
+  });
+
+  it("Codex crashes while it runs: the card says so, nothing starts Codex again, and the next prompt tells the model", async () => {
+    const { d, id } = await background(hangs, { next: ["plain"] });
+    await until(() => steps(d, id).length === 1);
+    await d.idle(id);
+    process.kill(d.servers()[0]!, "SIGKILL");
+    await ended(d, id, "error");
+    await until(() => !working(d, id).working);
+    expect(d.servers()).toHaveLength(1);
+    await d.prompt(id, "more");
+    await until(() => told(d).length === 1);
+    expect(told(d)).toEqual(["failed"]);
+  });
+
+  it("one that cannot start fails like one that ended: the card and a turn say why", async () => {
+    const { d, id } = await background("plain", { call: calls([], {}, { model: "haiku" }), next: [] });
+    await until(() => turns(d, id).length === 2);
+    expect(final(d, id)).toMatchObject({ status: "error", error: expect.stringContaining("Codex has no model haiku") });
+    expect(thread(d)).toBeUndefined();
   });
 });
 

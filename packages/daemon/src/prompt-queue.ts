@@ -86,6 +86,15 @@ export function createPromptQueue(o: {
     },
     /** A send of the queue is in flight (a command arriving now must queue behind it to keep the submit order). */
     sending: (id: string) => !!map.get(id) && (map.get(id)!.inflight || map.get(id)!.now > 0),
+    /** The queue sends now or in a moment: a turn that nobody asked for waits. Not for an item that was refused, or one that cannot go yet. Each look sends what can go: nothing else may do it while the session is idle. */
+    sends(id: string) {
+      const e = map.get(id);
+      if (!e) return false;
+      if (e.inflight || e.now > 0) return true;
+      if (e.held || !e.items.length || e.items[0]!.error || !o.ready(id) || o.itemReady?.(id, e.items[0]!) === false) return false;
+      kick(id);
+      return true;
+    },
     /** Pauses sending until `until` (ms) or, without it, until release(). */
     hold(id: string, until?: number) {
       const e = entry(id);

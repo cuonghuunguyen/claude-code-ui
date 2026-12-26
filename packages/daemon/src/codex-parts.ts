@@ -1,6 +1,6 @@
 // Codex thread items as claude-ui Parts (docs/spec.md "Codex engine"): one stateful mapper for the live events and the stored turns.
 import { isDeepStrictEqual } from "node:util";
-import type { Part, ToolStatus } from "@claude-ui/protocol";
+import { inlineNotice, inlinePlaceholderOf, type Part, type ToolStatus } from "@claude-ui/protocol";
 import { toolName } from "./codex-tools.ts";
 import { INLINE_LOST, INLINE_STOPPED, INLINE_TOOL } from "./inline-types.ts";
 import { FORK_TOOL } from "./opencode-fork.ts";
@@ -99,6 +99,9 @@ export const isFork = (item: Json) => item.type === "dynamicToolCall" && toolNam
 /** A call of the `inline_task` tool: the call shows the run (docs/spec.md "Inline tasks"). */
 export const isInline = (item: Json) => item.type === "dynamicToolCall" && toolName(item.namespace, item.tool) === INLINE_TOOL;
 
+/** The id of a message that is the end notice of a background inline task, before the id of the task. */
+export const INLINE_NOTICE = "inline-notice:";
+
 const stamp = (turn: Json) => `${turn.id}:${turn.status}:${turn.items?.length}`;
 
 export class CodexMapper {
@@ -132,6 +135,8 @@ export class CodexMapper {
   /** Answers of stopped calls of daemon tools: Codex keeps none for a call that it interrupted. */
   private readonly answers = new Map<string, string>();
   private readonly background = new Set<string>();
+  /** Calls of `inline_task` that run in the background, by the title of the run, until their result is known. */
+  readonly placeholders = new Map<string, string>();
 
   event(method: string, p: Json): Part[] {
     switch (method) {
@@ -190,7 +195,13 @@ export class CodexMapper {
   /** What a stopped call of a daemon tool did: it shows on its card, at once when the call ended before. */
   answered(itemId: string, text: string): Part[] {
     this.answers.set(itemId, text);
+    this.placeholders.delete(itemId);
     return this.running.has(itemId) ? [] : this.result(itemId);
+  }
+
+  /** The end of the background inline task of this call: its result shows on the card. */
+  inlineEnd(callId: string, result: object): Part[] {
+    return this.answered(callId, this.readable(JSON.stringify({ ...result, background: true })));
   }
 
   private result(itemId: string): Part[] {
@@ -320,7 +331,13 @@ export class CodexMapper {
     if (!isInline(item)) return text;
     // Codex keeps no answer of a call that it interrupted, or that ran when it crashed; the page reads the result as JSON.
     if (!text) return status === "stopped" ? INLINE_STOPPED : status === "error" ? INLINE_LOST : text;
-    // Codex keeps the answer for the model: an old one can hold a credential that is known only now.
+    const task = this.answers.has(item.id) ? undefined : inlinePlaceholderOf(text);
+    if (task) this.placeholders.set(item.id, task.title);
+    return this.readable(text);
+  }
+
+  /** The result of an inline task. Codex keeps it for the model: an old one can hold a credential that is known only now. */
+  private readable(text: string): string {
     try {
       const r = JSON.parse(text) as Json;
       return typeof r?.error === "string" ? JSON.stringify({ ...r, error: this.redact(r.error) }) : text;
@@ -337,6 +354,10 @@ export class CodexMapper {
         if (this.own.has(key)) return [];
         const content: Json[] = item.content ?? [];
         const text = content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+        if (key.startsWith(INLINE_NOTICE)) {
+          const end = ended ? inlineNotice(text) : undefined;
+          return end?.result ? this.inlineEnd(end.toolUseId, end.result) : [];
+        }
         const images = content.filter((c) => c.type === "image").map((c) => c.url as string);
         return text || images.length ? [{ type: "user_text", id: key, text, images, ...(item.startedAtMs && { at: item.startedAtMs }) }] : [];
       }

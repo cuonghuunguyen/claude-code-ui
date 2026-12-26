@@ -4,7 +4,7 @@ import type { CodexServer } from "./codex-server.ts";
 import { policyOf, START_POLICY, stricterOf, THREAD_CONFIG } from "./codex-modes.ts";
 import { FORK_PREAMBLE } from "./opencode-fork.ts";
 import { clip } from "./opencode-inline.ts";
-import { Denials, INLINE_TIMEOUT_MS, stepLine, type ForkResult, type ForkSpec, type InlineHooks, type InlineResult } from "./inline-types.ts";
+import { Denials, INLINE_BACKGROUND_TIMEOUT_MS, INLINE_TIMEOUT_MS, stepLine, type ForkResult, type ForkSpec, type InlineHooks, type InlineResult } from "./inline-types.ts";
 
 /** Of a thread that only does one small job (an inline task, a commit message): no subagents, no web, no apps or plugins (they bring MCP servers), no questions, no instructions of the user. */
 export const SMALL_CONFIG = {
@@ -37,7 +37,7 @@ export type RunEnd = { status: "done" | "limit" | "stopped" | "error"; limit?: I
 /** What the daemon answers to a request of Codex. */
 export type Verdict = "ask" | "decline" | "accept";
 /** What makes a run an inline task. `judge`: the verdict for what its grant decides; undefined: judged as a request of the session. */
-export type InlineRun = { title: string; maxTurns?: number; maxOutput: number; judge: (kind: "command" | "file" | "mcp", now: PermissionMode, paths: readonly string[]) => Verdict | undefined };
+export type InlineRun = { title: string; /** It goes on after its call and the turn of it. */ background?: true; maxTurns?: number; maxOutput: number; judge: (kind: "command" | "file" | "mcp", now: PermissionMode, paths: readonly string[]) => Verdict | undefined };
 /** Items of a step that call no tool. */
 const TALK = new Set(["userMessage", "agentMessage", "plan", "reasoning", "contextCompaction", "hookPrompt"]);
 
@@ -282,6 +282,26 @@ export type ForkStore = {
 export const validLinks = (links: ForkLinks | undefined): ForkLinks =>
   Object.fromEntries(Object.entries(links ?? {}).filter(([, l]) => typeof l?.callId === "string" && Array.isArray(l.turns) && l.turns.every((t) => typeof t === "string")));
 
+/** What is kept of an ended background inline task until its end stands in the conversation. `end`: its result without what its thread has. `told`: the model read it without a turn; Codex shows no item of that. */
+export type BackgroundEnd = { end?: Omit<InlineResult, "text" | "truncated" | "filesChanged">; told?: true };
+/** By the id of the call. */
+export type BackgroundEnds = Record<string, BackgroundEnd>;
+export type BackgroundStore = {
+  get(sessionId: string): BackgroundEnds | undefined;
+  set(sessionId: string, ends: BackgroundEnds): void;
+  /** Those of every session, as `ForkStore.all`. */
+  all(): BackgroundEnds;
+};
+
+/** The result of a background run from what is stored. `turns`: those of its thread. Undefined: it was cut off by the end of the daemon. */
+export function storedResult({ end }: BackgroundEnd, turns: Json[] = []): (Partial<InlineResult> & Pick<InlineResult, "status" | "text" | "filesChanged">) | undefined {
+  const last = turns.at(-1);
+  if (!end?.status && last?.status !== "completed") return undefined;
+  const collector = new RunCollector();
+  for (const item of last?.items ?? []) collector.feed("item/completed", { item });
+  return { ...(end?.status ? end : { status: "done" as const }), ...clip(collector.text()), filesChanged: collector.filesChanged() };
+}
+
 export const FORK_PREAMBLE_CODEX = `${FORK_PREAMBLE} The conversation above ends with an aborted call and a note about an interruption. That is only the point where you were copied: the user did not interrupt anything.`;
 
 /** What a run needs before its turn. `prepare`: the request that makes its thread, and the fields of its `turn/start`. */
@@ -309,7 +329,7 @@ export async function callRun(host: RunHost, run: Run, cardId: string, signal: A
     threadId = id;
     link(id, linkOf([]));
     run.onTurn = (turnId) => link(id, linkOf([turnId]));
-    return await runThread(host, { threadId: id, cardId, mode: run.mode, signal, timeoutMs: INLINE_TIMEOUT_MS }, run, () => server.request("turn/start", { threadId: id, ...turn }));
+    return await runThread(host, { threadId: id, cardId, mode: run.mode, signal, timeoutMs: run.inline?.background ? INLINE_BACKGROUND_TIMEOUT_MS : INLINE_TIMEOUT_MS }, run, () => server.request("turn/start", { threadId: id, ...turn }));
   } finally {
     host.runs.delete(cardId);
     if (threadId && !run.turnId && run.isQuiet && server.running()) {

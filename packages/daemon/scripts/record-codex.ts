@@ -6,6 +6,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, hostname, userInfo } from "node:os";
 import { join, resolve } from "node:path";
+import { inlinePlaceholder } from "@claude-ui/protocol";
 import { startAppServer, startMockModel, writeCodexHome, type Rpc } from "./codex-mock.ts";
 
 type Json = Record<string, any>;
@@ -31,6 +32,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 `;
 const QUESTION = JSON.stringify({ questions: [{ id: "colour", header: "Colour", question: "Red or blue?", options: [{ label: "Red", description: "The colour red." }, { label: "Blue", description: "The colour blue." }] }] });
 const spawnV2 = (message: string) => `mock: tool collaboration/spawn_agent ${JSON.stringify({ task_name: "reader", fork_turns: "none", message })}`;
+
+const PROMPT = "Read notes.txt and reply with its first line.";
+async function inlineCall(r: Run, args: object, answer: (callId: string) => object, says: string) {
+  r.answers["item/tool/call"] = (p) => ({ success: true, contentItems: [{ type: "inputText", text: JSON.stringify(answer(p.callId)) }] });
+  const inline = { type: "function", name: "inline_task", description: "Runs a task.", inputSchema: { type: "object", properties: { prompt: { type: "string" }, ...("run_in_background" in args && { run_in_background: { type: "boolean" } }) } } };
+  const thread = await r.start({ dynamicTools: [{ type: "namespace", name: "claude_ui", description: "Tools of claude-ui.", tools: [inline] }] });
+  await r.turn(thread.id, `mock: tool claude_ui/inline_task ${JSON.stringify({ prompt: PROMPT, ...args })}\nmock: say ${says}`);
+}
 
 const work = workArg ? (mkdirSync(resolve(workArg), { recursive: true }), realpathSync(mkdtempSync(join(resolve(workArg), "record-codex-")))) : "";
 
@@ -228,11 +237,10 @@ const SCENARIOS: Record<string, (r: Run) => Promise<unknown>> = {
   // The turn of a session that calls the daemon's `inline_task` tool; the turn of the run itself is any other recording.
   "inline-call": async (r) => {
     const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-    r.answers["item/tool/call"] = () => ({ success: true, contentItems: [{ type: "inputText", text: JSON.stringify({ status: "done", text: "The first line is read.", model: "mock-model", turns: 2, tokens, filesChanged: [], durationMs: 1 }) }] });
-    const inline = { type: "function", name: "inline_task", description: "Runs a task.", inputSchema: { type: "object", properties: { prompt: { type: "string" } } } };
-    const thread = await r.start({ dynamicTools: [{ type: "namespace", name: "claude_ui", description: "Tools of claude-ui.", tools: [inline] }] });
-    await r.turn(thread.id, 'mock: tool claude_ui/inline_task {"prompt":"Read notes.txt and reply with its first line."}\nmock: say The task read it.');
+    await inlineCall(r, {}, () => ({ status: "done", text: "The first line is read.", model: "mock-model", turns: 2, tokens, filesChanged: [], durationMs: 1 }), "The task read it.");
   },
+  // The same with `run_in_background`: the call returns at once.
+  "inline-bg-call": (r) => inlineCall(r, { run_in_background: true }, (id) => inlinePlaceholder(id, PROMPT), "The task runs."),
   bash: async (r) => {
     const thread = await r.start();
     await r.request("thread/shellCommand", { threadId: thread.id, command: "echo from the user" });

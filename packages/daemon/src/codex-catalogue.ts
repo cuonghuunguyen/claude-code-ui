@@ -71,6 +71,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     { get: (id) => ctx.settings.get(id)?.codexSubagents, set: (id, codexSubagents) => ctx.saveSettings(() => ctx.settings.set(id, { codexSubagents })) },
     accounts,
     { get: (id) => ctx.settings.get(id)?.codexForks, set: (id, codexForks) => ctx.saveSettings(() => ctx.settings.set(id, { codexForks })), all: allForks },
+    { get: (id) => ctx.settings.get(id)?.codexInline, set: (id, codexInline) => ctx.saveSettings(() => ctx.settings.set(id, { codexInline })), all: () => Object.assign({}, ...ctx.settings.entries().map(([, l]) => l.codexInline)) },
   );
   const config = createCodexConfig(server, { changed: (kind, cwd) => ctx.broadcast({ type: "config.changed", kind, cwd }), runsIn: (id, cwd) => ctx.session(id)?.cwd === cwd });
   /** Created here, without a turn that Codex took: a prompt it refused counts for nothing. */

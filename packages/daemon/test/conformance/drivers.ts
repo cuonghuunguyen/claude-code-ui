@@ -143,6 +143,8 @@ function runOf(adapter: AdapterName, engine: Engine, session: Session, cleanup: 
     },
     notices() {
       if (adapter === "claude") return sent;
+      // Codex: a turn, or an item without one.
+      if (adapter === "codex") return (run.requests(/^(turn\/start|thread\/inject_items)$/) as { input?: { text?: string }[]; items?: { content: { text: string }[] }[] }[]).map((p) => p.input?.[0]?.text ?? p.items?.[0]?.content[0]?.text ?? "").filter((t) => t.startsWith("<task-notification>"));
       // OpenCode 1 posts a prompt of one hidden part to the parent; OpenCode 2 a synthetic message.
       const bodies = run.requests(adapter === "opencode1" ? /\/prompt_async$/ : /\/synthetic$/) as { text?: string; parts?: { text?: string; synthetic?: boolean }[] }[];
       return bodies.flatMap((b) => (adapter === "opencode1" ? (b.parts ?? []).filter((x) => x.synthetic).map((x) => x.text ?? "") : [b.text ?? ""])).filter((t) => t.startsWith("<task-notification>"));
@@ -267,7 +269,7 @@ const codex: Driver = {
     const inline = new Promise<InlineResult>((r) => (ran = r));
     const groups = [
       ...createForkGroups(() => true, (_id, spec, signal, input, toolUseId) => session.run.forkRun(spec, { signal: signal!, input, toolUseId })),
-      createInlineTask({ enabled: () => true, run: async (_id, spec, signal, toolUseId, input) => session.run.inlineTask(spec, { signal, toolUseId, input }).then((r) => (ran(r), r)), start: () => Promise.reject(new Error("no background")), output: () => undefined, stop: () => undefined }, "codex"),
+      createInlineTask({ enabled: () => true, run: async (_id, spec, signal, toolUseId, input) => session.run.inlineTask(spec, { signal, toolUseId, input }).then((r) => (ran(r), r)), start: (_id, spec, toolUseId, input, taskId) => session.run.inlineTask(spec, { signal: new AbortController().signal, toolUseId, input, background: true, taskId }).then((r) => (ran(r), r)), output: (_id, id) => session.run.inlineOutput?.(id), stop: (_id, id) => session.run.inlineStop?.(id) }, "codex"),
     ];
     const mcp = createDaemonMcp({ groups, session: () => session });
     const session: Session = new Session(dir, { engine, mcpServers: mcp.mcpServers, toolPolicy: mcp.toolPolicy, daemonTools: { definitions: () => ({}), tools: (id) => mcp.toolsFor(id, "codex") } }, { id: thread.id });
@@ -275,7 +277,7 @@ const codex: Driver = {
       await server.close();
       rmSync(dir, { recursive: true, force: true });
     }, o?.manual, join(dir, "fake.log"));
-    return Object.assign(run, { inline: () => inline });
+    return Object.assign(run, { inline: () => inline, inlineBackground: () => inline });
   },
 };
 

@@ -213,6 +213,27 @@ describe("prompt queue", () => {
 });
 
 describe("held item (Discussion announce)", () => {
+  it("sends() is true only for an item that goes now; it sends one that nothing else would send again", { tags: ["contract"] }, async () => {
+    const { q, st, sent } = setup();
+    expect(q.sends("s")).toBe(false);
+    st.ready = false;
+    q.enqueue("s", { text: "a", images: [] });
+    expect(q.sends("s")).toBe(false);
+    // The session is idle since then, and nothing told the queue; and a refusal that passes by itself.
+    for (st.ready = true, st.result = { code: "session_busy", message: "x" }; sent.length < 2; await flush()) expect(q.sends("s")).toBe(true);
+    st.result = { code: "codex_signed_out", message: "Codex is not signed in." };
+    expect(q.sends("s")).toBe(true);
+    await flush();
+    expect(q.sends("s")).toBe(false);
+    await flush();
+    expect(sent).toHaveLength(3);
+    q.hold("s");
+    expect(q.sends("s")).toBe(false);
+    const waits = createPromptQueue({ ready: () => true, itemReady: () => false, send: async () => undefined, show: () => {} });
+    waits.enqueue("s", { text: "a", images: [] });
+    expect(waits.sends("s")).toBe(false);
+  });
+
   it("a head item that is not ready holds the queue until refresh; order is kept", { tags: ["contract"] }, async () => {
     const gate = { open: false };
     const sent: string[] = [];
