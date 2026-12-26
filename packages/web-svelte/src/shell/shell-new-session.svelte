@@ -15,7 +15,7 @@
 </script>
 
 <!-- Mounted while the tab is open: hidden, it keeps its draft; replaced by the created session, it starts empty next time. -->
-{#if app.ws.tabs.includes(NEW_TAB)}
+{#if app.ws.tabs.includes(NEW_TAB) || app.ws.kept.includes(NEW_TAB)}
   <NewSessionTab
     active={app.ws.activeId === NEW_TAB && !pending?.length}
     projects={app.workspaces.projects}

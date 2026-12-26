@@ -1,4 +1,5 @@
 // Commands slice: the command list, palette, shortcuts, prefix key, quick open, find in files, config dialogs, plan meter (App.tsx App(): 368-395, 528, 640, 720-727, 1591-1599, 2037-2042, 2955-2990, 3379-3392, 3428-3430, 3482-3520, 3585-3776, 3805-3860).
+import { touchPrimaryNow } from "@/chrome/tabs-bar.ts";
 import { LOCAL_SIDE, capabilitiesOf, continuedOf, engineOf, quickCompactOf, type FsGrepResult, type FsReplaceResult, type McpListResult, type PermissionMode, type PlanUsage, type SessionForkResult, type SessionShareResult, type SlashCommand } from "@claude-ui/protocol";
 import { appCommands, shortcutFor } from "@web/app-commands.ts";
 import { askCommitBox } from "@web/commit-ask.ts";
@@ -426,7 +427,11 @@ export function createCmds(app: App): CmdsSlice {
         ? {
             items: [{ id: ALL, name: t("workspace.all") }, ...app.workspaces.list],
             current: app.workspaces.id,
-            switchTo: (id: string) => app.workspaces.switchTo(id),
+            switchTo: (id: string) => {
+              app.workspaces.switchTo(id);
+              // The palette gives the focus back to the box of the pane left behind: it goes to the shown one, as at a tab switch.
+              if (!touchPrimaryNow() && ws.activeId) ws.focusShownPrompt();
+            },
             create: app.workspaces.ready ? () => (app.workspaces.editing = {}) : undefined,
             edit: app.workspaces.current && app.workspaces.ready ? () => (app.workspaces.editing = { id: app.workspaces.id }) : undefined,
           }
