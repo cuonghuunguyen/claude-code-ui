@@ -104,8 +104,8 @@ export function createCmds(app: App): CmdsSlice {
       ? { name: projectName(acct.project!), account: accountName(acct.key), globalName: accountName(app.conn.globalKey()), onGlobal: () => setProjectAccount(acct.project!, undefined), onSettings: () => (app.actions.projectSettings = { open: true, cwd: acct.project! }) }
       : undefined,
   );
-  /** Only the Hub's login is known here: a session of a Side can run on another one. */
-  const ownUsage = $derived(app.send.shownEngine && app.conn.sideOf.sideOf(app.send.shownCwd ?? "") === LOCAL_SIDE ? app.conn.engineUsage[app.send.shownEngine] : undefined);
+  /** Each machine has its own login. */
+  const ownUsage = $derived(app.conn.engineUsage[`${app.conn.sideOf.sideOf(app.send.shownCwd ?? "")}|${app.send.shownEngine}`]);
   const meterUsage = $derived<PlanUsage | null>(!claudeLogin ? (ownUsage ?? null) : projectScope ? (app.conn.accountUsage[acct.key] ?? null) : app.conn.plan);
   // The Project's account as the radio list checks it: Default without an env token is the CLI login.
   const projectAccount = $derived(overridesOf(app.conn.settingsView?.projectOverrides, app.conn.cwdSides, app.send.shownCwd, app.conn.worktrees).account);

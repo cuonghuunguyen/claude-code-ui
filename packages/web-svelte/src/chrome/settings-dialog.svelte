@@ -9,7 +9,7 @@
   // never reach the daemon. Eleven groups under four headings; rarely changed rows sit in a collapsed Advanced block.
   // A later setting is one more row in SECTIONS or a section component; a later section joins a group in `groups`.
   import { untrack } from "svelte";
-  import { DEFAULT_COMMIT_INSTRUCTION, LOCAL_SIDE, type ClaudeAccountInfo, type CodexAccountResult, type DockerState, type Engine, type Settings, type SettingsPatch, type SettingsResult, type SideInfo, type UpdateCheckResult } from "@claude-ui/protocol";
+  import { DEFAULT_COMMIT_INSTRUCTION, LOCAL_SIDE, type ClaudeAccountInfo, type CodexAccountResult, type DockerState, type Engine, type ListResult, type Settings, type SettingsPatch, type SettingsResult, type SideInfo, type UpdateCheckResult } from "@claude-ui/protocol";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import FolderCogIcon from "@lucide/svelte/icons/folder-cog";
   import type { Request } from "@web/client.ts";
@@ -72,8 +72,10 @@
     onAddons?: () => void;
     /** An Engine's login or logout happened: its model lists are stale. */
     onProvidersChanged?: (engine: Engine) => void;
-    /** The last push about the login of Codex. */
-    codexAccount?: CodexAccountResult;
+    /** The last push about the login of Codex, per machine (Side id). */
+    codexAccounts?: Record<string, CodexAccountResult>;
+    /** The Engines of each Side. */
+    sideEngines?: ListResult["sideEngines"];
     onRestartGuide?: () => void;
     /** Opens the Project settings dialog of `project` (the Settings dialog closes). */
     onProjectSettings?: () => void;
@@ -87,7 +89,7 @@
     /** The project shown: its own commit message instruction gets a row in Settings › Files & Git. */
     project?: { cwd: string; name: string; /** Side id of the Project; absent = `local`. */ side?: string };
   };
-  let { open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onProvidersChanged, codexAccount, onLogin, onRestartGuide, onProjectSettings, push, sides, docker: _docker, update, onCheckUpdate, project }: Props = $props();
+  let { open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onProvidersChanged, codexAccounts, sideEngines, onLogin, onRestartGuide, onProjectSettings, push, sides, docker: _docker, update, onCheckUpdate, project }: Props = $props();
 
   let settings = $state.raw<Settings>();
   let error = $state<string>();
@@ -425,7 +427,7 @@
           <!-- An older daemon has no Auto mode options: no block. -->
           {#if settings.opencode?.autoUnsure !== undefined}{@render daemonSection(SECTIONS.openCodeAutoMode)}{/if}
           <!-- An older daemon has no switch for Codex: no section. -->
-          {#if settings.codex?.enabled !== undefined}<CodexSection codex={settings.codex} forced={!!daemon?.codexForced} account={codexAccount} {saving} {save} {request} />{/if}
+          {#if settings.codex?.enabled !== undefined}<CodexSection codex={settings.codex} forced={!!daemon?.codexForced} accounts={codexAccounts} {sides} {sideEngines} sidesKnown={!!daemon?.codexSides} {side} {saving} {save} {request} />{/if}
         {:else}
           {@render loading()}
         {/if}

@@ -46,14 +46,20 @@ describe("model catalogue", () => {
     expect(c.list(b)).toHaveLength(0);
   });
 
-  it("an Engine with its own list and no providers is fetched once (GH-1361)", async () => {
-    const fetch = vi.fn(async () => [model("mock-model")]);
+  it("an Engine with its own list and no providers is fetched once per machine (GH-1361)", async () => {
+    const fetch = vi.fn(async (_engine: string, cwd?: string) => [model(cwd === "/s" ? "side-model" : "mock-model")]);
     const c = createModelCatalogue({ fetch });
     const codex = { engine: "codex" as const, capabilities: { ...ALL_CAPABILITIES, modelList: "onDemand" as const }, cwd: "/a" };
     c.load(codex);
     c.load({ ...codex, cwd: "/b" });
     await tick();
     expect(fetch).toHaveBeenCalledTimes(1);
+    expect(c.list(codex).map((m) => m.value)).toEqual(["mock-model"]);
+    const side = { ...codex, side: "docker:a", cwd: "/s" };
+    expect(c.list(side)).toEqual([]);
+    c.load(side);
+    await tick();
+    expect(c.list({ ...side, cwd: "/t" }).map((m) => m.value)).toEqual(["side-model"]);
     expect(c.list(codex).map((m) => m.value)).toEqual(["mock-model"]);
   });
 
