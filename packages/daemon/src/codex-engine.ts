@@ -654,11 +654,15 @@ class CodexSession implements EngineSession, ThreadHandler {
   }
 
   private async cleanTerminals(threadId: string, runner: Runner) {
-    for (const c of runner.mapper.runningCommands()) {
+    const commands = runner.mapper.runningCommands();
+    for (const c of commands) {
       runner.mapper.stop(c.itemId);
       this.started.delete(c.itemId);
     }
     await this.server.request("thread/backgroundTerminals/clean", { threadId });
+    const working = this.working();
+    for (const c of commands) runner.mapper.stopped(c.itemId);
+    this.refresh(working);
   }
 
   private async stopChild(threadId: string, child: Child) {
@@ -1181,6 +1185,8 @@ class CodexSession implements EngineSession, ThreadHandler {
   releaseQuery() {
     if (!this.live() || this.turn || this.finishing || this.session.pendingCount() || this.working()) return false;
     this.loaded = false;
+    // A stopped command whose end Codex did not report yet: from now on it reports nothing.
+    this.emitAll(this.mapper.lost());
     this.releasing = this.server.request("thread/unsubscribe", { threadId: this.id }).catch(() => {});
     this.opts.onLiveChange?.(this.id);
     return true;

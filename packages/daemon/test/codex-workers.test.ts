@@ -171,24 +171,34 @@ describe("a Codex worker", () => {
     expect(await c.event("w2")).toMatchObject({ result: "after" });
   });
 
-  it("whose subagent runs is closed with it: the stopped subagent is no background work", async () => {
-    const child = "00000000-0000-7000-8000-0000000000c1";
-    const spawned = note("item/completed", { item: { type: "collabAgentToolCall", id: "spawn", tool: "spawnAgent", status: "completed", senderThreadId: THREAD, receiverThreadIds: [child] } });
-    const d = await start({ script: [script([spawned, note("turn/started", { threadId: child, turn: { id: "ct" } })], { open: true })] });
+  const child = "00000000-0000-7000-8000-0000000000c1";
+  const sleeps = { type: "commandExecution", id: "k1", status: "inProgress", command: "sleep 9", commandActions: [], cwd: "/work/proj" };
+  // This Codex answers what stops them and never reports their end: the real one does that later.
+  const childRuns = [note("item/completed", { item: { type: "collabAgentToolCall", id: "spawn", tool: "spawnAgent", status: "completed", senderThreadId: THREAD, receiverThreadIds: [child] } }), note("turn/started", { threadId: child, turn: { id: "ct" } })];
+  it.each([
+    ["subagent", childRuns, "turn/interrupt"],
+    ["command", [note("item/started", { item: sleeps })], "thread/backgroundTerminals/clean"],
+    ["command of a subagent", [...childRuns, note("item/started", { threadId: child, turnId: "ct", item: sleeps })], "thread/backgroundTerminals/clean"],
+  ])("is closed in the middle of a turn whose %s runs: once stopped, that is no background work", async (what, lines, method) => {
+    const d = await start({ script: [script(lines, { open: true })] });
     const c = await claude(d);
     const w = await c.start();
     await until(() => d.sent("turn/start").length === 1);
     await new Promise((r) => setTimeout(r, 200));
-    // This Codex answers the interrupt of the subagent; the end of its turn never comes.
     expect(await c.call("worker_close", { name: "w1" })).toEqual({ name: "w1", closed: true });
-    expect(d.sent("turn/interrupt")).toContainEqual({ threadId: child, turnId: "ct" });
+    await until(() => d.sent("thread/unsubscribe").length > 0); // not waited for by the call
+    expect(d.sent(method)).toContainEqual(expect.objectContaining({ threadId: what === "command" ? w.sessionId : child }));
     expect(d.sent("thread/unsubscribe")).toEqual([{ threadId: w.sessionId }]);
     expect(await c.list()).toMatchObject({ live: false });
+    // Codex tells a released thread's events to nobody: its card must not wait for them.
+    if (what === "command") {
+      await d.request({ type: "session.subscribe", sessionId: w.sessionId, sinceSeq: 0 });
+      await until(() => d.parts(w.sessionId).some((p) => p.type === "tool_call" && p.status === "stopped"));
+    }
   });
 
   it("with a command that still runs stays open: worker_close says so, Close finished workers waits", async () => {
-    const command = { type: "commandExecution", id: "k1", status: "inProgress", command: "sleep 9", commandActions: [], cwd: "/work/proj" };
-    const d = await start({ orchestration: { closeFinished: true }, script: [say("bg", note("item/started", { item: command }))] });
+    const d = await start({ orchestration: { closeFinished: true }, script: [say("bg", note("item/started", { item: sleeps }))] });
     const c = await claude(d);
     await c.start();
     expect(await c.event()).not.toHaveProperty("closed");
