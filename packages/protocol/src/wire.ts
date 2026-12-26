@@ -755,6 +755,8 @@ export type ServerMessage =
   | { type: "plan_usage"; usage: PlanUsage | null }
   /** Plan usage of one Claude account (GH-900): `key` = `""` Default, `"cli"` (CLI login) or a token account id. One per account in use, on connect and on each change; `plan_usage` stays the global account's. */
   | { type: "account_usage"; key: string; usage: PlanUsage | null }
+  /** Plan usage of the login of an Engine with one login of its own (Codex), on connect and on each change. `usage` null: none known, or no plan limits. Never a Claude account's. */
+  | { type: "engine_usage"; engine: Engine; usage: PlanUsage | null }
   /** Output of an attached terminal. */
   | { type: "terminal.output"; terminalId: string; data: string }
   /** The terminal's shell exited (or it was closed); sent to every attached connection. The terminal is gone. */

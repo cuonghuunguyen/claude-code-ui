@@ -4,6 +4,7 @@ import { EFFORTS, gapReason, type Effort, type PermissionMode } from "@claude-ui
 import { EngineError, isModel, type CatalogueContext, type EngineCatalogue } from "./engine-catalogue.ts";
 import { createCodexAccounts } from "./codex-account.ts";
 import { CHILD_KINDS, CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, EMPTY, FORKED, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, promptsOf, readChildren, readTurns, type CodexEngine, type CodexHistory } from "./codex-engine.ts";
+import { createCodexUsage } from "./codex-usage.ts";
 import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
 import { CodexError, type CodexServer } from "./codex-server.ts";
 import { toolParams } from "./codex-tools.ts";
@@ -35,9 +36,17 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
   const meta = new Map<string, { cwd: string; title: string }>();
   const accounts = createCodexAccounts(
     server,
-    (r) => ctx.broadcast({ type: "codex.account", ...r }),
+    (r) => {
+      if (r.account) usage.account(r.account);
+      ctx.broadcast({ type: "codex.account", ...r });
+    },
     () => [...ctx.liveSessions()].some((s) => s.info().engine === engine.name && (s.info().state !== "idle" || s.working())),
     () => ctx.signedIn(engine.name),
+  );
+  const usage = createCodexUsage(
+    server,
+    async () => (await accounts.read({ start: false })).account,
+    (u) => ctx.broadcast({ type: "engine_usage", engine: engine.name, usage: u }),
   );
   const engine: CodexEngine = createCodexEngine(
     server,
@@ -324,6 +333,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
       "codex.loginCancel": async (msg, reply) => (await accounts.cancel((msg as { loginId?: unknown }).loginId), reply({})),
       "codex.logout": async (_msg, reply) => reply(await accounts.logout().catch(refuse)),
     },
+    usage: () => (usage.refresh(), usage.current()),
     settingsChanged: (before, after) => {
       if (before.codex.path === after.codex.path) return;
       answered = false;

@@ -18,7 +18,8 @@
 // The account requests follow the schema of Codex 0.179.0; they are not recorded: no login was ever run.
 // FAKE_CODEX_ACCOUNT: the first `account/read` answer as JSON (default: signed out). FAKE_CODEX_PROVIDER: the model provider of new and resumed threads (default "mock").
 // FAKE_CODEX_LOGINS: a JSON list, one entry per `account/login/start`, the last one for all after it: {error} it fails with this text ("{URL}", "{CODE}" and "{KEY}" are
-// filled in), {ms} how long it takes (default 50), {hold: true} it never completes, {early: true} it completes before the answer of the start, {url} the address.
+// filled in), {ms} how long it takes (default 50), {hold: true} it never completes, {early: true} it completes before the answer of the start, {url} the address, {quiet: true} no `account/updated` follows.
+// FAKE_CODEX_LIMITS: a JSON list with the `rateLimits` of each `account/rateLimits/read`, the last one for all after it; {error} = it fails with this text.
 // FAKE_CODEX_LOGOUT_MS: how long `account/logout` takes. FAKE_CODEX_CONFIG: a JSON object added to the config of `config/read`, or "error": the second read fails (the first one is of the new thread).
 // FAKE_CODEX_STDERR: printed before the exit of FAKE_CODEX_EXIT_ON. FAKE_CODEX_VERSION_ERROR: `--version` prints it on stderr and fails.
 // A server request of a script with `open: true` next to `msg` is not waited for: the lines after it come at once.
@@ -285,14 +286,19 @@ function playedBy({ id, method, params, result }) {
 /** The account of `account/read`, and the running sign-in. */
 let account = env.FAKE_CODEX_ACCOUNT ? JSON.parse(env.FAKE_CODEX_ACCOUNT) : { account: null, requiresOpenaiAuth: true };
 const logins = env.FAKE_CODEX_LOGINS ? JSON.parse(env.FAKE_CODEX_LOGINS) : [{}];
+const limits = env.FAKE_CODEX_LIMITS ? JSON.parse(env.FAKE_CODEX_LIMITS) : [{ error: "no limits" }];
 let login;
-const signIn = (next) => {
+const signIn = (next, quiet) => {
   account = { account: next, requiresOpenaiAuth: true };
-  send({ method: "account/updated", params: { authMode: next?.type ?? null, planType: next?.planType ?? null, reason: null } });
+  if (!quiet) send({ method: "account/updated", params: { authMode: next?.type ?? null, planType: next?.planType ?? null, reason: null } });
 };
 /** True when it was an account request. */
 function accountRequest({ id, method, params }) {
   if (method === "account/read") return send({ id, result: account }), true;
+  if (method === "account/rateLimits/read") {
+    const next = account.account?.type !== "chatgpt" ? { error: "codex account authentication required to read rate limits" } : limits.length > 1 ? limits.shift() : limits[0];
+    return send(next.error ? { id, error: { code: -32600, message: next.error } } : { id, result: { rateLimits: next, rateLimitsByLimitId: null, ordinaryUsageAllowed: null } }), true;
+  }
   if (method === "account/logout") return setTimeout(() => (send({ id, result: {} }), signIn(null)), Number(env.FAKE_CODEX_LOGOUT_MS ?? 0)), true;
   if (method === "account/login/cancel") {
     const found = login?.loginId === params.loginId;
@@ -316,7 +322,7 @@ function accountRequest({ id, method, params }) {
     login = undefined;
     const error = plan.error?.replaceAll("{URL}", url).replaceAll("{CODE}", code) ?? null;
     send({ method: "account/login/completed", params: { loginId, success: !error, error } });
-    if (!error) signIn({ type: "chatgpt", email: "alice@example.com", planType: "plus", workspaceName: null });
+    if (!error) signIn({ type: "chatgpt", email: "alice@example.com", planType: "plus", workspaceName: null }, plan.quiet);
   };
   if (plan.early) complete();
   send({ id, result: params.type === "chatgpt" ? { type: "chatgpt", loginId, authUrl: url } : { type: "chatgptDeviceCode", loginId, verificationUrl: url, userCode: code } });

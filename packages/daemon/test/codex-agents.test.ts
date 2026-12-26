@@ -218,7 +218,7 @@ describe("Codex subagents after a restart", { tags: ["contract"] }, () => {
     const { d, sent } = await again(live, id);
     expect(shown(d, id)).toEqual(shown(live, id));
     expect(d.parts(id).filter((p) => ["spawn-reader", "c1", "spawn-inner", "m2", "m1", "spawn-broken", "end"].includes(p.id)).map((p) => p.id)).toEqual(["spawn-reader", "c1", "spawn-inner", "m2", "m1", "spawn-broken", "end"]);
-    expect([...sent()].filter((m) => !["initialize", "initialized", "thread/list", "thread/read", "thread/turns/list"].includes(m!))).toEqual([]);
+    expect([...sent()].filter((m) => !["initialize", "initialized", "thread/list", "thread/read", "thread/turns/list", "account/read"].includes(m!))).toEqual([]);
     // The next prompt reads the thread again: nothing shows twice.
     const n = d.events(id).filter((p) => p.type === "subagent").length;
     await d.prompt(id);
