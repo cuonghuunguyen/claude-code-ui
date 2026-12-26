@@ -34,7 +34,7 @@ export type ListCtx = {
 /** `keep(id)`: the settings entry of a session id of this Engine stays (it is known, or this list did not ask). */
 export type CatalogueList = { items: SessionListItem[]; keep(id: string): boolean };
 export type EngineEntry = { engine: EngineName; capabilities: EngineCapabilities; permissionModes: PermissionMode[] };
-export type EngineRequest = (msg: ClientMessage, reply: (result: unknown) => void, fail: (code: string, message: string) => void) => Promise<void>;
+export type EngineRequest = (msg: ClientMessage, reply: (result: unknown) => void, fail: (code: string, message: string) => void, ctx?: { /** The browser is on the daemon's machine and talks to this daemon itself. */ local: boolean }) => Promise<void>;
 
 /** The config dialogs of a non-Claude Engine (ADR 0012). `mcp` replies McpListResult, McpAuthResult or {} and takes every `mcp.*` request, `skills` every `skills.*` request; a missing control is a capability gap, never an emulation. Throws EngineError for a failure the user must see. */
 export type EngineConfig = {

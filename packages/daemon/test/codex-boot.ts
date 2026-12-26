@@ -16,6 +16,8 @@ import { fakeQuery } from "./fake-query.ts";
 export const BIN = fileURLToPath(new URL("./fixtures/codex/fake-codex-bin.mjs", import.meta.url));
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
 const V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+/** A name of the daemon for a browser on another machine. */
+export const OTHER_HOST = "box.example.com";
 export const alive = (pid: number) => {
   try {
     return process.kill(pid, 0);
@@ -63,6 +65,7 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
     claudeDir: join(root, "claude"),
     projectsDir,
     uploadSweepMs: 0,
+    hostnames: [OTHER_HOST],
     ...(o.allowBypass && { allowBypass: true }),
     history: {
       listSessions: (async () => []) as never,
@@ -75,16 +78,26 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
   await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
   const port = (http.address() as AddressInfo).port;
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { origin: `http://127.0.0.1:${port}` });
+  /** A second connection: `host` = the name its browser uses. */
+  const connect = async (host = `127.0.0.1:${port}`) => {
+    const other = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { headers: { host, origin: `http://${host}` } });
+    const got: ServerMessage[] = [];
+    other.on("message", (d) => got.push(JSON.parse(String(d))));
+    await new Promise((r, no) => (other.once("open", r), other.once("error", no)));
+    cleanups.push(() => other.close());
+    return { got, request: (msg: object) => ask(other, got, msg) };
+  };
   const inbox: ServerMessage[] = [];
   ws.on("message", (d) => inbox.push(JSON.parse(String(d))));
   await new Promise((r) => ws.once("open", r));
   let n = 0;
-  const request = async (msg: object) => {
+  const ask = async (on: WebSocket, got: ServerMessage[], msg: object) => {
     const reqId = `r${++n}`;
-    ws.send(JSON.stringify({ ...msg, reqId }));
-    await until(() => inbox.some((m) => (m.type === "reply" || m.type === "error") && m.reqId === reqId));
-    return inbox.find((m) => (m.type === "reply" || m.type === "error") && m.reqId === reqId) as unknown as { type: "reply" | "error"; result: any; code: string; message: string };
+    on.send(JSON.stringify({ ...msg, reqId }));
+    await until(() => got.some((m) => (m.type === "reply" || m.type === "error") && m.reqId === reqId));
+    return got.find((m) => (m.type === "reply" || m.type === "error") && m.reqId === reqId) as unknown as { type: "reply" | "error"; result: any; code: string; message: string };
   };
+  const request = (msg: object) => ask(ws, inbox, msg);
   const log = () => {
     try {
       return readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as { pid: number; argv?: string[]; done?: string; msg?: { id?: number | string; method?: string; params?: any; result?: any; error?: any } });
@@ -124,22 +137,22 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
   const respond = (part: { requestId: string }, decision: "allow" | "allow_always" | "deny", message?: string) => request({ type: "permission.respond", requestId: part.requestId, decision, ...(message && { message }) });
   /** The answers the daemon gave to the app-server's requests. */
   const answers = () => log().filter((l) => l.msg && !l.msg.method && l.msg.id !== undefined).map((l) => l.msg!.result ?? l.msg!.error);
-  return { root, inbox, project, other, env, asked, appSettings, request, create, list, log, servers, sent, close, parts, events, session, state, prompt, idle, card, respond, answers };
+  return { root, inbox, connect, project, other, env, asked, appSettings, request, create, list, log, servers, sent, close, parts, events, session, state, prompt, idle, card, respond, answers };
 }
 
 export const THREAD = "00000000-0000-7000-8000-000000000001";
 export const TURN = "00000000-0000-7000-8000-000000000002";
 export type Line = { method: string; params: object; /** A notification: no answer is waited for. */ notify?: true; /** The turn waits here until the daemon sends `method`. */ client?: true; /** A request whose answer is not waited for. */ open?: true };
 
-/** A script of the fake: a turn that sends `lines` and waits for the answer to each request (of any decision). Thread and turn ids are the recording's placeholders. `open`: the turn does not complete. */
-export function script(lines: Line[], o: { open?: true } = {}): string {
+/** A script of the fake: a turn that sends `lines` and waits for the answer to each request (of any decision). Thread and turn ids are the recording's placeholders. `open`: the turn does not complete. `failed`: it ends with this error. */
+export function script(lines: Line[], o: { open?: true; failed?: object } = {}): string {
   let id = 0;
   const all = [
     { from: "client", msg: { id: 900, method: "turn/start", params: { threadId: THREAD, clientUserMessageId: "client-prompt" } } },
     { from: "server", msg: { id: 900, result: { turn: { id: TURN } } } },
     { from: "server", msg: { method: "turn/started", params: { threadId: THREAD, turn: { id: TURN } } } },
     ...lines.map((l) => (l.client ? { from: "client", msg: { id: 900 + ++id, method: l.method, params: l.params } } : { from: "server", ...(l.open && { open: true }), msg: { ...(!l.notify && { id: id++ }), method: l.method, params: { threadId: THREAD, turnId: TURN, ...l.params } } })),
-    ...(o.open ? [] : [{ from: "server", msg: { method: "turn/completed", params: { threadId: THREAD, turn: { id: TURN, status: "completed", items: [], error: null, durationMs: 1 } } } }]),
+    ...(o.open ? [] : [{ from: "server", msg: { method: "turn/completed", params: { threadId: THREAD, turn: { id: TURN, status: o.failed ? "failed" : "completed", items: [], error: o.failed ?? null, durationMs: 1 } } } }]),
   ];
   const file = join(mkdtempSync(join(tmpdir(), "cxs-")), "script.jsonl");
   writeFileSync(file, all.map((l) => JSON.stringify(l)).join("\n"));

@@ -4,6 +4,7 @@ import { capabilitiesFromSupport, EFFORTS, ORCHESTRATION_KEEPWARM, ORCHESTRATION
 import { gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { DeniedRetryError } from "./denied-retry.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
+import type { SessionLogin } from "./codex-account.ts";
 import type { CodexServer, ThreadHandler } from "./codex-server.ts";
 import { CODEX_MODES, isStricter, policyOf, START_POLICY, THREAD_CONFIG, verdictOf } from "./codex-modes.ts";
 import { CodexMapper, commandText, hunksOf } from "./codex-parts.ts";
@@ -22,7 +23,7 @@ export const CODEX_SUPPORT: SupportTable = {
   fileRewind: { gap: "Codex's revert changes the conversation only; it does not restore files." },
   agents: { gap: "Codex has no primary agents to run a session as." },
   account: { gap: "Codex has one login per CODEX_HOME; there is no account switch." },
-  providers: { gap: "Codex signs in through its own account; claude-ui offers no provider sign-in for it." },
+  providers: { gap: "Codex signs in with one account in Settings › Engines; there is no provider list." },
   quickCompactKeepsTasks: { gap: "thread/revert restarts the thread and ends its background commands." },
   share: { gap: "Codex has no share link for a session." },
 };
@@ -213,6 +214,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     private readonly turns?: Json[],
     private readonly changed?: ThreadChange,
     private readonly records?: ChildRecords,
+    private readonly login?: SessionLogin,
   ) {
     this.loaded = !turns;
     this.model = opts.model ?? "default";
@@ -234,16 +236,20 @@ class CodexSession implements EngineSession, ThreadHandler {
   }
 
   private emitAll(parts: Part[]) {
-    for (const p of parts) this.session.emit(p);
+    for (const p of parts) p.type === "notice" ? this.notice(p.id, p.text) : this.session.emit(p);
   }
 
   private notice(id: string, text: string) {
-    this.session.emit({ type: "notice", id, level: "warning", text });
+    this.session.emit({ type: "notice", id, level: "warning", text: this.login?.redact(text) ?? text });
+  }
+
+  private failure(error: Json | undefined): string {
+    return this.login?.failure(this.id, error) ?? error?.message ?? "The turn failed.";
   }
 
   begin() {
     this.detach = this.server.attach(this.id, this);
-    this.emitAll(this.mapper.history(this.turns ?? []));
+    this.emitAll(this.mapper.history((this.turns ?? []).map((t) => (t.status === "failed" ? { ...t, error: { ...t.error, message: this.failure(t.error) } } : t))));
   }
 
   settings = (): SessionSettings => ({ model: this.model, permissionMode: this.mode, effort: this.effort });
@@ -385,6 +391,8 @@ class CodexSession implements EngineSession, ThreadHandler {
     try {
       await this.ensureLoaded();
       if (this.turn !== turn) return;
+      if (!o.bash) await this.login?.check(this.id);
+      if (this.turn !== turn) return;
       // A command of a wider mode does not stay for this turn's model to type into.
       if (!o.bash) await this.narrow();
       if (this.turn !== turn) return;
@@ -401,7 +409,7 @@ class CodexSession implements EngineSession, ThreadHandler {
   private async ensureLoaded() {
     if (this.loaded) return;
     const ends = this.ends;
-    const resume = () => this.server.request("thread/resume", { threadId: this.id, cwd: this.session.cwd, excludeTurns: true, ...START_POLICY, config: THREAD_CONFIG });
+    const resume = () => this.server.request<Json>("thread/resume", { threadId: this.id, cwd: this.session.cwd, excludeTurns: true, ...START_POLICY, config: THREAD_CONFIG }).then((r) => this.login?.learn(this.id, r?.modelProvider));
     try {
       await resume().catch(async (err: Error) => {
         if (!/is archived/i.test(err.message)) throw err;
@@ -763,7 +771,7 @@ class CodexSession implements EngineSession, ThreadHandler {
   private fail(turn: Turn, error: Json | undefined) {
     if (!error) return;
     if (LIMITS.has(error.codexErrorInfo)) turn.limit = true;
-    this.notice(`error:${turn.id}`, error.message ?? "The turn failed.");
+    this.notice(`error:${turn.id}`, this.failure(error));
   }
 
   private usage(p: Json) {
@@ -1178,13 +1186,13 @@ class CodexSession implements EngineSession, ThreadHandler {
   compactInPlace = async () => gap(CODEX_SUPPORT, "quickCompactInPlace");
 }
 
-export const createCodexEngine = (server: CodexServer, changed?: ThreadChange, records?: ChildRecords): Engine => {
+export const createCodexEngine = (server: CodexServer, changed?: ThreadChange, records?: ChildRecords, login?: SessionLogin): Engine => {
   const engine: Engine = {
     name: "codex",
     support: CODEX_SUPPORT,
     capabilities: CODEX_CAPABILITIES,
     permissionModes: codexModes,
-    open: (session: Session, opts: SessionOpts, restored?: Restored) => new CodexSession(server, engine, session, opts, restored?.history as Json[] | undefined, changed, records),
+    open: (session: Session, opts: SessionOpts, restored?: Restored) => new CodexSession(server, engine, session, opts, restored?.history as Json[] | undefined, changed, records, login),
   };
   return engine;
 };

@@ -3,6 +3,7 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { CODEX_MIN, type CodexStatus } from "@claude-ui/protocol";
+import { createCodexRedact, type CodexRedact } from "./codex-redact.ts";
 import { invocation, lookup, olderThan, parseVersion } from "./opencode-server.ts";
 
 export type CodexErrorCode = "codex_missing" | "codex_old" | "codex_failed";
@@ -20,6 +21,8 @@ const TIMEOUT_MS = 20_000;
 /** A stop: end of stdin, then SIGTERM after this, then SIGKILL after this again. */
 const KILL_AFTER_MS = 2000;
 const STDERR_KEPT = 2048;
+/** The longest line of stderr that is kept. */
+const STDERR_LINE = 64 * 1024;
 const INSTALL = `"npm install -g @openai/codex"`;
 
 export type CodexServerOptions = {
@@ -54,6 +57,12 @@ export type CodexServer = {
   /** Starts the process when needed. Rejects with CodexError. */
   request<T>(method: string, params: unknown): Promise<T>;
   running(): boolean;
+  /** A notification that belongs to no thread. The returned function ends it. */
+  onGlobal(method: string, cb: (params: Json) => void): () => void;
+  /** The process ended or was stopped, once per process. */
+  onEnd(cb: () => void): () => void;
+  /** Every text of Codex that is shown, logged or kept goes through it. */
+  readonly redact: CodexRedact;
   /** Binary and version (`codex --version`), never starts the app-server. */
   check(): Promise<CodexStatus>;
   /** Stops the process and forgets the version and the last error (the path changed). */
@@ -66,7 +75,10 @@ type Proc = {
   child: ChildProcess;
   pending: Map<number, { resolve: (result: unknown) => void; reject: (err: Error) => void }>;
   nextId: number;
+  /** Its last complete lines, redacted when they came: a secret that is known now can be forgotten when the process ends. */
   stderr: string;
+  /** The line that is not complete; undefined: too long, the rest of it is dropped. */
+  stderrLine: string | undefined;
   /** The handshake is done. */
   ready: boolean;
   stopping: boolean;
@@ -77,6 +89,9 @@ type Proc = {
 
 export function createCodexServer(o: CodexServerOptions): CodexServer {
   const timeoutMs = o.timeoutMs ?? TIMEOUT_MS;
+  const redact = createCodexRedact();
+  const globals = new Map<string, Set<(params: Json) => void>>();
+  const enders = new Set<() => void>();
   const env = () => ({ ...process.env, ...o.env });
   let proc: Proc | undefined;
   let starting: Promise<Proc> | undefined;
@@ -150,6 +165,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
       if (id === undefined) {
         learn(method, params);
         const threadId = params.threadId ?? params.thread?.id;
+        if (!threadId) for (const cb of globals.get(method) ?? []) cb(params);
         if (method === "turn/started") adoptByTurn(threadId, params.turn?.rootTurnId);
         const h = owner(threadId);
         if (h) h.notify(method, params, threadId);
@@ -165,7 +181,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
       };
       handled = !!owner(params.threadId)?.ask(method, params, reply, params.threadId, id);
     } catch (err) {
-      console.warn(`codex ${method}: ${(err as Error).message}`);
+      console.warn(`codex ${method}: ${redact.text((err as Error).message)}`);
     }
     if (id !== undefined && !handled) refuse(p, id, method);
   }
@@ -177,6 +193,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     parents.clear();
     orphans.clear();
     for (const h of [...handlers.values()]) h.ended(err);
+    for (const cb of [...enders]) cb();
   }
 
   const stopped = () => new CodexError("codex_failed", "Codex stopped: claude-ui is stopping");
@@ -205,13 +222,13 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     const out = await new Promise<string>((resolve, reject) => {
       const child = execFile(run.file, run.args, { env: env(), timeout: timeoutMs, windowsHide: true, windowsVerbatimArguments: run.verbatim }, (err, stdout, stderr) => {
         probes.delete(child);
-        if (err) reject(new CodexError("codex_failed", `Codex did not start: \`--version\` failed: ${err.message.trim().replace(/\s+/g, " ").slice(0, 300)}`));
+        if (err) reject(new CodexError("codex_failed", `Codex did not start: \`--version\` failed: ${redact.text(err.message).trim().replace(/\s+/g, " ").slice(0, 300)}`));
         else resolve(`${stdout}${stderr}`);
       });
       probes.add(child);
     });
     const parts = parseVersion(out);
-    if (!parts) throw new CodexError("codex_failed", `Codex did not start: \`--version\` printed no version: ${out.trim().slice(0, 200)}`);
+    if (!parts) throw new CodexError("codex_failed", `Codex did not start: \`--version\` printed no version: ${redact.text(out).trim().slice(0, 200)}`);
     const text = parts.join(".");
     if (olderThan(parts, parseVersion(CODEX_MIN)!)) throw new CodexError("codex_old", `Codex ${text} is too old: claude-ui needs ${CODEX_MIN} or newer. Update it with "npm install -g @openai/codex@latest".`);
     return { cmd, version: text };
@@ -252,20 +269,32 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     const waiting = p.pending.get(msg.id as number);
     if (!waiting) return;
     p.pending.delete(msg.id as number);
-    if (msg.error) waiting.reject(new CodexError("codex_failed", `Codex refused the request: ${msg.error.message ?? "no reason"}`));
+    if (msg.error) waiting.reject(new CodexError("codex_failed", `Codex refused the request: ${redact.text(String(msg.error.message ?? "no reason"))}`));
     else waiting.resolve(msg.result);
+  }
+
+  function keepStderr(p: Proc, chunk: string) {
+    const lines = chunk.split("\n");
+    lines.forEach((part, i) => {
+      if (p.stderrLine !== undefined) p.stderrLine += part;
+      if (i < lines.length - 1) {
+        if (p.stderrLine) p.stderr = `${p.stderr}${redact.text(p.stderrLine)}\n`.slice(-STDERR_KEPT);
+        p.stderrLine = "";
+      } else if (p.stderrLine && p.stderrLine.length > STDERR_LINE) p.stderrLine = undefined;
+    });
   }
 
   function launch(cmd: string[]): Proc {
     const run = invocation(cmd[0]!, [...cmd.slice(1), "app-server"]);
     const child = spawn(run.file, run.args, { env: env(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: run.verbatim });
     let done!: () => void;
-    const p: Proc = { child, pending: new Map(), nextId: 0, stderr: "", ready: false, stopping: false, told: false, ended: new Promise<void>((r) => (done = r)) };
+    const p: Proc = { child, pending: new Map(), nextId: 0, stderr: "", stderrLine: "", ready: false, stopping: false, told: false, ended: new Promise<void>((r) => (done = r)) };
     let over = false;
     const end = (why?: string) => {
       if (over) return;
       over = true;
       child.stdin?.destroy();
+      keepStderr(p, "\n");
       const tail = p.stderr.trim().replace(/\s+/g, " ") || why || "no output";
       const err = new CodexError("codex_failed", `${p.ready ? "Codex stopped" : "Codex did not start"}: ${tail}`);
       // The exit of a process a stop or a reset dropped is no failure, nor is one a newer process replaced.
@@ -290,7 +319,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     child.on("error", (err) => end(err.message));
     // EPIPE of a write to a process that just ended.
     child.stdin?.on("error", () => {});
-    child.stderr?.setEncoding("utf8").on("data", (d: string) => (p.stderr = (p.stderr + d).slice(-STDERR_KEPT)));
+    child.stderr?.setEncoding("utf8").on("data", (d: string) => keepStderr(p, d));
     let buffer = "";
     child.stdout?.setEncoding("utf8").on("data", (d: string) => {
       const lines = (buffer + d).split("\n");
@@ -364,6 +393,13 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     adopt: (threadId, parentId) => void (!owner(threadId) && threadId !== parentId && parents.set(threadId, parentId)),
     request: async <T>(method: string, params: unknown) => ask<T>(await ensure(), method, params),
     running: () => !!proc?.ready,
+    onGlobal(method, cb) {
+      const set = globals.get(method) ?? new Set();
+      globals.set(method, set.add(cb));
+      return () => void set.delete(cb);
+    },
+    onEnd: (cb) => (enders.add(cb), () => void enders.delete(cb)),
+    redact,
     async check() {
       const path = o.path() || undefined;
       const at = path && { path };

@@ -26,7 +26,7 @@ export type SessionsTypes = Exclude<DispatchedType, EngineTypes | ProjectTypes |
 
 /** The areas of one connection and the one dispatch over them. */
 export function connectAreas(ctx: DaemonContext, conn: Connection) {
-  const engine = createEngineArea(ctx);
+  const engine = createEngineArea(ctx, conn);
   const settings = createSettingsArea(ctx, conn);
   const git = createGitArea(ctx);
   const worktree = createWorktreeArea(ctx);
