@@ -14,10 +14,16 @@
 // FAKE_CODEX_STEER=late|closed: every `turn/steer` is refused because the turn ended; late: after `turn/completed`, closed: before it. Another value: refused with it as the message.
 // FAKE_CODEX_START_MS: how long each `thread/start` after the first one takes.
 // FAKE_CODEX_EFFORT: the configured `model_reasoning_effort` (default "high"). FAKE_CODEX_INSTRUCTIONS: the configured `developer_instructions`.
+// The account requests follow the schema of Codex 0.179.0; they are not recorded: no login was ever run.
+// FAKE_CODEX_ACCOUNT: the first `account/read` answer as JSON (default: signed out). FAKE_CODEX_PROVIDER: the model provider of new and resumed threads (default "mock").
+// FAKE_CODEX_LOGINS: a JSON list, one entry per `account/login/start`, the last one for all after it: {error} it fails with this text ("{URL}", "{CODE}" and "{KEY}" are
+// filled in), {ms} how long it takes (default 50), {hold: true} it never completes, {early: true} it completes before the answer of the start, {url} the address.
+// FAKE_CODEX_LOGOUT_MS: how long `account/logout` takes. FAKE_CODEX_CONFIG: a JSON object added to the config of `config/read`, or "error": the second read fails (the first one is of the new thread).
+// FAKE_CODEX_STDERR: printed before the exit of FAKE_CODEX_EXIT_ON. FAKE_CODEX_VERSION_ERROR: `--version` prints it on stderr and fails.
 // A server request of a script with `open: true` next to `msg` is not waited for: the lines after it come at once.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 
 const env = process.env;
@@ -26,6 +32,10 @@ const argv = process.argv.slice(2);
 log({ pid: process.pid, argv });
 
 if (argv.includes("--version")) {
+  if (env.FAKE_CODEX_VERSION_ERROR) {
+    console.error(env.FAKE_CODEX_VERSION_ERROR);
+    process.exit(1);
+  }
   console.log(`codex-cli ${env.FAKE_CODEX_VERSION ?? "0.179.0"}`);
   process.exit(0);
 }
@@ -78,7 +88,7 @@ function start(method, id, params) {
   if (!answered?.turn && started) ids.push([started, turnId]);
   turns++;
   let t = db.find((x) => x.id === params.threadId);
-  if (!t && cwds.has(params.threadId)) db.push((t = { id: params.threadId, cwd: cwds.get(params.threadId), preview: params.input?.[0]?.text ?? "", updatedAt: 1, turns: [] }));
+  if (!t && cwds.has(params.threadId)) db.push((t = { id: params.threadId, cwd: cwds.get(params.threadId), preview: params.input?.[0]?.text ?? "", updatedAt: 1, turns: [], ...(env.FAKE_CODEX_PROVIDER && { modelProvider: env.FAKE_CODEX_PROVIDER }) }));
   // A turn without an end reads as interrupted.
   t?.turns.push({ id: turnId, status: "interrupted", error: null, completedAt: null, items: params.input ? [{ type: "userMessage", id: v7(), clientId: params.clientUserMessageId, content: params.input }] : [] });
   writeDb();
@@ -246,13 +256,55 @@ function playedBy({ id, method, params, result }) {
   }
   return false;
 }
+/** The account of `account/read`, and the running sign-in. */
+let account = env.FAKE_CODEX_ACCOUNT ? JSON.parse(env.FAKE_CODEX_ACCOUNT) : { account: null, requiresOpenaiAuth: true };
+const logins = env.FAKE_CODEX_LOGINS ? JSON.parse(env.FAKE_CODEX_LOGINS) : [{}];
+let login;
+const signIn = (next) => {
+  account = { account: next, requiresOpenaiAuth: true };
+  send({ method: "account/updated", params: { authMode: next?.type ?? null, planType: next?.planType ?? null, reason: null } });
+};
+/** True when it was an account request. */
+function accountRequest({ id, method, params }) {
+  if (method === "account/read") return send({ id, result: account }), true;
+  if (method === "account/logout") return setTimeout(() => (send({ id, result: {} }), signIn(null)), Number(env.FAKE_CODEX_LOGOUT_MS ?? 0)), true;
+  if (method === "account/login/cancel") {
+    const found = login?.loginId === params.loginId;
+    if (found) (clearTimeout(login.timer), (login = undefined));
+    send({ id, result: { status: found ? "canceled" : "notFound" } });
+    if (found) send({ method: "account/login/completed", params: { loginId: params.loginId, success: false, error: "Login was cancelled" } });
+    return true;
+  }
+  if (method !== "account/login/start") return false;
+  const plan = logins.length > 1 ? logins.shift() : logins[0];
+  if (params.type === "apiKey") {
+    if (plan.error) return send({ id, error: { code: -32600, message: plan.error.replaceAll("{KEY}", params.apiKey) } }), true;
+    send({ id, result: { type: "apiKey" } });
+    signIn({ type: "apiKey" });
+    return true;
+  }
+  const loginId = randomUUID();
+  const code = env.FAKE_CODEX_CODE ?? "ABCD-1234";
+  const url = plan.url ?? (params.type === "chatgpt" ? `https://auth.example.com/authorize?state=${env.FAKE_CODEX_STATE ?? "fake-state"}` : "https://auth.example.com/device");
+  const complete = () => {
+    login = undefined;
+    const error = plan.error?.replaceAll("{URL}", url).replaceAll("{CODE}", code) ?? null;
+    send({ method: "account/login/completed", params: { loginId, success: !error, error } });
+    if (!error) signIn({ type: "chatgpt", email: "alice@example.com", planType: "plus", workspaceName: null });
+  };
+  if (plan.early) complete();
+  send({ id, result: params.type === "chatgpt" ? { type: "chatgpt", loginId, authUrl: url } : { type: "chatgptDeviceCode", loginId, verificationUrl: url, userCode: code } });
+  if (!plan.early) login = { loginId, timer: plan.hold ? undefined : setTimeout(complete, plan.ms ?? 50) };
+  return true;
+}
 let ready = false;
+let configs = 0;
 createInterface({ input: process.stdin }).on("line", (line) => {
   const msg = JSON.parse(line);
   log({ pid: process.pid, msg });
   const { id, method, params } = msg;
   if (method && method === env.FAKE_CODEX_EXIT_ON) {
-    process.stderr.write("fake codex: broken config\n", () => process.exit(1));
+    process.stderr.write(env.FAKE_CODEX_STDERR ?? "fake codex: broken config\n", () => process.exit(1));
     return;
   }
   if (method && method === env.FAKE_CODEX_HANG_ON) return;
@@ -263,8 +315,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return send({ id, result: resultOf(method) });
   }
   if (!ready) return send({ id, error: { code: -32600, message: "Not initialized" } });
+  if (accountRequest(msg)) return;
   if (method === "thread/start") {
-    const result = resultOf(method);
+    const result = { ...resultOf(method), ...(env.FAKE_CODEX_PROVIDER && { modelProvider: env.FAKE_CODEX_PROVIDER }) };
     const threadId = v7();
     cwd = params.cwd;
     cwds.set(threadId, cwd);
@@ -311,10 +364,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     released.delete(params.threadId);
     cwd = params.cwd;
     cwds.set(params.threadId, cwd);
-    const answer = { id, result: { thread: { id: params.threadId } } };
+    const answer = { id, result: { thread: { id: params.threadId }, modelProvider: env.FAKE_CODEX_PROVIDER ?? "mock" } };
     return env.FAKE_CODEX_RESUME_MS ? void setTimeout(send, Number(env.FAKE_CODEX_RESUME_MS), answer) : send(answer);
   }
-  if (method === "config/read") return send({ id, result: { config: { model: "mock-model", model_reasoning_effort: env.FAKE_CODEX_EFFORT ?? "high", developer_instructions: env.FAKE_CODEX_INSTRUCTIONS ?? null }, origins: {} } });
+  if (method === "config/read" && env.FAKE_CODEX_CONFIG === "error" && ++configs === 2) return send({ id, error: { code: -32600, message: "no config" } });
+  if (method === "config/read") return send({ id, result: { config: { model: "mock-model", model_reasoning_effort: env.FAKE_CODEX_EFFORT ?? "high", developer_instructions: env.FAKE_CODEX_INSTRUCTIONS ?? null, ...(env.FAKE_CODEX_CONFIG?.startsWith("{") && JSON.parse(env.FAKE_CODEX_CONFIG)) }, origins: {} } });
   if (method === "model/list") {
     const row = (model, efforts, extra) => ({ id: model, model, displayName: model, description: "No real model.", hidden: false, isDefault: false, supportedReasoningEfforts: efforts.map((reasoningEffort) => ({ reasoningEffort, description: reasoningEffort })), defaultReasoningEffort: "medium", inputModalities: ["text", "image"], ...extra });
     return send({ id, result: { data: [row("mock-model", ["low", "medium", "high", "ultra"], { isDefault: true }), row("mock-code", ["low"]), row("mock-hidden", [], { hidden: true })], nextCursor: null } });

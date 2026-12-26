@@ -97,7 +97,7 @@
             <XIcon aria-hidden="true" />
           </button>
           {#if item.error}
-            <p role="alert" class="basis-full px-2 pb-1 text-destructive text-xs">{t("session.queue.notRun", { error: item.error })}</p>
+            <p role="alert" class="basis-full px-2 pb-1 text-destructive text-xs">{t(item.bash ? "session.queue.notRun" : "session.queue.notSent", { error: item.error })}</p>
           {/if}
         </li>
       {/each}

@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { WORKER_ENGINES } from "@claude-ui/protocol";
 import { boot, script, THREAD, toolCall, until, type Line } from "./codex-boot.ts";
 
@@ -440,6 +440,55 @@ describe("a Codex worker", () => {
     expect(d.sent("thread/start").length).toBeGreaterThan(1);
     expect(d.sent("thread/delete").length).toBe(d.sent("thread/start").length - 1);
     expect(started).toBeGreaterThan(2);
+  });
+
+  const signIn = async (d: Daemon) => {
+    const { loginId } = (await d.request({ type: "codex.login", method: "device" })).result;
+    await until(() => d.inbox.some((m: any) => m.type === "codex.account" && m.login?.id === loginId && m.login.ok));
+  };
+  const OPENAI = { FAKE_CODEX_PROVIDER: "openai" };
+  const LOGIN = "Codex is not signed in. Sign in in Settings › Engines › Codex.";
+
+  it("says at once that Codex is signed out, for its first prompt and the next ones; after the sign-in it takes a prompt", { tags: ["regression"] }, async () => {
+    const d = await start({ orchestration: { workerCap: 1 }, env: OPENAI, script: [say("done")] });
+    const c = await claude(d);
+    expect((await c.start()).error).toBe(`Worker w1 was created but its first prompt failed: ${LOGIN}`);
+    // It holds no place under the cap and waits for nothing.
+    expect(await c.list()).toMatchObject({ state: "idle", live: false });
+    expect(await c.call("worker_send", { name: "w1", text: "go" })).toEqual({ error: `Not sent to w1: ${LOGIN}` });
+    expect(d.sent("turn/start")).toEqual([]);
+    await signIn(d);
+    expect(await c.call("worker_send", { name: "w1", text: "the task" })).toMatchObject({ delivered: "new turn" });
+    expect(await c.event()).toMatchObject({ type: "turn_end", result: "done" });
+    expect(d.sent("turn/start").map((p) => p.input[0].text)).toEqual(["the task"]);
+  });
+
+  it("a Codex coordinator that was signed out gets one notice for all it missed after the sign-in", { tags: ["regression"] }, async () => {
+    const wait = (n: number) => script(toolCall("orchestration", "worker_wait", { timeoutMs: 0 }, `c${n}`));
+    const FAKE_CODEX_ACCOUNT = JSON.stringify({ account: { type: "apiKey" }, requiresOpenaiAuth: true });
+    const d = await start({ env: { ...OPENAI, FAKE_CODEX_ACCOUNT }, script: [1, 2, 3, 4, 5, 6].map(wait) });
+    const id = await d.session("auto");
+    await d.prompt(id);
+    await d.idle(id);
+    const c = tools(d, id);
+    const ids: string[] = [];
+    for (const name of ["w1", "w2"]) ids.push((await c.start({ name, engine: "claude" })).sessionId);
+    const read = () => d.answers().flatMap((a) => JSON.parse(a.contentItems[0].text).events.map((e: { name: string }) => e.name)).sort();
+    await until(() => read().length === 2 && d.state(id) === "idle");
+    await d.request({ type: "codex.logout" });
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const w of ids) {
+      await d.request({ type: "session.subscribe", sessionId: w, sinceSeq: 0 });
+      await d.prompt(w, "again");
+    }
+    await until(() => warned.mock.calls.filter(([m]) => String(m).includes(LOGIN)).length === 2);
+    warned.mockRestore();
+    const before = d.sent("turn/start").length;
+    await signIn(d);
+    await until(() => read().length === 4 && d.state(id) === "idle");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(read()).toEqual(["w1", "w1", "w2", "w2"]);
+    expect([...d.sent("turn/start").slice(before), ...d.sent("turn/steer")].map((p) => p.input[0].text)).toEqual([expect.stringContaining("Call worker_wait")]);
   });
 
   it("does not exist while Codex is off: the tool is as before and says why", { tags: ["contract"] }, async () => {

@@ -22,6 +22,6 @@ describe("defaultDraftCwd (generic New session never starts in the Assistant fol
 });
 
 it("a Codex start error is an engine start error", () => {
-  for (const code of ["codex_missing", "codex_old", "codex_failed"]) expect(isEngineStartError(code)).toBe(true);
+  for (const code of ["codex_missing", "codex_old", "codex_failed", "codex_signed_out"]) expect(isEngineStartError(code)).toBe(true);
   expect(isEngineStartError("other")).toBe(false);
 });

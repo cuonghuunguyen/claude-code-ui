@@ -5,6 +5,7 @@ import { BackgroundRunningError, gap, type Engine, type EngineSession, type Repl
 import { DeniedRetryError } from "./denied-retry.ts";
 import { clearSession, LOCAL_COMMANDS } from "./opencode-engine.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
+import type { SessionLogin } from "./codex-account.ts";
 import type { CodexServer, ThreadHandler } from "./codex-server.ts";
 import { CODEX_MODES, isStricter, policyOf, START_POLICY, THREAD_CONFIG, verdictOf } from "./codex-modes.ts";
 import { CodexMapper, commandText, hunksOf } from "./codex-parts.ts";
@@ -24,7 +25,7 @@ export const CODEX_SUPPORT: SupportTable = {
   fileRewind: { gap: "Codex's revert changes the conversation only; it does not restore files." },
   agents: { gap: "Codex has no primary agents to run a session as." },
   account: { gap: "Codex has one login per CODEX_HOME; there is no account switch." },
-  providers: { gap: "Codex signs in through its own account; claude-ui offers no provider sign-in for it." },
+  providers: { gap: "Codex signs in with one account in Settings › Engines; there is no provider list." },
   quickCompact: { gap: "Codex stores no message without a turn: a digest would not show in the session. Use /compact." },
   quickCompactInPlace: { gap: "Codex's revert deletes the history; claude-ui does not do that for a compact." },
   quickCompactKeepsTasks: { gap: "thread/revert restarts the thread and ends its background commands." },
@@ -37,6 +38,8 @@ export const codexModes = (o: { allowBypass?: boolean }) => permissionModesFor({
 
 /** Run by the daemon, only when typed alone. */
 export const CODEX_COMMANDS: SlashCommand[] = LOCAL_COMMANDS.filter((c) => c.name === "compact" || c.name === "clear").map(({ aliases: _, ...c }) => c);
+/** The command that a prompt is; with an image it is a message. */
+const commandOf = (text: string, images: string[]) => (images.length ? undefined : /^\/(compact|clear|new|reset)$/.exec(text.trim())?.[1]);
 const BUSY = "Stop the turn first";
 const STRICTER_NOTICE = "Permission mode changed: it applies from the next turn. A message you send now waits for that turn. Stop the turn to apply it now.";
 const WIDER_NOTICE = "Permission mode changed: it applies from the next turn. A message you send now joins the running turn, with its mode.";
@@ -248,6 +251,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     private readonly turns?: Json[],
     private readonly changed?: ThreadChange,
     private readonly records?: ChildRecords,
+    private readonly login?: SessionLogin,
   ) {
     this.loaded = !turns;
     this.model = opts.model ?? "default";
@@ -269,17 +273,26 @@ class CodexSession implements EngineSession, ThreadHandler {
   }
 
   private emitAll(parts: Part[]) {
-    for (const p of parts) this.session.emit(p);
+    for (const p of parts) p.type === "notice" ? this.notice(p.id, p.text) : this.session.emit(p);
   }
 
   private notice(id: string, text: string) {
-    this.session.emit({ type: "notice", id, level: "warning", text });
+    this.session.emit({ type: "notice", id, level: "warning", text: this.login?.redact(text) ?? text });
+  }
+
+  private failure(error: Json | undefined): string {
+    return this.login?.failure(this.id, error) ?? error?.message ?? "The turn failed.";
+  }
+
+  /** The parts of stored turns. The error of a failed one is told as at its end. */
+  private history(turns: Json[]) {
+    return this.mapper.history(turns.map((t) => (t.status === "failed" ? { ...t, error: { ...t.error, message: this.failure(t.error) } } : t)));
   }
 
   begin() {
     this.detach = this.server.attach(this.id, this);
     this.session.emit({ type: "commands", id: "commands", commands: CODEX_COMMANDS });
-    this.emitAll(this.mapper.history(this.turns ?? []));
+    this.emitAll(this.history(this.turns ?? []));
   }
 
   settings = (): SessionSettings => ({ model: this.model, permissionMode: this.mode, effort: this.effort });
@@ -302,7 +315,7 @@ class CodexSession implements EngineSession, ThreadHandler {
 
   /** Runs `/compact`, `/clear`, `/new` and `/reset`; true when nothing goes to Codex as a prompt. */
   private command(text: string, images: string[]): boolean {
-    const name = images.length ? undefined : /^\/(compact|clear|new|reset)$/.exec(text.trim())?.[1];
+    const name = commandOf(text, images);
     if (this.clearing && (!name || name === "compact")) throw new Error("Starting a new session; send again in a moment");
     if (!name) return false;
     const notice = (message: string) => this.notice(`local:${randomUUID()}`, message);
@@ -470,7 +483,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     if (this.loaded) return;
     await this.releasing;
     const ends = this.ends;
-    const resume = () => this.server.request("thread/resume", { threadId: this.id, cwd: this.session.cwd, excludeTurns: true, ...START_POLICY, config: THREAD_CONFIG });
+    const resume = () => this.server.request<Json>("thread/resume", { threadId: this.id, cwd: this.session.cwd, excludeTurns: true, ...START_POLICY, config: THREAD_CONFIG }).then((r) => this.login?.learn(this.id, r?.modelProvider));
     try {
       await resume().catch(async (err: Error) => {
         if (!/is archived/i.test(err.message)) throw err;
@@ -849,7 +862,7 @@ class CodexSession implements EngineSession, ThreadHandler {
   private fail(turn: Turn, error: Json | undefined) {
     if (!error) return;
     if (LIMITS.has(error.codexErrorInfo)) turn.limit = true;
-    this.notice(`error:${turn.id}`, error.message ?? "The turn failed.");
+    this.notice(`error:${turn.id}`, this.failure(error));
   }
 
   private usage(p: Json) {
@@ -1229,7 +1242,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     const turns = await readTurns(this.server, this.id);
     if (this.settleCut(turns)) throw new Error("Codex did the last rewind after all; the session shows it now.");
     const changed = !this.turn && this.mapper.unseen(turns).length > 0;
-    if (changed) this.emitAll(this.mapper.history(turns));
+    if (changed) this.emitAll(this.history(turns));
     const at = turns.findIndex((turn) => promptsOf(turn).includes(id));
     if (at < 0) throw new Error("Codex never read this message; there is nothing to rewind to.");
     if (promptsOf(turns[at]!)[0] !== id) throw new Error("This message joined a running turn. Codex rewinds whole turns: rewind to the prompt that started it.");
@@ -1334,7 +1347,13 @@ class CodexSession implements EngineSession, ThreadHandler {
     const turns = await readTurns(this.server, this.id).catch(() => undefined);
     if (!turns || this.turn || this.rewinding) return;
     this.settleCut(turns);
-    if (!this.loaded) this.emitAll(this.mapper.history(turns));
+    if (!this.loaded) this.emitAll(this.history(turns));
+  };
+
+  ready = async (text: string, images: string[]) => {
+    // A new session needs no login; a compaction is a turn.
+    const name = commandOf(text, images);
+    if (!this.turn && (!name || name === "compact")) await this.login?.check(this.id, this.session.cwd);
   };
 
   close = async () => {
@@ -1400,13 +1419,13 @@ class CodexSession implements EngineSession, ThreadHandler {
 /** `createHeir` is set by the catalogue. */
 export type CodexEngine = Engine & { /** `settings` is read when the new thread is there. */ createHeir?: (cwd: string, settings: () => SessionSettings) => Promise<Session | undefined> };
 
-export const createCodexEngine = (server: CodexServer, changed?: ThreadChange, records?: ChildRecords): CodexEngine => {
+export const createCodexEngine = (server: CodexServer, changed?: ThreadChange, records?: ChildRecords, login?: SessionLogin): CodexEngine => {
   const engine: CodexEngine = {
     name: "codex",
     support: CODEX_SUPPORT,
     capabilities: CODEX_CAPABILITIES,
     permissionModes: codexModes,
-    open: (session: Session, opts: SessionOpts, restored?: Restored) => new CodexSession(server, engine, session, opts, restored?.history as Json[] | undefined, changed, records),
+    open: (session: Session, opts: SessionOpts, restored?: Restored) => new CodexSession(server, engine, session, opts, restored?.history as Json[] | undefined, changed, records, login),
   };
   return engine;
 };

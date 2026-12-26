@@ -132,6 +132,7 @@ export default {
   "session.queue.deleteLabel": "Delete: {label}",
   "session.queue.delete": "Delete",
   "session.queue.notRun": "Not run: {error}",
+  "session.queue.notSent": "Not sent: {error}",
   // todo-dock.tsx
   "session.todo.completed": "Completed",
   "session.todo.inProgress": "In progress",

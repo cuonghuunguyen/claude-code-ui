@@ -9,7 +9,7 @@
   // never reach the daemon. Eleven groups under four headings; rarely changed rows sit in a collapsed Advanced block.
   // A later setting is one more row in SECTIONS or a section component; a later section joins a group in `groups`.
   import { untrack } from "svelte";
-  import { DEFAULT_COMMIT_INSTRUCTION, LOCAL_SIDE, type ClaudeAccountInfo, type DockerState, type Engine, type Settings, type SettingsPatch, type SettingsResult, type SideInfo, type UpdateCheckResult } from "@claude-ui/protocol";
+  import { DEFAULT_COMMIT_INSTRUCTION, LOCAL_SIDE, type ClaudeAccountInfo, type CodexAccountResult, type DockerState, type Engine, type Settings, type SettingsPatch, type SettingsResult, type SideInfo, type UpdateCheckResult } from "@claude-ui/protocol";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import FolderCogIcon from "@lucide/svelte/icons/folder-cog";
   import type { Request } from "@web/client.ts";
@@ -73,6 +73,8 @@
     onProvidersChanged?: (engine: Engine) => void;
     /** The daemon has the Codex engine (an `engines` row): its Settings section shows. */
     codexOffered?: boolean;
+    /** The last push about the login of Codex. */
+    codexAccount?: CodexAccountResult;
     onRestartGuide?: () => void;
     /** Opens the Project settings dialog of `project` (the Settings dialog closes). */
     onProjectSettings?: () => void;
@@ -86,7 +88,7 @@
     /** The project shown: its own commit message instruction gets a row in Settings › Files & Git. */
     project?: { cwd: string; name: string; /** Side id of the Project; absent = `local`. */ side?: string };
   };
-  let { open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onProvidersChanged, codexOffered = false, onLogin, onRestartGuide, onProjectSettings, push, sides, docker: _docker, update, onCheckUpdate, project }: Props = $props();
+  let { open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onProvidersChanged, codexOffered = false, codexAccount, onLogin, onRestartGuide, onProjectSettings, push, sides, docker: _docker, update, onCheckUpdate, project }: Props = $props();
 
   let settings = $state.raw<Settings>();
   let error = $state<string>();
@@ -104,10 +106,13 @@
   const overriddenIn = $derived(overriddenRows(overrides));
   const openProject = $derived(project ? onProjectSettings : undefined);
 
+  // The parent passes all properties as one object: a change of any of them runs an effect that reads one. These two only follow their own value.
+  const isOpen = $derived(open);
+  const changes = $derived(changed);
   $effect(() => {
-    void changed;
+    void changes;
     // A refetch (the own save's settings_changed included) keeps the drafts: a field still being edited is not overwritten.
-    if (!open) return void (draft = {});
+    if (!isOpen) return void (draft = {});
     let live = true;
     untrack(() => request<SettingsResult>({ type: "settings.get" })).then(
       (r) => {
@@ -145,11 +150,11 @@
 
   let pick = $state(loadGroup());
   // Every way of opening Settings shows the stored group (one set while it was closed included).
-  $effect(() => void (open && (pick = loadGroup())));
+  $effect(() => void (isOpen && (pick = loadGroup())));
   // Below md: false shows the list of groups, true the settings of the selected group.
   let drilled = $state(false);
   $effect(() => {
-    if (!open) return;
+    if (!isOpen) return;
     drilled = takeLandOnGroup();
   });
   const tabRefs = new Map<string, HTMLButtonElement>();
@@ -415,7 +420,7 @@
           <!-- An older daemon has no Auto mode options: no block. -->
           {#if settings.opencode?.autoUnsure !== undefined}{@render daemonSection(SECTIONS.openCodeAutoMode)}{/if}
           <!-- Only a daemon with the experimental Codex engine. -->
-          {#if codexOffered && settings.codex}<CodexSection codex={settings.codex} {saving} {save} {request} />{/if}
+          {#if codexOffered && settings.codex}<CodexSection codex={settings.codex} account={codexAccount} {saving} {save} {request} />{/if}
         {:else}
           {@render loading()}
         {/if}

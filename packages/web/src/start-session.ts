@@ -16,7 +16,20 @@ export type FirstSendState = { current?: SessionInfo; once?: string; cwd?: strin
  * Rejects when it was not taken; `created` then keeps the session for the retry.
  * Every request has the first-send timeout. One `once` key per message and folder: a retry after a lost reply is not run twice.
  */
-export async function startSession(
+export async function startSession(...args: Parameters<typeof start>): Promise<SessionInfo> {
+  const [, created, cwd] = args;
+  const kept = created.current?.cwd === cwd;
+  try {
+    return await start(...args);
+  } catch (e) {
+    // The daemon restarted: an Engine keeps no session without a turn, so the one of the failed send is gone. Nothing was sent.
+    if (!kept || (e as { code?: string }).code !== "unknown_session") throw e;
+    created.current = undefined;
+    return start(...args);
+  }
+}
+
+async function start(
   request: Client["request"],
   created: FirstSendState,
   cwd: string,

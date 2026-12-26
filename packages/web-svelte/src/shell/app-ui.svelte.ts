@@ -76,7 +76,7 @@ export function createUi(_app: App): UiSlice {
     copyText(text, what) {
       const fail = () => setToast(copyFailText(text));
       if (!text || !navigator.clipboard) return fail();
-      navigator.clipboard.writeText(text).then(() => setToast(t(what === "session ID" ? "app.main.copiedSessionId" : what === "cwd path" ? "app.main.copiedCwd" : what === "transcript" ? "app.main.copiedTranscript" : what === "path" ? "app.main.copiedPath" : "app.main.copiedRelativePath")), fail);
+      navigator.clipboard.writeText(text).then(() => setToast(t(what === "session ID" ? "app.main.copiedSessionId" : what === "cwd path" ? "app.main.copiedCwd" : what === "transcript" ? "app.main.copiedTranscript" : what === "message" ? "app.main.copiedMessage" : what === "path" ? "app.main.copiedPath" : "app.main.copiedRelativePath")), fail);
     },
     wide: (px) => window.matchMedia(`(min-width: ${px}px)`).matches,
   };

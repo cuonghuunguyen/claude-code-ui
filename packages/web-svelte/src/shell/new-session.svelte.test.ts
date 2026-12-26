@@ -112,6 +112,20 @@ it("a first prompt that fails after session.create rejects (the draft stays); th
   expect(created.current).toBeUndefined();
 });
 
+it("startSession makes a new session when the daemon no longer knows the one of the failed send", { tags: ["regression"] }, async () => {
+  const info = { cwd: "/p/a", model: "default", permissionMode: "default", effort: "default" };
+  const sent: string[] = [];
+  const request = vi.fn(async (msg: { type: string }) => {
+    sent.push(msg.type);
+    if (msg.type === "session.prompt") throw Object.assign(new Error("session not found"), { code: "unknown_session" });
+    return { session: { ...info, id: "s2" }, first: { taken: true } };
+  });
+  const created = { current: { ...info, id: "s1" } };
+  const s = await startSession(request as never, created as never, "/p/a", { model: "default", mode: "default", effort: "default" }, { text: "hello", images: [] });
+  expect(sent).toEqual(["session.prompt", "session.create"]);
+  expect(s.id).toBe("s2");
+});
+
 it("startSession sends every first-send request with the first-send timeout", async () => {
   const seen: { type: string; timeoutMs?: number }[] = [];
   const request = vi.fn(async (msg: { type: string }, o?: { timeoutMs?: number }) => (seen.push({ type: msg.type, timeoutMs: o?.timeoutMs }), { session: { id: "s1", cwd: "/p/a", model: "default", permissionMode: "default", effort: "default" } }));

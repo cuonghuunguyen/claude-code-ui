@@ -67,6 +67,21 @@ describe("connect", () => {
     c.close();
   });
 
+  it("codex.account reaches onCodexAccount and answers no request", async () => {
+    const got: unknown[] = [];
+    const c = connect({ url, token: "t0k", onCodexAccount: (r) => got.push(r) });
+    await until(() => wss.clients.size === 1);
+    for (const s of wss.clients)
+      s.on("message", (d) => {
+        s.send(JSON.stringify({ type: "codex.account", account: { state: "signedOut" }, login: { id: "l1", ok: false, error: "expired" } }));
+        s.send(JSON.stringify({ type: "reply", reqId: JSON.parse(String(d)).reqId, result: { account: { state: "stopped" } } }));
+      });
+    expect(await c.request({ type: "codex.account" })).toEqual({ account: { state: "stopped" } });
+    expect(got).toEqual([{ account: { state: "signedOut" }, login: { id: "l1", ok: false, error: "expired" } }]);
+    c.close();
+    await until(() => wss.clients.size === 0);
+  });
+
   it("onOpen waits for daemon_hello and gets it, once per connection", async () => {
     const hellos: unknown[] = [];
     const c = connect({ url, token: "t", onEvent: () => {}, onOpen: (h) => hellos.push(h) });
