@@ -3,10 +3,10 @@
 // The switch of Codex (Settings `codex.enabled`, docs/spec.md "Codex engine"): off costs nothing, acts without a restart and deletes nothing.
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createCodexServer } from "../src/codex-server.ts";
 import { WHILE_OFF, type SessionRequest } from "../src/engine-off.ts";
-import { alive, boot, script, until } from "./codex-boot.ts";
+import { alive, boot, script, THREAD, TURN, until, type Line } from "./codex-boot.ts";
 
 type Daemon = Awaited<ReturnType<typeof boot>>;
 const OFF = "Codex is turned off in Settings › Engines.";
@@ -214,4 +214,64 @@ it("the process does not start while Codex is off, whoever asks", { tags: ["cont
   off = false;
   await expect(s.request("x", {})).rejects.toThrow("Codex did not start");
   await s.close();
+});
+
+describe("a turn that Codex starts for the end of a background subagent", { tags: ["user-visible"], timeout: 30_000 }, () => {
+  const KID = "00000000-0000-7000-8000-0000000000c1";
+  const note = (method: string, params: object): Line => ({ notify: true, method, params });
+  const over = (threadId: string, id: string, status = "completed") => note("turn/completed", { threadId, turn: { id, status, items: [], error: null, durationMs: 1 } });
+  /** The turn of the prompt ended and its subagent asks; `report()` answers: the subagent ends, and Codex starts the turn "report" by itself. */
+  async function waiting() {
+    const lines: Line[] = [
+      note("item/completed", { item: { type: "subAgentActivity", id: "spawn", kind: "started", agentThreadId: KID, agentPath: "/root/reader", startedAtMs: 1 } }),
+      note("turn/started", { threadId: KID, turn: { id: "kid", rootTurnId: TURN } }),
+      over(THREAD, TURN),
+      { method: "item/commandExecution/requestApproval", params: { threadId: KID, turnId: "kid", itemId: "c1", command: "/bin/zsh -lc 'touch a'" } },
+      over(KID, "kid"),
+      note("item/started", { item: { type: "subAgentActivity", id: "done", kind: "completed", agentThreadId: KID } }),
+      note("turn/started", { turn: { id: "report", rootTurnId: TURN } }),
+      { client: true, method: "turn/interrupt", params: {} },
+      over(THREAD, "report", "interrupted"),
+    ];
+    const d = await boot({ codex: "switch", ...ON, script: script(lines, { open: true }) });
+    const id = await d.session();
+    await d.prompt(id);
+    const card = await d.card(id);
+    await until(() => d.parts(id).some((p) => p.type === "turn_result"));
+    return { d, id, report: () => d.respond(card, "allow") };
+  }
+
+  it("Codex cannot be turned off until it is over", async () => {
+    const { d, id, report } = await waiting();
+    expect(await flip(d, false)).toMatchObject({ type: "error", code: "codex_busy" });
+    await report();
+    await until(() => d.state(id) === "running");
+    expect(await flip(d, false)).toMatchObject({ type: "error", code: "codex_busy" });
+    await d.request({ type: "session.interrupt", sessionId: id });
+    await until(() => d.state(id) === "idle");
+    expect(d.sent("turn/interrupt").map((p) => p.turnId)).toEqual(["report"]);
+    expect(await flip(d, false)).toMatchObject({ type: "reply" });
+  });
+
+  it("does not run when another daemon turned Codex off meanwhile", async () => {
+    const { d, id, report } = await waiting();
+    // The settings file is shared: this daemon gets no `settings.set`.
+    d.appSettings.set({ codex: { enabled: false } });
+    await report();
+    await until(() => d.sent("turn/interrupt").length === 1);
+    await until(() => d.state(id) === "idle");
+    expect(d.parts(id).filter((p) => p.type === "notice").map((p) => p.text)).toEqual([`Codex started a turn for the result of a subagent. It was stopped: ${OFF} The model reads the result with your next prompt.`]);
+  });
+});
+
+it("another daemon turned Codex off while a turn runs here: Stop still ends it", { tags: ["regression"] }, async () => {
+  const d = await boot({ codex: "switch", ...ON, script: script([], { open: true }) });
+  const id = await d.session();
+  await d.prompt(id);
+  await until(() => d.sent("turn/start").length === 1);
+  d.appSettings.set({ codex: { enabled: false } });
+  await d.request({ type: "session.interrupt", sessionId: id });
+  await until(() => d.state(id) === "idle");
+  expect(d.sent("turn/interrupt")).toHaveLength(1);
+  expect(d.parts(id).filter((p) => p.type === "notice")).toEqual([]);
 });

@@ -1,6 +1,6 @@
 // The Codex Engine (docs/spec.md "Codex engine"): experimental. A session is a thread of the daemon's app-server.
 import { randomUUID } from "node:crypto";
-import { capabilitiesFromSupport, EFFORTS, gapReason, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, permissionModesFor, type Effort, type EffortLevel, type Part, type PermissionMode, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable, type TokenUsage } from "@claude-ui/protocol";
+import { capabilitiesFromSupport, CODEX_OFF, EFFORTS, gapReason, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, permissionModesFor, type Effort, type EffortLevel, type Part, type PermissionMode, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable, type TokenUsage } from "@claude-ui/protocol";
 import { isAside } from "./aside.ts";
 import { BackgroundRunningError, gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { DeniedRetryError } from "./denied-retry.ts";
@@ -52,6 +52,7 @@ const OLD_TURN = "Codex still ran the stopped turn; it was stopped again.";
 const OLD_TURN_NOTICE = `${OLD_TURN} Send the prompt again.`;
 const TURNS_CHANGED = "The turns of this session changed; it shows them now. Check them, then rewind again.";
 const REPORT_NOTICE = "Codex started a turn for the result of a subagent, with a wider permission mode than this session has now. It was stopped. The model reads the result with your next prompt.";
+const OFF_NOTICE = `Codex started a turn for the result of a subagent. It was stopped: ${CODEX_OFF} The model reads the result with your next prompt.`;
 const UNKNOWN_NOTICE = "Codex started a turn for the result of a subagent after this session let go of it, so its permission mode is not known. It was stopped. The model reads the result with your next prompt.";
 const AGAIN_NOTICE = `${OLD_TURN} Try again.`;
 /** A Stop without Codex's `turn/completed` ends the turn here. */
@@ -605,8 +606,9 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.past.set(root, { ...from, later: [...(from?.later ?? []), mode] });
     const own = this.turn;
     const wide = !modes.length || modes.some((m) => isStricter(this.mode, m));
-    if (this.halted || this.rewinding || wide) {
-      if (!this.halted) this.notice(`report:${id}`, modes.length ? REPORT_NOTICE : UNKNOWN_NOTICE);
+    const off = this.server.off();
+    if (this.halted || this.rewinding || wide || off) {
+      if (!this.halted) this.notice(`report:${id}`, off ? OFF_NOTICE : modes.length ? REPORT_NOTICE : UNKNOWN_NOTICE);
       this.past.set(id, { mode, stopped: true, refused: true });
       void this.server.request("turn/interrupt", { threadId: this.id, turnId: id }).catch((err: Error) => NOT_ACTIVE.test(err.message) || this.stopFailed(err));
       // The answer to its request came first: it joined.

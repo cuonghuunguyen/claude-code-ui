@@ -246,6 +246,17 @@ describe("a Fork run of a Codex session", () => {
     expect(d.parts(id).find((p) => p.id === "spawn")).toMatchObject({ status: "stopped", parentId: "f1" });
   });
 
+  it("a subagent that ends in the fork is no work of the session, and Codex starts no turn of the fork for it", async () => {
+    const fork = script([note("item/completed", { item: { type: "subAgentActivity", id: "spawn", kind: "started", agentThreadId: CHILD, agentPath: "/root/reader", startedAtMs: 1 } }), note("turn/started", { threadId: CHILD, turn: { id: "ct", rootTurnId: TURN } }), ended("completed", "ct", CHILD),
+      note("item/started", { item: { type: "subAgentActivity", id: "done", kind: "completed", agentThreadId: CHILD } }), say("Two notes.")]);
+    const { d, id } = await start(fork);
+    await d.idle(id);
+    // A subagent of the session would hold it at work until its result is reported.
+    expect(d.events(id).filter((p) => p.type === "session_state").map((p) => (p.working ? "working" : p.state)).slice(-2)).toEqual(["running", "idle"]);
+    expect(d.sent("thread/start")[0].config).toMatchObject({ "features.wake_on_agent_messages": true });
+    expect(d.sent("thread/fork")[0].config).toMatchObject({ "features.wake_on_agent_messages": false });
+  });
+
   it("a fork whose turn Codex refuses says why and leaves no thread", async () => {
     const { d, id } = await start(script([], { method: "thread/compact/start" }), { call: script(callFork({ success: false })) });
     await d.idle(id);

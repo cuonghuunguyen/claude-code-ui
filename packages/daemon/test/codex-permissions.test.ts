@@ -300,6 +300,7 @@ describe("Codex reports a turn late", () => {
       adopt: () => {},
       up: true,
       running: () => server.up,
+      off: () => false,
       request: (method: string, params: object) =>
         method === "config/read" ? Promise.resolve({ config: { model: "m" } })
         : /\/list$/.test(method) && !(method === "thread/turns/list" && (params as { threadId: string }).threadId === T) ? Promise.resolve({ data: method === "thread/list" && !(params as { archived?: boolean }).archived ? kids : [] }) // no turn of another Codex
