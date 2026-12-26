@@ -83,7 +83,6 @@ export default {
   "sidebar.filter.desc.project": "added project",
   "sidebar.filter.desc.side": "this machine or a connected Side",
   "sidebar.filter.desc.branch": "branch of a worktree",
-  "sidebar.filter.desc.engine": "Claude or OpenCode",
   "sidebar.filter.desc.status": "running, needs attention, archived",
   "sidebar.noFilterMatch": "No session matches the filters.",
   "sidebar.noFilterMatchArchived": "No archived session matches the filters.",

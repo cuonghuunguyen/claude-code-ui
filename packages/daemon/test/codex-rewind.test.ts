@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // @module-tag slow
 // Rewind, /compact and /clear of a Codex session (docs/spec.md "Codex engine"): a real daemon and the fake `codex` binary (fixtures/codex/fake-codex-bin.mjs).
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { boot, script, THREAD, TURN, until } from "./codex-boot.ts";
@@ -28,6 +28,30 @@ async function run(d: Daemon, id: string, ...texts: string[]) {
 }
 const preview = (d: Daemon, id: string, userMessageId: string) => d.request({ type: "session.rewindPreview", sessionId: id, userMessageId });
 const rewind = (d: Daemon, id: string, userMessageId: string, mode = "conversation") => d.request({ type: "session.rewind", sessionId: id, userMessageId, mode });
+/** `d` ends, a new daemon opens the session. */
+async function restart(d: Daemon, id: string, o: Parameters<typeof boot>[0] = {}) {
+  d.close();
+  const next = await boot({ root: d.root, ...o });
+  await next.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
+  return next;
+}
+/** The threads that Codex stores, changed as another Codex does it. */
+const stored = (d: Daemon, change: (threads: any[]) => void) => {
+  const threads = JSON.parse(readFileSync(join(d.root, "threads.json"), "utf8"));
+  change(threads);
+  writeFileSync(join(d.root, "threads.json"), JSON.stringify(threads));
+};
+const cliTurn = (n: number) => ({ id: `cli-${n}`, status: "completed", completedAt: 1, items: [{ type: "userMessage", id: `cli-ask-${n}`, clientId: null, content: [{ type: "text", text: `ask ${n}` }] }, { type: "agentMessage", id: `cli-answer-${n}`, text: `answer ${n}` }] });
+const saved = (d: Daemon, id: string) => JSON.parse(readFileSync(join(d.root, "sessions.json"), "utf8"))[id];
+/** The prompts on screen. */
+const asked = (d: Daemon, id: string) => {
+  let out: any[] = [];
+  for (const p of d.events(id)) {
+    if (p.type === "rewind") out = out.slice(0, out.findIndex((x) => x.id === p.userMessageId));
+    else if (p.type === "user_text" && !out.some((x) => x.id === p.id)) out.push(p);
+  }
+  return out.map((p) => p.text);
+};
 const notices = (d: Daemon, id: string) => d.parts(id).filter((p) => p.type === "notice").map((p) => p.text as string);
 
 describe("Codex rewind", () => {
@@ -48,6 +72,9 @@ describe("Codex rewind", () => {
     // The first prompt, then a new one.
     expect((await rewind(d, id, first!)).type).toBe("reply");
     expect(used()).toBe(0);
+    // Codex keeps it without a turn.
+    expect((await d.list()).sessions.map((s) => s.id)).toEqual([id]);
+    for (const act of [{ type: "session.rename", title: "Kept" }, { type: "session.archive", archived: true }, { type: "session.archive", archived: false }]) expect((await d.request({ sessionId: id, ...act })).type).toBe("reply");
     await run(d, id, "four");
   });
 
@@ -126,13 +153,71 @@ describe("Codex rewind", () => {
     await run(d, id, "three");
   });
 
-  it("a wide subagent of a cut turn is still deleted before a stricter turn", async () => {
-    const d = await boot({ script: [script([spawned, childTurn, childDone]), "plain"].join(), allowBypass: true });
+  it.each([
+    ["is deleted before a stricter turn", false, [{ threadId: CHILD }]],
+    ["stays when another Codex used it since", true, []],
+  ])("a wide subagent of a cut turn %s, after a restart", async (_name, used, deleted) => {
+    const a = await boot({ script: ["plain", script([spawned, childTurn, childDone])].join(), allowBypass: true });
+    const id = await a.session("bypassPermissions");
+    const [, second] = await run(a, id, "one", "two");
+    expect((await rewind(a, id, second!)).type).toBe("reply");
+    expect(saved(a, id).codexSubagents).toMatchObject({ [CHILD]: { modes: ["bypassPermissions"], turns: ["child-turn"] } });
+    if (used) stored(a, (threads) => threads.find((t) => t.id === CHILD).turns.push(cliTurn(1)));
+    const d = await restart(a, id, { script: "plain", allowBypass: true });
+    await d.request({ type: "session.setPermissionMode", sessionId: id, mode: "default" });
+    const n = turns(d, id);
+    await d.prompt(id, "three");
+    await until(() => turns(d, id) > n && d.state(id) === "idle");
+    expect(d.sent("thread/delete")).toEqual(deleted);
+    expect(!!saved(d, id).codexSubagents?.[CHILD]).toBe(used);
+  });
+
+  it("a wide subagent of a cut turn is deleted by a stricter mode, without a restart", async () => {
+    const d = await boot({ script: script([spawned, childTurn, childDone]), allowBypass: true });
     const id = await d.session("bypassPermissions");
     const [prompt] = await run(d, id, "one");
     expect((await rewind(d, id, prompt!)).type).toBe("reply");
     await d.request({ type: "session.setPermissionMode", sessionId: id, mode: "default" });
     expect(d.sent("thread/delete")).toEqual([{ threadId: CHILD }]);
+  });
+
+  it("cuts after a restart too; a subagent of the cut turn that is reported later is interrupted", async () => {
+    const a = await boot({ script: "plain,plain", allowBypass: true });
+    // In this mode nothing is stopped for its rights.
+    const id = await a.session("bypassPermissions");
+    const [, second] = await run(a, id, "one", "two");
+    const cut = a.parts(id).filter((p) => p.type === "turn_result")[1].id.replace("turn:", "");
+    const late = script([note("turn/started", { threadId: CHILD, turn: { id: "child-turn", rootTurnId: cut } })]);
+    const d = await restart(a, id, { script: late, allowBypass: true });
+    await until(() => asked(d, id).length === 2);
+    expect((await preview(d, id, second!)).type).toBe("reply");
+    expect((await rewind(d, id, second!)).type).toBe("reply");
+    expect(d.sent("thread/revert")).toEqual([{ threadId: id, beforeTurnId: cut }]);
+    expect(asked(d, id)).toEqual(["one"]);
+    await d.prompt(id, "three");
+    await until(() => d.sent("turn/interrupt").length === 1);
+    expect(d.sent("turn/interrupt")).toEqual([{ threadId: CHILD, turnId: "child-turn" }]);
+    expect(asked(await restart(d, id), id)).toEqual(["one", "three"]);
+  });
+
+  it("turns of the Codex CLI are shown before a rewind can cut them; its own prompts are cut points", async () => {
+    const a = await boot({ script: "plain" });
+    const id = await a.session();
+    await run(a, id, "one");
+    stored(a, ([t]) => t.turns.push(cliTurn(1)));
+    const d = await restart(a, id);
+    await until(() => asked(d, id).length === 2);
+    const refused = { type: "error", message: "The turns of this session changed; it shows them now. Check them, then rewind again." };
+    stored(d, ([t]) => t.turns.push(cliTurn(2)));
+    expect(await preview(d, id, "cli-ask-1")).toMatchObject(refused);
+    expect(asked(d, id)).toEqual(["one", "ask 1", "ask 2"]);
+    expect((await preview(d, id, "cli-ask-1")).type).toBe("reply");
+    stored(d, ([t]) => t.turns.push(cliTurn(3)));
+    expect(await rewind(d, id, "cli-ask-1")).toMatchObject(refused);
+    expect(d.parts(id).some((p) => p.type === "assistant_text" && p.text === "answer 3")).toBe(true);
+    expect(d.sent("thread/revert")).toEqual([]);
+    expect((await rewind(d, id, "cli-ask-1")).type).toBe("reply");
+    expect(asked(d, id)).toEqual(["one"]);
   });
 });
 
@@ -235,5 +320,25 @@ describe("Codex slash commands", () => {
     await until(() => d.sent("turn/start").length === 3);
     const last = d.parts(next).find((p) => p.type === "session_cleared").sessionId;
     expect(d.sent("turn/start")[2]).toMatchObject({ threadId: last, input: [{ text: "queued" }] });
+  });
+
+  it("the session of a /clear keeps the mode, the model and the effort over a restart", async () => {
+    const a = await boot({ script: "plain,plain" });
+    const id = await a.session("acceptEdits");
+    await a.request({ type: "session.setModel", sessionId: id, model: "mock-code" });
+    await a.request({ type: "session.setEffort", sessionId: id, effort: "low" });
+    await run(a, id, "one");
+    await a.prompt(id, "/clear");
+    await until(() => a.parts(id).some((p) => p.type === "session_cleared"));
+    const heir = a.parts(id).find((p) => p.type === "session_cleared").sessionId as string;
+    await a.request({ type: "session.subscribe", sessionId: heir, sinceSeq: 0 });
+    await run(a, heir, "two");
+    const d = await restart(a, heir, { script: "plain" });
+    const row = async () => (await d.list()).sessions.find((s) => s.id === heir);
+    for (let i = 0; i < 100 && !(await row()); i++) await new Promise((r) => setTimeout(r, 50));
+    expect(await row()).toMatchObject({ title: "two", permissionMode: "acceptEdits", model: "mock-code", effort: "low" });
+    await d.prompt(heir, "three");
+    await until(() => d.sent("turn/start").length === 3);
+    expect(d.sent("turn/start")[2]).toMatchObject({ threadId: heir, sandboxPolicy: { type: "workspaceWrite" }, collaborationMode: { settings: { model: "mock-code", reasoning_effort: "low" } } });
   });
 });

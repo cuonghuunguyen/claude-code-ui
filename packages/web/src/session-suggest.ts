@@ -7,9 +7,11 @@ import { baseName } from "./paths.ts";
 import { FILTER_KEYS, STATUS_VALUES, isKey, same, statusLabel, type FilterKey, type FilterTag } from "./session-filters.ts";
 import { projectName } from "./tabs.ts";
 
-const DESC_KEY = { project: "sidebar.filter.desc.project", side: "sidebar.filter.desc.side", branch: "sidebar.filter.desc.branch", engine: "sidebar.filter.desc.engine", status: "sidebar.filter.desc.status" } as const satisfies Record<FilterKey, Key>;
-/** The one-line description of a filter name in the suggestion list. */
-export const filterDesc = (k: FilterKey) => t(DESC_KEY[k]);
+const DESC_KEY = { project: "sidebar.filter.desc.project", side: "sidebar.filter.desc.side", branch: "sidebar.filter.desc.branch", status: "sidebar.filter.desc.status" } as const satisfies Record<Exclude<FilterKey, "engine">, Key>;
+/** The engines this app offers: Codex only when a daemon or a session names it. */
+const offered = (engines?: Engine[]) => ENGINES.filter((e) => e !== "codex" || engines?.includes(e));
+/** The one-line description of a filter name in the suggestion list; for `engine` the names of the offered engines. */
+export const filterDesc = (k: FilterKey, engines?: Engine[]) => (k === "engine" ? offered(engines).map((e) => ENGINE_NAME[e]).join(", ") : t(DESC_KEY[k]));
 
 export type FilterToken = { start: number; stage: "name"; query: string } | { start: number; stage: "value"; key: FilterKey; query: string };
 
@@ -64,7 +66,7 @@ export function filterValues(key: FilterKey, query: string, ctx: ValueContext, t
     key === "project" ? ctx.projects.map((v) => ({ value: v, label: v }))
     : key === "side" ? ctx.sides.map((v) => ({ value: v, label: v }))
     : key === "branch" ? ctx.branches.map((v) => ({ value: v, label: v }))
-    : key === "engine" ? ENGINES.filter((e) => e !== "codex" || ctx.engines?.includes(e)).map((e) => ({ value: e, label: ENGINE_NAME[e] }))
+    : key === "engine" ? offered(ctx.engines).map((e) => ({ value: e, label: ENGINE_NAME[e] }))
     : STATUS_VALUES.map((s) => ({ value: s, label: statusLabel(s) }));
   const free = all.filter((v) => !tags.some((x) => x.key === key && same(x.value, v.value)));
   return narrow(free, query, (v) => [v.label, v.value]);

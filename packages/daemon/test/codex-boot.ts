@@ -31,12 +31,12 @@ export const until = async (cond: () => boolean, ms = 15_000) => {
 const cleanups: (() => void)[] = [];
 afterEach(() => cleanups.splice(0).forEach((c) => c()));
 
-export async function boot(o: { codex?: false; env?: Record<string, string>; transcripts?: string[]; script?: string; allowBypass?: boolean } = {}) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "cx-")));
+export async function boot(o: { codex?: false; env?: Record<string, string>; transcripts?: string[]; script?: string; allowBypass?: boolean; /** The folder of an earlier boot: the daemon after a restart. */ root?: string } = {}) {
+  const root = o.root ?? realpathSync(mkdtempSync(join(tmpdir(), "cx-")));
   const project = join(root, "project");
   const other = join(root, "other");
-  mkdirSync(project);
-  mkdirSync(other);
+  mkdirSync(project, { recursive: true });
+  mkdirSync(other, { recursive: true });
   const projectsDir = join(root, "claude", "projects");
   for (const id of o.transcripts ?? []) {
     const file = transcriptFile(projectsDir, project, id);
@@ -44,7 +44,7 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
     writeFileSync(file, "");
   }
   const logFile = join(root, "fake.log");
-  const env: Record<string, string> = { FAKE_CODEX_LOG: logFile, ...(o.script && { FAKE_CODEX_SCRIPT: o.script }), ...o.env };
+  const env: Record<string, string> = { FAKE_CODEX_LOG: logFile, FAKE_CODEX_DATA: join(root, "threads.json"), ...(o.script && { FAKE_CODEX_SCRIPT: o.script }), ...o.env };
   const appSettings = createSettings();
   /** Claude session ids the daemon asked the SDK about. */
   const asked: string[] = [];
@@ -123,7 +123,7 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
   const respond = (part: { requestId: string }, decision: "allow" | "allow_always" | "deny") => request({ type: "permission.respond", requestId: part.requestId, decision });
   /** The answers the daemon gave to the app-server's requests. */
   const answers = () => log().filter((l) => l.msg && !l.msg.method && l.msg.id !== undefined).map((l) => l.msg!.result ?? l.msg!.error);
-  return { root, project, other, env, asked, appSettings, request, create, list, log, servers, sent, close, parts, events, session, state, prompt, idle, card, respond, answers };
+  return { root, inbox, project, other, env, asked, appSettings, request, create, list, log, servers, sent, close, parts, events, session, state, prompt, idle, card, respond, answers };
 }
 
 export const THREAD = "00000000-0000-7000-8000-000000000001";

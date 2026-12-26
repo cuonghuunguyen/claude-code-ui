@@ -291,11 +291,16 @@ describe("Codex reports a turn late", () => {
   const CHILD = "00000000-0000-7000-8000-0000000000c1";
   function open() {
     let handler!: ThreadHandler;
+    const kids: object[] = [];
     const calls: { method: string; params: any; resolve: (v: unknown) => void; reject: (e: Error) => void }[] = [];
     const server = {
       attach: (_: string, h: never) => ((handler = h), () => {}),
+      adopt: () => {},
       running: () => true,
-      request: (method: string, params: object) => (method === "config/read" ? Promise.resolve({ config: { model: "m" } }) : new Promise((resolve, reject) => void calls.push({ method, params, resolve, reject }))),
+      request: (method: string, params: object) =>
+        method === "config/read" ? Promise.resolve({ config: { model: "m" } })
+        : /\/list$/.test(method) && !(method === "thread/turns/list" && (params as { threadId: string }).threadId === T) ? Promise.resolve({ data: method === "thread/list" && !(params as { archived?: boolean }).archived ? kids : [] }) // no turn of another Codex
+        : new Promise((resolve, reject) => void calls.push({ method, params, resolve, reject })),
     };
     const session = new Session(tmpdir(), { engine: createCodexEngine(server as never), allowBypass: true, permissionMode: "bypassPermissions" }, { id: T });
     const parts: any[] = [];
@@ -303,6 +308,10 @@ describe("Codex reports a turn late", () => {
     const raw = (method: string, p: object, threadId = T) => handler.notify(method, { threadId, ...p }, threadId);
     const notify = (method: string, turnId: string, status?: string) => raw(method, { turn: { id: turnId, status } });
     const child = (rootTurnId: string) => raw("turn/started", { turn: { id: "child-turn", rootTurnId } }, CHILD);
+    const spawn = (turnId: string) => {
+      kids.push({ id: CHILD, parentThreadId: T });
+      raw("item/completed", { turnId, item: { type: "collabAgentToolCall", id: "spawn", tool: "spawnAgent", senderThreadId: T, receiverThreadIds: [CHILD] } });
+    };
     const childAsks = () => handler.ask("item/commandExecution/requestApproval", { threadId: CHILD, itemId: "i", command: "touch x" }, () => {}, CHILD, 7);
     const interrupted = () => calls.filter((c) => c.method === "turn/interrupt").map((c) => c.params.turnId);
     /** Codex answers what it is asked about the child, one request after the other. */
@@ -312,7 +321,7 @@ describe("Codex reports a turn late", () => {
         await vi.advanceTimersByTimeAsync(0);
       }
     };
-    return { session, parts, calls, settleChild, raw, notify, child, childAsks, interrupted, of: (m: string) => calls.filter((c) => c.method === m), notices: () => parts.filter((p) => p.type === "notice").map((p) => p.text), flush: () => vi.advanceTimersByTimeAsync(0) };
+    return { session, parts, calls, settleChild, raw, notify, child, spawn, childAsks, interrupted, of: (m: string) => calls.filter((c) => c.method === m), notices: () => parts.filter((p) => p.type === "notice").map((p) => p.text), flush: () => vi.advanceTimersByTimeAsync(0) };
   }
   type Stub = ReturnType<typeof open>;
   /** Turn `id` runs the prompt. */
@@ -437,6 +446,7 @@ describe("Codex reports a turn late", () => {
     expect(s.interrupted()).toEqual(["late"]);
     expect(s.notices().at(-1)).toBe(STILL);
     // What it spawned has the wide mode of the first prompt.
+    s.spawn("late");
     s.child("late");
     s.notify("turn/completed", "late", "interrupted");
     await s.settleChild();
@@ -480,7 +490,7 @@ describe("Codex reports a turn late", () => {
     if (mode !== "default") s.session.prompt("second");
     await s.flush();
     expect(texts(s)).toEqual(["first", "second"]);
-    s.raw("thread/started", { thread: { id: CHILD, parentThreadId: T } }, CHILD);
+    s.spawn("t1");
     s.child("t1");
     await s.flush();
     expect(s.interrupted()).toContain("child-turn");
