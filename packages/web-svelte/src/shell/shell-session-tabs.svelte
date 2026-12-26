@@ -19,9 +19,11 @@
   // Tabs not on screen mount from a frame after the first view arrived (the cached load draws the shown tab in a task of its own, the others
   // after it); from then on every tab stays mounted as before, so a tab that leaves the screen later keeps its scroll position and draft.
   const offScreen = afterFrame(() => app.ws.strip.some((id) => !!app.ws.viewOf(id)));
+  // The strip, and the hidden tabs of left workspaces (a docked one is its dock's).
+  const mounted = $derived([...app.ws.strip, ...app.ws.kept.filter((id) => !app.ws.tabs.includes(id) && !(app.ws.lg && app.ws.docked[id]))]);
 </script>
 
-{#each app.ws.strip as id (app.ws.tabKeys[id] ?? id)}
+{#each mounted as id (app.ws.tabKeys[id] ?? id)}
   {@const s = id === NEW_TAB ? undefined : app.ws.sessionOf(id)}
   <!-- Just created: shown before its subscribe reply, so the card is never blank. -->
   {@const v = app.ws.viewOf(id)}

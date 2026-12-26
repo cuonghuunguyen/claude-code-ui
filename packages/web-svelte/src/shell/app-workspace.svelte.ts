@@ -8,12 +8,13 @@ import { cancelFlight } from "@web/flight.ts";
 import { areaOf, loadLayout, type PaneId } from "@web/layout.ts";
 import { phaseOf } from "@web/lifecycle.ts";
 import { pendingKey } from "@web/optimistic.ts";
-import { isItem, isStandalone, kindOf, ownerOf, parseRef, pathOf } from "@web/pane-ref.ts";
+import { isItem, isPaneRef, isStandalone, kindOf, ownerOf, parseRef, pathOf } from "@web/pane-ref.ts";
 import { showsSkeleton } from "@web/session-loading.ts";
 import { displayTitle } from "@web/sessions.ts";
 import { isSession } from "@web/split.ts";
 import { partOf } from "@web/store.ts";
 import { FOCUS_TAB, NEW_TAB, runFromHash } from "@web/tabs.ts";
+import { loadSaved, persistFor } from "@web/workspace-tabs.ts";
 import { type WorkspaceEffect, createWorkspaceLayout, loadWorkspace, noPersist, popupWorkspace, stripOf } from "@web/workspace-layout.ts";
 import { shownPrompt } from "@/components/app/config-dialog.svelte";
 import { justFinished as justFinishedRune, rootLifecycle } from "@/lib/runes/lifecycle.svelte";
@@ -39,8 +40,8 @@ export function createWs(app: App): WsSlice {
       newKey: pendingKey,
       perform: (e) => performLayout(e),
     },
-    app.popup ? popupWorkspace(app.popup.aside ? undefined : app.popup.target, lgRune.current) : loadWorkspace(location.hash, lgRune.current),
-    app.popup ? noPersist : undefined,
+    app.popup ? popupWorkspace(app.popup.aside ? undefined : app.popup.target, lgRune.current) : loadWorkspace(location.hash, lgRune.current, loadSaved(app.workspaces.stored)),
+    app.popup ? noPersist : persistFor(() => app.workspaces.stored),
   );
   let lay = $state.raw(store.get());
   const off = store.onChange(() => (lay = store.get()));
@@ -55,6 +56,11 @@ export function createWs(app: App): WsSlice {
 
   let scrollKeys = $state.raw<Record<string, number>>({});
   let refocus: string | undefined;
+  // Session and New session tabs of the workspaces left in this page: their panes stay mounted (hidden), so typed text (a bash command too), a
+  // half-filled answer and the text of a send that fails later survive a switch. Closing the tab ends it.
+  let kept = $state.raw<string[]>([]);
+  const keep = (ids: string[]) => void (kept = [...new Set([...kept, ...ids.filter((id) => !isPaneRef(id))])]);
+  const unkeep = (gone: (id: string) => boolean) => void (kept.some(gone) && (kept = kept.filter((id) => !gone(id))));
 
   const tabs = $derived(lay.tabs);
   const pinned = $derived(lay.pinned);
@@ -121,6 +127,8 @@ export function createWs(app: App): WsSlice {
     // The session shows in a Popup window already: that window comes forward, never a second copy (GH-1243).
     if (isSession(id) && app.popups.isPopped(id)) return void app.popups.focus(id);
     openUi(id);
+    // A session outside the open workspace opens in one that has it.
+    if (id && app.workspaces.reach(id)) return;
     store.dispatch({ type: "open", id, fromUrl: keepHash });
   }
 
@@ -140,7 +148,10 @@ export function createWs(app: App): WsSlice {
     if (isShown && document.activeElement && document.activeElement === shownPrompt()) refocus = to;
     // The layout moves the tab key, pin, place, dock and split slot to `to`; the shown tab opens it.
     if (isShown) openUi(to);
+    // Its key goes to `to`: a hidden pane kept under the old id would take the same key.
+    if (store.get().tabs.includes(from)) unkeep((x) => x === from);
     store.dispatch({ type: "heir", from, to });
+    app.workspaces.edit((m) => m.renameTab(from, to));
   }
 
   /** Opens the subagent view of `id` in the active session tab, or its session view; a history entry each, so browser Back returns. */
@@ -154,7 +165,9 @@ export function createWs(app: App): WsSlice {
   function closeTabs(gone: Set<string>) {
     if (!gone.size) return;
     if (gone.has(ownerOf(hashTab() ?? ""))) openUi(undefined);
+    unkeep((id) => gone.has(ownerOf(id)));
     store.dispatch({ type: "dropOwners", owners: [...gone] });
+    app.workspaces.edit((m) => m.forgetOwners(gone));
   }
 
   /** Closes the tab; the session stays in the sidebar. A live session is followed in the background only (its CLI closes after the idle time), any other is unsubscribed. */
@@ -166,6 +179,7 @@ export function createWs(app: App): WsSlice {
       if (app.panels.editors.get().tabs[pathOf(id)!]?.item) app.panels.editors.discard([pathOf(id)!]);
     }
     const before = store.get().active;
+    unkeep((x) => x === id);
     store.dispatch({ type: "close", id });
     afterOpen(before);
   }
@@ -201,12 +215,16 @@ export function createWs(app: App): WsSlice {
   $effect(() => {
     const onPop = () => {
       const tab = hashTab();
+      const hash = location.hash;
+      const run = runFromHash(hash);
       if (tab) {
         openUi(tab);
         // A link to a session: it opens at the bottom, also when its tab is open and scrolled up (like a notification click).
         bumpScroll(tab);
+        // The switch replaced the hash: a subagent view comes back with it.
+        if (app.workspaces.reach(tab)) history.replaceState(null, "", hash);
       }
-      store.dispatch({ type: "url", tab, run: runFromHash(location.hash) });
+      store.dispatch({ type: "url", tab, run });
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -326,6 +344,11 @@ export function createWs(app: App): WsSlice {
     afterOpen,
     close,
     closeTabs,
+    get kept() {
+      return kept;
+    },
+    keep,
+    unkeep,
     follow,
     openRun,
     sessionOf,

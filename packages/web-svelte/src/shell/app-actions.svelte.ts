@@ -265,7 +265,7 @@ export function createActions(app: App): ActionsSlice {
     openingProject = false;
     await app.conn.refreshList();
     await app.workspaces.join(cwd);
-    app.send.newSession(cwd);
+    app.send.newSession(cwd, true);
   }
 
   /** New project / Clone repository: the folder is a project now; the dialog closes and a new session starts in it, as after Open project. */
@@ -273,7 +273,7 @@ export function createActions(app: App): ActionsSlice {
     openingProject = false;
     await app.conn.refreshList();
     await app.workspaces.join(cwd);
-    app.send.newSession(cwd);
+    app.send.newSession(cwd, true);
   }
   async function createProject({ parent, name, gitInit, side }: { parent: string; name: string; gitInit: boolean; side?: string }) {
     const { cwd } = await client().request<ProjectOpenResult>({ type: "project.create", path: parent, name, gitInit, ...(side && { side }) });

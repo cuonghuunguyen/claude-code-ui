@@ -147,19 +147,19 @@ const SPLIT_KEY = "claude-ui.split";
 let memory: Split | undefined;
 
 // Storage blocked: the split lasts while the page is open.
-export function loadSplit(): Split | undefined {
+export function loadSplit(at = ""): Split | undefined {
   try {
-    return parseSplit(localStorage.getItem(SPLIT_KEY));
+    return parseSplit(localStorage.getItem(SPLIT_KEY + at));
   } catch {
     return memory;
   }
 }
 
-export function saveSplit(s: Split | undefined) {
+export function saveSplit(s: Split | undefined, at = "") {
   memory = s;
   try {
-    if (s) localStorage.setItem(SPLIT_KEY, JSON.stringify(s));
-    else localStorage.removeItem(SPLIT_KEY);
+    if (s) localStorage.setItem(SPLIT_KEY + at, JSON.stringify(s));
+    else localStorage.removeItem(SPLIT_KEY + at);
   } catch {
     // See `memory`.
   }

@@ -144,18 +144,24 @@ describe("Codex slash commands", () => {
     expect(d.sent("turn/start").map((p) => p.input[0].text)).toEqual(["/compact the text of notes.txt", "/clear the folder"]);
   });
 
-  it("/clear moves the queue, the mode and the model to a new session; the old one stays", async () => {
+  it("/clear moves the queue, the mode, the model and the effort to a new session, known like a created one; the old one stays", async () => {
     const d = await boot({ script: ["plain", script([ask]), "plain"].join() });
     const id = await d.session("acceptEdits");
     await d.request({ type: "session.setModel", sessionId: id, model: "mock-code" });
+    await d.request({ type: "session.setEffort", sessionId: id, effort: "low" });
     await run(d, id, "one");
+    // As a created session does, the new one brings its project back.
+    expect((await d.list()).projects).toContain(d.project);
+    await d.request({ type: "project.remove", cwd: d.project });
+    expect((await d.list()).projects).not.toContain(d.project);
     const cleared = d.prompt(id, "/new");
     // Sent while the new session is made: refused, so its text is not lost.
     expect(await d.request({ type: "session.prompt", sessionId: id, text: "too early" })).toMatchObject({ type: "error", message: "Starting a new session; send again in a moment" });
     await cleared;
     const heir = () => d.parts(id).find((p) => p.type === "session_cleared")?.sessionId as string;
     await until(() => !!heir());
-    expect((await d.list()).sessions.map((s) => [s.id, s.permissionMode, s.model])).toEqual(expect.arrayContaining([[id, "acceptEdits", "mock-code"], [heir(), "acceptEdits", "mock-code"]]));
+    expect((await d.list()).sessions.map((s) => [s.id, s.permissionMode, s.model, s.effort])).toEqual(expect.arrayContaining([[id, "acceptEdits", "mock-code", "low"], [heir(), "acceptEdits", "mock-code", "low"]]));
+    expect((await d.list()).projects).toContain(d.project);
     expect(d.sent("thread/start")[1]).toEqual(d.sent("thread/start")[0]);
     expect(d.parts(id).some((p) => p.type === "rewind")).toBe(false);
     // Refused during a turn, with a notice.

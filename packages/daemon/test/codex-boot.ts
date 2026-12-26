@@ -97,7 +97,7 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
   const close = () => (ws.close(), http.close());
   cleanups.push(close);
   const create = (cwd = project) => request({ type: "session.create", cwd, engine: "codex" });
-  const list = async () => (await request({ type: "session.list" })).result as { sessions: any[]; engines: any[] };
+  const list = async () => (await request({ type: "session.list" })).result as { sessions: any[]; engines: any[]; projects: string[] };
   /** The parts of the session's events so far, the last state of each id, in order of first appearance. */
   const parts = (sessionId: string): any[] => {
     const byId = new Map<string, any>();
@@ -128,7 +128,7 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
 
 export const THREAD = "00000000-0000-7000-8000-000000000001";
 export const TURN = "00000000-0000-7000-8000-000000000002";
-type Line = { method: string; params: object; /** A notification: no answer is waited for. */ notify?: true };
+type Line = { method: string; params: object; /** A notification: no answer is waited for. */ notify?: true; /** The turn waits here until the daemon sends `method`. */ client?: true };
 
 /** A script of the fake: a turn that sends `lines` and waits for the answer to each request (of any decision). Thread and turn ids are the recording's placeholders. `open`: the turn does not complete. `method`: the request that starts it. */
 export function script(lines: Line[], o: { open?: true; method?: "thread/compact/start" } = {}): string {
@@ -137,7 +137,7 @@ export function script(lines: Line[], o: { open?: true; method?: "thread/compact
     { from: "client", msg: { id: 900, method: o.method ?? "turn/start", params: { threadId: THREAD, clientUserMessageId: "client-prompt" } } },
     { from: "server", msg: { id: 900, result: { turn: { id: TURN } } } },
     { from: "server", msg: { method: "turn/started", params: { threadId: THREAD, turn: { id: TURN } } } },
-    ...lines.map((l) => ({ from: "server", msg: { ...(!l.notify && { id: id++ }), method: l.method, params: { threadId: THREAD, turnId: TURN, ...l.params } } })),
+    ...lines.map((l) => (l.client ? { from: "client", msg: { id: 900 + ++id, method: l.method, params: l.params } } : { from: "server", msg: { ...(!l.notify && { id: id++ }), method: l.method, params: { threadId: THREAD, turnId: TURN, ...l.params } } })),
     ...(o.open ? [] : [{ from: "server", msg: { method: "turn/completed", params: { threadId: THREAD, turn: { id: TURN, status: "completed", items: [], error: null, durationMs: 1 } } } }]),
   ];
   const file = join(mkdtempSync(join(tmpdir(), "cxs-")), "script.jsonl");

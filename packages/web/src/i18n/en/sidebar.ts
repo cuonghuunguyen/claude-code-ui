@@ -520,9 +520,10 @@ export default {
   "workspace.choose": "Choose projects…",
   "workspace.delete": "Delete workspace",
   "workspace.deleteTitle": "Delete {name}?",
-  "workspace.deleteBody": "Its projects and sessions stay.",
+  "workspace.deleteBody": "Its projects and sessions stay. Its saved tabs are removed.",
   "workspace.errorDeleted": "This workspace was deleted. Close the dialog.",
   "workspace.searched": "Searched only the projects of {name}.",
   "workspace.showAll": "Show all",
+  "workspace.switched": "Switched to {name}",
   "workspace.deletedHere": "{name} was deleted. Showing all projects.",
 } as const;

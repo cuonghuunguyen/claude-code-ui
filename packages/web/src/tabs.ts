@@ -209,18 +209,19 @@ export const projectName = (cwd: string) => (isAssistantCwd(cwd) ? t("assistant.
 
 const KEY = "claude-ui.tabs";
 
-export function loadTabs(): string[] {
+/** `at`: the key suffix of a workspace ("" = All). */
+export function loadTabs(at = ""): string[] {
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
+    const v: unknown = JSON.parse(localStorage.getItem(KEY + at) ?? "[]");
     return Array.isArray(v) ? [...new Set(v.filter((t): t is string => typeof t === "string"))] : [];
   } catch {
     return [];
   }
 }
 
-export function saveTabs(tabs: string[]) {
+export function saveTabs(tabs: string[], at = "") {
   try {
-    localStorage.setItem(KEY, JSON.stringify(tabs));
+    localStorage.setItem(KEY + at, JSON.stringify(tabs));
   } catch {
     // Storage blocked: tabs still work for this page.
   }
@@ -229,18 +230,18 @@ export function saveTabs(tabs: string[]) {
 const PINNED_KEY = "claude-ui.pinned-tabs";
 
 /** Pinned session tabs (GH-359), per browser. */
-export function loadPinned(): string[] {
+export function loadPinned(at = ""): string[] {
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(PINNED_KEY) ?? "[]");
+    const v: unknown = JSON.parse(localStorage.getItem(PINNED_KEY + at) ?? "[]");
     return Array.isArray(v) ? [...new Set(v.filter((t): t is string => typeof t === "string"))] : [];
   } catch {
     return [];
   }
 }
 
-export function savePinned(ids: string[]) {
+export function savePinned(ids: string[], at = "") {
   try {
-    localStorage.setItem(PINNED_KEY, JSON.stringify(ids));
+    localStorage.setItem(PINNED_KEY + at, JSON.stringify(ids));
   } catch {
     // Storage blocked: the tabs stay pinned for this page.
   }

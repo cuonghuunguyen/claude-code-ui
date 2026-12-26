@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { gapReason } from "@claude-ui/protocol";
 import { EngineError, type CatalogueContext, type EngineCatalogue } from "./engine-catalogue.ts";
-import { CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine } from "./codex-engine.ts";
+import { CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, levelsOf } from "./codex-engine.ts";
 import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
 import { CodexError, type CodexServer } from "./codex-server.ts";
 import { Session } from "./session.ts";
@@ -29,24 +29,26 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer)
     await server.request("thread/delete", { threadId: id }).catch((err) => (GONE.test((err as Error).message) ? undefined : Promise.reject(failure(err))));
   }
 
-  /** The id of a new empty thread; undefined when the folder is being removed. */
-  async function startThread(cwd: string): Promise<string | undefined> {
+  /** A session on a new thread, known here; undefined when the folder is being removed. */
+  async function make(cwd: string, initial: Parameters<EngineCatalogue["create"]>[1]): Promise<Session | undefined> {
     const result = await server.request<{ thread?: { id?: unknown } }>("thread/start", { cwd, ...START_POLICY, config: THREAD_CONFIG }).catch((err) => Promise.reject(failure(err)));
     const id = result?.thread?.id;
     if (typeof id !== "string" || !isCodexId(id)) throw new EngineError("codex_failed", "Codex started a thread without an id claude-ui knows");
-    if (!ctx.isRemoving(cwd) && existsSync(cwd)) return id;
-    await forget(id);
-    return undefined;
+    if (ctx.isRemoving(cwd) || !existsSync(cwd)) {
+      await forget(id);
+      return undefined;
+    }
+    made.set(id, cwd);
+    ctx.addProject(cwd);
+    return new Session(cwd, { ...ctx.sessionOpts(initial), engine }, { id });
   }
 
   /** `/clear`: a new session with the settings of the cleared one. Not tracked here: `onCleared` tracks it. */
   engine.createHeir = async (cwd, carried) => {
-    const id = await startThread(cwd);
-    if (!id) return undefined;
+    const heir = await make(cwd, carried);
     const { model, permissionMode, effort } = carried;
-    ctx.saveSettings(() => ctx.settings.set(id, { model, permissionMode, effort }));
-    made.set(id, cwd);
-    return new Session(cwd, { ...ctx.sessionOpts(carried), engine }, { id });
+    if (heir) ctx.saveSettings(() => ctx.settings.set(heir.id, { model, permissionMode, effort }));
+    return heir;
   };
 
   return {
@@ -58,13 +60,9 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer)
     entry: () => ({ engine: engine.name, capabilities: CODEX_CAPABILITIES, permissionModes: engine.permissionModes({ allowBypass: ctx.allowBypass }) }),
     startMode: async () => "default",
     create: async (cwd, initial) => {
-      // The mode goes with each turn; an effort of the request has no meaning yet.
-      const id = await startThread(cwd);
-      if (!id) return undefined;
-      const s = ctx.track(new Session(cwd, { ...ctx.sessionOpts(initial), engine }, { id }));
-      made.set(id, cwd);
-      ctx.addProject(cwd);
-      return s;
+      // The mode, the model and the effort go with each turn.
+      const s = await make(cwd, initial);
+      return s && ctx.track(s);
     },
     // Live sessions are added to the list by the server.
     list: async () => ({ items: [], keep: () => false }),
@@ -86,13 +84,19 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer)
     quickCompact: async () => ({ unavailable: gapReason(CODEX_SUPPORT.quickCompact)! }),
     commands: async () => CODEX_COMMANDS,
     agents: async () => ({ agents: [] }),
-    models: async () => {
+    models: async (cwd) => {
       const { data } = await server.request<{ data: { model: string; displayName: string; description: string; hidden: boolean; isDefault: boolean }[] }>("model/list", {}).catch((err) => Promise.reject(failure(err)));
       const shown = data.filter((m) => !m.hidden);
       const usual = shown.find((m) => m.isDefault)?.displayName;
+      const effort = (row?: object) => {
+        const levels = levelsOf(row);
+        return levels.length ? { supportsEffort: true, supportedEffortLevels: levels } : {};
+      };
+      // The configured model can be another than Codex's own default.
+      const configured = await defaults(server, cwd).then((d) => data.find((m) => m.model === d.model), () => undefined);
       return [
-        { value: "default", displayName: usual ? `Default (${usual})` : "Default", description: "The model of Codex's configuration.", supportsAutoMode: true },
-        ...shown.map((m) => ({ value: m.model, displayName: m.displayName, description: m.description, supportsAutoMode: true })),
+        { value: "default", displayName: usual ? `Default (${usual})` : "Default", description: "The model of Codex's configuration.", supportsAutoMode: true, ...effort(configured) },
+        ...shown.map((m) => ({ value: m.model, displayName: m.displayName, description: m.description, supportsAutoMode: true, ...effort(m) })),
       ];
     },
     requests: { "codex.status": async (_msg, reply) => reply(await server.check()) },
