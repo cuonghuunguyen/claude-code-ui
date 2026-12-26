@@ -89,6 +89,12 @@ const writeDb = () => env.FAKE_CODEX_DATA && writeFileSync(env.FAKE_CODEX_DATA, 
 const cwds = new Map();
 /** Keeps what a played message says about the thread. */
 function store({ method, params }) {
+  const item = params?.item;
+  const made = item?.tool === "spawnAgent" ? (item.receiverThreadIds ?? []) : item?.type === "subAgentActivity" && item.kind === "started" ? [item.agentThreadId] : [];
+  for (const id of made) if (!db.some((t) => t.id === id)) db.push({ id, cwd, parentThreadId: item.senderThreadId ?? params.threadId, updatedAt: 1, turns: [] });
+  const sub = method === "turn/started" && db.find((t) => t.id === params.threadId && t.parentThreadId);
+  if (sub && !sub.turns.some((t) => t.id === params.turn.id)) sub.turns.push({ id: params.turn.id, status: "completed", items: [] });
+  if (made.length || sub) writeDb();
   const turn = db.find((t) => t.id === params?.threadId)?.turns.at(-1);
   if (!turn) return;
   if (method === "item/completed" && params.item.type !== "userMessage") turn.items.push(params.item);

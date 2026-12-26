@@ -15,7 +15,7 @@ const CLI = id7(1);
 const CHILD = id7(2);
 const say = (n: number, text: string) => ({ id: id7(n), status: "completed", completedAt: 1, items: [{ type: "userMessage", id: id7(n + 1), clientId: null, content: [{ type: "text", text: `ask ${text}` }] }, { type: "agentMessage", id: id7(n + 2), text }] });
 const threads = (d: Daemon): any[] => JSON.parse(readFileSync(join(d.root, "threads.json"), "utf8"));
-const write = (d: Daemon, rows: object[]) => writeFileSync(join(d.root, "threads.json"), JSON.stringify(rows));
+const write = (d: Daemon, rows: object[]) => writeFileSync(join(d.root, "threads.json"), JSON.stringify([...new Map((rows as { id: string }[]).map((r) => [r.id, r])).values()]));
 const cliThread = (d: Daemon, extra: object = {}) => ({ id: CLI, cwd: d.project, source: "cli", modelProvider: "other", preview: "\n made in the CLI\nmore", updatedAt: 5, turns: [say(10, "one")], ...extra });
 const child = (d: Daemon, parent = CLI) => ({ id: CHILD, cwd: d.project, parentThreadId: parent, modelProvider: "other", preview: "sub", updatedAt: 1, turns: [] });
 /** A daemon that uses Codex, with the threads `rows` stored by another Codex. */
@@ -199,7 +199,7 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
     const id = await a.session(mode);
     await a.prompt(id);
     await a.idle(id);
-    write(a, [...threads(a), child(a, id), ...extra(a, id)]);
+    write(a, [...threads(a), { ...child(a, id), turns: [{ id: "ct", status: "completed", items: [] }] }, ...extra(a, id)]);
     a.close();
     const d = await boot({ root: a.root, allowBypass: true });
     await listed(d, id);
@@ -250,7 +250,7 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
 
   it("a wider subagent of claude-ui is deleted before the first turn after a restart; the record of it goes too", async () => {
     const { d, id } = await restarted("bypassPermissions");
-    expect(saved(d)[id].codexSubagents).toEqual({ [CHILD]: { modes: ["bypassPermissions"], turn: "ct" } });
+    expect(saved(d)[id].codexSubagents).toEqual({ [CHILD]: { modes: ["bypassPermissions"], turns: ["ct"] } });
     await setMode(d, id, "default");
     // Not before the prompt: an opened session takes nothing from Codex.
     expect(d.sent("thread/delete")).toEqual([]);
@@ -290,7 +290,6 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
     await d.prompt(id);
     await until(() => d.sent("turn/start").length === 3);
     expect(d.sent("thread/delete")).toEqual([]);
-    expect(saved(d)[id].codexSubagents[CHILD]).toMatchObject({ foreign: true });
   });
 
   /** A session of claude-ui with a finished bypass subagent; then the CLI starts one below it. */
@@ -340,24 +339,27 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
   });
 
   // Stubbed servers: what no ordinary run of Codex does.
-  const stub = (list: () => Promise<unknown>, o: { records?: { saved: any }; mode?: string; held?: Promise<unknown>; turns?: string[] } = {}) => {
+  const stub = (list: () => Promise<unknown>, o: { records?: { saved: any }; mode?: string; held?: Promise<unknown>; turns?: string[]; stored?: (threadId: string) => Promise<unknown> } = {}) => {
     let handler!: { notify(method: string, p: object, threadId: string): void; ended(err: Error): void };
     const calls: string[] = [];
     const server = {
       attach: (_: string, h: never) => ((handler = h), () => {}),
       adopt: () => {},
       running: () => true,
-      request: (method: string, p: { ancestorThreadId?: string; archived?: boolean }) => {
+      request: (method: string, p: { ancestorThreadId?: string; archived?: boolean; threadId?: string }) => {
         calls.push(method);
         if (method === "thread/list" && p.ancestorThreadId) return p.archived ? Promise.resolve({ data: [] }) : list();
         if (method === "turn/interrupt" && o.held) return o.held;
+        if (method === "thread/turns/list" && p.threadId !== CLI && o.stored) return o.stored(p.threadId!);
         return Promise.resolve(method === "config/read" ? { config: { model: "m" } } : method === "turn/start" ? { turn: { id: o.turns?.shift() ?? "own" } } : { data: [] });
       },
     };
     const records = o.records && { get: () => o.records!.saved, set: (_: string, v: unknown) => void (o.records!.saved = v) };
     const session = Session.restore(CLI, tmpdir(), [], { engine: createCodexEngine(server as never, undefined, records as never), permissionMode: o.mode, allowBypass: true } as never);
     const say = (method: string, id: string, threadId = CHILD) => handler.notify(method, { turn: { id, status: "completed", rootTurnId: "own" } }, threadId);
-    return { calls, session, handler: () => handler, say };
+    const item = (method: string, params: object, threadId = CLI, turnId = "own") => handler.notify(method, { threadId, turnId, item: { type: "collabAgentToolCall", id: "spawn", tool: "spawnAgent", senderThreadId: threadId, ...params } }, threadId);
+    const spawn = (id = CHILD, threadId = CLI) => item("item/completed", { receiverThreadIds: [id] }, threadId);
+    return { calls, session, handler: () => handler, say, item, spawn };
   };
   const tick = () => new Promise((r) => setTimeout(r, 30));
 
@@ -383,7 +385,7 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
   });
 
   it("the wider mode of a subagent with one of the CLI below it is saved: after a close and reopen it is stopped", async () => {
-    const records = { saved: { [CHILD]: { modes: ["default"] } } as any };
+    const records = { saved: { [CHILD]: { modes: ["default"], turns: [] } } as any };
     const below = () => Promise.resolve({ data: [{ id: CHILD, parentThreadId: CLI }, { id: id7(3), parentThreadId: CHILD }] });
     const a = stub(below, { records, mode: "bypassPermissions" });
     a.session.prompt("a");
@@ -403,13 +405,15 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
   });
 
   it.each([
-    ["an object without modes", {}],
+    ["an object without modes", { turns: [] }],
     ["a number", 5],
     ["null", null],
     ["a list", ["default"]],
-    ["a text as modes", { modes: "default" }],
-    ["no mode", { modes: [] }],
-    ["an unknown mode", { modes: ["default", "yolo"] }],
+    ["a text as modes", { modes: "default", turns: [] }],
+    ["no mode", { modes: [], turns: [] }],
+    ["an unknown mode", { modes: ["default", "yolo"], turns: [] }],
+    ["no turns", { modes: ["default"] }],
+    ["a turn that is no text", { modes: ["default"], turns: [5] }],
   ])("a damaged record (%s) counts as missing: the subagent is stopped, not deleted", async (_, bad) => {
     const b = stub(() => Promise.resolve({ data: [{ id: CHILD, parentThreadId: CLI }] }), { records: { saved: { [CHILD]: bad } }, mode: "acceptEdits" });
     b.session.prompt("b");
@@ -423,7 +427,7 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
 
   it("an app-server that ends while a subagent is stopped: the delete that would follow is not sent to the next one", async () => {
     let release!: (v: unknown) => void;
-    const b = stub(() => Promise.resolve({ data: [{ id: CHILD, parentThreadId: CLI }] }), { records: { saved: { [CHILD]: { modes: ["bypassPermissions"] } } }, mode: "bypassPermissions", held: new Promise((r) => (release = r)) });
+    const b = stub(() => Promise.resolve({ data: [{ id: CHILD, parentThreadId: CLI }] }), { records: { saved: { [CHILD]: { modes: ["bypassPermissions"], turns: [] } } }, mode: "bypassPermissions", held: new Promise((r) => (release = r)) });
     b.session.prompt("a");
     await tick();
     b.say("turn/started", "c");
@@ -441,7 +445,7 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
     let release: ((v: unknown) => void) | undefined;
     let hold = false;
     const rows = { data: [{ id: CHILD, parentThreadId: CLI }] };
-    const b = stub(() => (hold ? new Promise((r) => (release = r)) : Promise.resolve(rows)), { records: { saved: { [CHILD]: { modes: ["bypassPermissions"] } } }, mode: "bypassPermissions" });
+    const b = stub(() => (hold ? new Promise((r) => (release = r)) : Promise.resolve(rows)), { records: { saved: { [CHILD]: { modes: ["bypassPermissions"], turns: [] } } }, mode: "bypassPermissions" });
     b.session.prompt("a");
     await tick();
     b.say("turn/completed", "own", CLI);
@@ -454,18 +458,10 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
     expect(b.calls).not.toContain("thread/delete");
   });
 
-  it("a subagent once marked as used by the CLI stays so after a restart", async () => {
-    const b = stub(() => Promise.resolve({ data: [{ id: CHILD, parentThreadId: CLI }] }), { records: { saved: { [CHILD]: { modes: ["bypassPermissions"], foreign: true } } }, mode: "default" });
-    b.session.prompt("b");
-    await tick();
-    expect(b.calls).toContain("turn/start");
-    expect(b.calls).not.toContain("thread/delete");
-  });
-
   /** Turn `own` ran in the first mode and ended, `next` runs in the second one. */
   const twoTurns = async (first: string, second: "default" | "bypassPermissions") => {
     const records = { saved: undefined as any };
-    const s = stub(() => Promise.resolve({ data: [] }), { records, mode: first, turns: ["own", "next"] });
+    const s = stub(() => Promise.resolve({ data: [{ id: CHILD, parentThreadId: CLI }] }), { records, mode: first, turns: ["own", "next"] });
     s.session.prompt("a");
     await tick();
     s.say("turn/completed", "own", CLI);
@@ -478,22 +474,166 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
 
   it("one that is reported late is saved with the mode of the turn that started it, not with the one of now", async () => {
     const wide = await twoTurns("bypassPermissions", "default");
+    wide.spawn();
     wide.started("own");
     expect(wide.modes()).toContain("bypassPermissions");
     await tick();
     expect(wide.calls).toContain("thread/delete");
     const strict = await twoTurns("default", "bypassPermissions");
+    strict.spawn();
+    strict.started("own");
+    expect(strict.modes()).toEqual(["default"]);
+    strict.handler().notify("thread/closed", {}, CHILD);
     strict.started("own");
     expect(strict.modes()).toEqual(["default"]);
   });
 
   it("one that Codex unloaded takes the mode of the turn that loads it again, also when that is reported late", async () => {
     const s = await twoTurns("bypassPermissions", "default");
+    s.item("item/completed", { receiverThreadIds: [CHILD] }, CLI, "next");
     s.started("next");
     expect(s.modes()).toEqual(["default"]);
     s.handler().notify("thread/closed", {}, CHILD);
     s.handler().notify("thread/status/changed", { status: { type: "active" } }, CHILD);
     s.started("own");
     expect(s.modes()).toContain("bypassPermissions");
+  });
+
+  it.each([[true, ["ct", "cli", "ct2"]], [false, ["cli", "ct"]]])("history of the CLI in a subagent that was used here again on a loaded thread is not deleted (started here: %s)", async (own, stored) => {
+    const again = [note("thread/closed", { threadId: CHILD }), note("turn/started", { threadId: CHILD, turn: { id: "ct2" } }), note("turn/completed", { threadId: CHILD, turn: { id: "ct2", status: "completed" } })];
+    const d = await boot({ script: script([...(own ? [spawned] : []), childTurn, childDone, ...(own ? again : [])]), allowBypass: true });
+    const id = await d.session("bypassPermissions");
+    await d.prompt(id);
+    await d.idle(id);
+    write(d, [...threads(d), { ...child(d, id), turns: stored.map((id) => ({ id, status: "completed", items: [] })) }]);
+    await setMode(d, id, "default");
+    await new Promise((r) => setTimeout(r, 600));
+    expect(d.sent("thread/delete")).toEqual([]);
+  });
+
+  /** A session on a loaded thread whose bypass turn started a subagent; `rows` and `stored`: what Codex lists. Then the mode is default. */
+  const narrowed = async (rows: object[], stored: (threadId: string) => Promise<unknown>, spawn: (b: ReturnType<typeof stub>) => void = (b) => b.spawn()) => {
+    const records = { saved: undefined as any };
+    let read = false;
+    const b = stub(() => Promise.resolve({ data: read ? rows : [] }), { records, mode: "bypassPermissions", stored });
+    b.session.prompt("a");
+    await tick();
+    spawn(b);
+    b.say("turn/started", "c1");
+    b.say("turn/completed", "c1");
+    b.say("turn/completed", "own", CLI);
+    read = true;
+    await b.session.setPermissionMode("default");
+    await tick();
+    return { ...b, records };
+  };
+  const listing = (...ids: string[]) => Promise.resolve({ data: ids.map((id) => ({ id })) });
+  const ROW = { id: CHILD, parentThreadId: CLI };
+  const BELOW = { id: id7(3), parentThreadId: CHILD };
+
+  it("a subagent is deleted only with proof for all of it: its spawn, and every stored turn of it and of those below it, was seen here", async () => {
+    const seen = await narrowed([ROW], () => listing("c1"));
+    expect(seen.calls.slice(-2)).toEqual(["thread/turns/list", "thread/delete"]);
+    const kept = {
+      "no spawn seen": await narrowed([ROW], () => listing("c1"), () => {}),
+      "only a use seen": await narrowed([ROW], () => listing("c1"), (b) => b.item("item/completed", { tool: "resumeAgent", receiverThreadIds: [CHILD] })),
+      "a turn not seen": await narrowed([ROW], () => listing("cli", "c1")),
+      "one below not seen": await narrowed([ROW, BELOW], () => listing("c1")),
+      "not listed": await narrowed([], () => listing("c1")),
+      "a parent not listed": await narrowed([ROW, { ...BELOW, parentThreadId: id7(4) }], () => listing("c1")),
+      "a failed read": await narrowed([ROW], () => Promise.reject(new Error("no rollout found"))),
+    };
+    for (const [why, b] of Object.entries(kept)) expect(b.calls, why).not.toContain("thread/delete");
+  });
+
+  it("a read of the subagents that takes too long deletes nothing", async () => {
+    const b = await narrowed([ROW], () => new Promise((r) => setTimeout(() => r({ data: [{ id: "c1" }] }), 2300)));
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(b.calls).toContain("thread/turns/list");
+    expect(b.calls).not.toContain("thread/delete");
+  }, 15_000);
+
+  it("all pages of the stored turns count", async () => {
+    let n = 0;
+    const b = await narrowed([ROW], () => Promise.resolve(n++ ? { data: [{ id: "cli" }] } : { data: [{ id: "c1" }], nextCursor: "2" }));
+    expect(n).toBe(2);
+    expect(b.calls).not.toContain("thread/delete");
+  });
+
+  const inDefault = async (rows: object[] = [], stored?: (threadId: string) => Promise<unknown>, records?: { saved: any }) => {
+    const b = stub(() => Promise.resolve({ data: rows }), { mode: "default", stored, records });
+    b.session.prompt("a");
+    await tick();
+    return b;
+  };
+
+  it("one without a seen spawn counts as the widest, also on a loaded thread: it is interrupted when it starts", async () => {
+    const b = await inDefault();
+    b.item("item/completed", { tool: "resumeAgent", receiverThreadIds: [CHILD] });
+    b.say("turn/started", "c");
+    await tick();
+    expect(b.calls).toContain("turn/interrupt");
+  });
+
+  it.each([
+    ["turns of the CLI", () => listing("c0", "cli")],
+    ["turns that cannot be read", () => Promise.reject(new Error("broken"))],
+  ])("one started here in the same mode, with %s, is interrupted when it starts", async (_, stored) => {
+    const b = await inDefault([ROW], stored, { saved: { [CHILD]: { modes: ["default"], turns: ["c0"] } } });
+    expect(b.calls).toContain("turn/start");
+    b.say("turn/started", "c");
+    await tick();
+    expect(b.calls).toContain("turn/interrupt");
+    expect(b.calls).not.toContain("thread/delete");
+  });
+
+  it("one whose turn is reported before its spawn is not interrupted; without a spawn in the end it is", async () => {
+    // Real Codex, multi-agent v1: 1 of 24 spawns under load.
+    const own = await inDefault();
+    own.item("item/started", { receiverThreadIds: [] });
+    own.say("turn/started", "c");
+    await tick();
+    own.spawn();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(own.calls).not.toContain("turn/interrupt");
+    const other = await inDefault();
+    other.item("item/started", { receiverThreadIds: [] });
+    other.say("turn/started", "c");
+    await tick();
+    other.spawn(id7(3));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(other.calls).toContain("turn/interrupt");
+    // A spawn that never ends does not outlive its turn.
+    const stopped = await inDefault();
+    stopped.item("item/started", { receiverThreadIds: [] });
+    stopped.say("turn/completed", "own", CLI);
+    stopped.say("turn/started", "c");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(stopped.calls).toContain("turn/interrupt");
+  });
+
+  it("one started by a subagent is known by the item of that subagent", async () => {
+    const b = await inDefault();
+    b.spawn();
+    b.say("turn/started", "c");
+    b.handler().notify("item/started", { threadId: CHILD, turnId: "c", item: { type: "subAgentActivity", id: "x", kind: "started", agentThreadId: id7(3) } }, CHILD);
+    b.say("turn/started", "g", id7(3));
+    await tick();
+    expect(b.calls).not.toContain("turn/interrupt");
+  });
+
+  it("the saved record of the subagents is bounded: the ones not used for the longest time go first", async () => {
+    const records = { saved: undefined as any };
+    const b = await inDefault([], undefined, records);
+    b.spawn(id7(3));
+    b.say("turn/started", "g", id7(3));
+    b.spawn();
+    for (let i = 0; i < 990; i++) b.say("turn/started", `c${i}`);
+    expect(Object.keys(records.saved)).toEqual([id7(3), CHILD]);
+    for (let i = 990; i < 999; i++) b.say("turn/started", `c${i}`);
+    expect(Object.keys(records.saved)).toEqual([CHILD]);
+    expect(records.saved[CHILD].turns).toHaveLength(999);
+    b.say("turn/started", "one too many");
+    expect(records.saved).toEqual({});
   });
 });

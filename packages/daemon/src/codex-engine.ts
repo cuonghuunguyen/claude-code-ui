@@ -37,6 +37,12 @@ const OLD_TURN_NOTICE = "Codex still ran the stopped turn; it was stopped again.
 const STOP_WAIT_MS = 10_000;
 /** The longest a stricter mode holds the next prompt while Codex ends what runs wider. */
 const NARROW_WAIT_MS = 3_000;
+/** Codex can start the turn of a new subagent before it reports the spawn (measured: some ms). */
+const SPAWN_WAIT_MS = 1_000;
+/** An older answer about the subagents is no proof for a delete. */
+const PROOF_MAX_MS = 2_000;
+/** The saved children of a session: one counts 1, each of its turns 1. */
+const RECORD_MAX = 1_000;
 const LIMITS = new Set(["usageLimitExceeded", "rateLimitExceeded"]);
 /** A thread that Codex keeps no more, or never stored. */
 export const GONE = /no rollout found|not loaded/i;
@@ -93,12 +99,14 @@ type Child = Runner & {
   readonly modes: Set<PermissionMode>;
   unloaded?: true;
   ran?: true;
-  /** A session of claude-ui started it: recorded. */
+  /** Its spawn was seen by this session: recorded. */
   own?: true;
-  /** Of another Codex, with turns of one, or above such a child: never deleted, interrupted instead. */
-  foreign?: true;
-  /** Its last turn seen here. */
-  last?: string;
+  /** Its turns that were seen here. */
+  readonly seen: Set<string>;
+  /** All its turns that Codex had at the last read; null: they could not be read. */
+  stored?: string[] | null;
+  /** By the last read. */
+  parent?: string;
   /** The turn whose stop the user was told. */
   told?: string;
 };
@@ -128,15 +136,16 @@ export async function pages(server: CodexServer, method: string, params: Json, m
 /** The stored turns of a thread, oldest first. It loads nothing: another Codex keeps the thread. */
 export const readTurns = (server: CodexServer, threadId: string) => pages(server, "thread/turns/list", { threadId, itemsView: "full", sortDirection: "asc", limit: 50 });
 
-/** A saved child that claude-ui started: `Child.modes`, `last`, `foreign`. */
-export type ChildRecord = { modes: PermissionMode[]; turn?: string; foreign?: true };
+/** A saved child whose spawn was seen here: `Child.modes`, `Child.seen`. */
+export type ChildRecord = { modes: PermissionMode[]; turns: string[] };
 /** The saved children of a session. */
 export type ChildRecords = {
   get(sessionId: string): Record<string, ChildRecord> | undefined;
   set(sessionId: string, children: Record<string, ChildRecord>): void;
 };
 /** The file can be damaged: such a record is none, and the child counts as one of another Codex. */
-const validRecord = (r: ChildRecord | null | undefined) => (Array.isArray(r?.modes) && r.modes.length && r.modes.every((m) => CODEX_MODES.includes(m)) ? r : undefined);
+const validRecord = (r: ChildRecord | null | undefined) =>
+  Array.isArray(r?.modes) && r.modes.length && r.modes.every((m) => CODEX_MODES.includes(m)) && Array.isArray(r.turns) && r.turns.every((t) => typeof t === "string") ? r : undefined;
 
 /** What Codex says about a session's thread while it is open. */
 export type ThreadChange = (id: string, change: { title?: string; archived?: boolean }) => void;
@@ -157,6 +166,8 @@ class CodexSession implements EngineSession, ThreadHandler {
   private narrowing = Promise.resolve();
   /** The run that waits for its turn: every call until then shares it. */
   private narrowNext: Promise<void> | undefined;
+  /** v1 spawns that Codex reported as started, without the new thread: item → the thread that spawns. */
+  private readonly spawning = new Map<string, string>();
   /** Children whose `thread/delete` runs. */
   private readonly deleting = new Set<string>();
   /** How often the process ended: an answer of before counts for nothing. */
@@ -383,49 +394,73 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.opts.onLiveChange?.(this.id);
   }
 
-  /** Every stored subagent, and which of them another Codex used: before the first turn and before a delete. A failure fails the prompt. */
-  private async learnChildren() {
+  /**
+   * Reads every stored subagent and the ids of its turns: before the first turn and right before a delete. A list that fails, fails the prompt.
+   * Returns those that Codex listed; none when the place of one is not known.
+   */
+  private async learnChildren(): Promise<Set<string>> {
     const rows: Json[] = [];
     for (const archived of [false, true]) rows.push(...(await pages(this.server, "thread/list", { ancestorThreadId: this.id, archived, sourceKinds: CHILD_KINDS, modelProviders: [], limit: 100 })));
-    for (const t of rows) {
-      this.server.adopt(t.id, t.parentThreadId ?? this.id);
-      if (!this.children.has(t.id)) this.know(t.id, false);
-    }
-    const newest = await Promise.all(rows.map((t) => (this.children.get(t.id)?.foreign ? undefined : this.newestTurn(t.id))));
-    const foreign = (threadId: string, child = this.children.get(threadId)) => {
-      if (!child || child.foreign) return;
-      child.foreign = true;
-      this.save(threadId, child);
-    };
-    rows.forEach((t, n) => newest[n] && newest[n] !== this.children.get(t.id)?.last && foreign(t.id));
-    // Codex deletes a thread with all that is below it.
-    const parents = new Map<string, string>(rows.map((t) => [t.id, t.parentThreadId]));
-    for (const t of rows) {
-      if (!this.children.get(t.id)?.foreign) continue;
-      for (let id = parents.get(t.id); id && this.children.has(id); id = parents.get(id)) foreign(id);
-    }
+    const listed = new Set<string>(rows.map((t) => t.id));
+    await Promise.all(
+      rows.map(async (t) => {
+        this.server.adopt(t.id, t.parentThreadId ?? this.id);
+        const { own } = this.children.get(t.id) ?? this.know(t.id);
+        // Without a seen spawn its turns prove nothing.
+        const stored = own ? await this.turnIds(t.id) : null;
+        const child = this.children.get(t.id);
+        if (child) Object.assign(child, { stored, parent: t.parentThreadId });
+      }),
+    );
+    return rows.every((t) => t.parentThreadId === this.id || listed.has(t.parentThreadId)) ? listed : new Set();
   }
 
-  private async newestTurn(threadId: string): Promise<string | undefined> {
-    const params = { threadId, itemsView: "notLoaded", sortDirection: "desc", limit: 1 };
-    const { data } = await this.server.request<{ data: Json[] }>("thread/turns/list", params).catch((err: Error) => (GONE.test(err.message) ? { data: [] } : Promise.reject(err)));
-    return data[0]?.id;
-  }
+  private turnIds = (threadId: string): Promise<string[] | null> =>
+    pages(this.server, "thread/turns/list", { threadId, itemsView: "notLoaded", sortDirection: "asc", limit: 100 }).then((turns) => turns.map((t) => t.id), () => null);
 
   /**
-   * Adds a child. `started`: this session started it, for all stored ones are known. Else only the record proves that claude-ui did: without one it is
-   * of another Codex, and its mode, not known, counts as the widest.
+   * Everything in it was made here: its spawn and every stored turn of it, and of every subagent below it, was seen by this session. Only such a child is
+   * ever deleted (Codex deletes a thread with all below). Any other one is, or can be, history of another Codex: its mode counts as the widest.
    */
-  private know(threadId: string, started: boolean): Child {
+  private proven(threadId: string, child: Child): boolean {
+    return !!child.own && child.stored !== null && (child.stored ?? []).every((id) => child.seen.has(id)) && [...this.children].every(([id, c]) => c.parent !== threadId || this.proven(id, c));
+  }
+
+  /** Adds a child. Only a saved record proves its spawn; else `spawns()` must see it. */
+  private know(threadId: string): Child {
     const saved = validRecord(this.records?.get(this.id)?.[threadId]);
-    const own = started || !!saved;
-    const child: Child = { mapper: new CodexMapper(), modes: new Set(saved?.modes ?? (own ? [] : ["bypassPermissions"])), unloaded: true, last: saved?.turn, ...(own && { own: true }), ...((!own || saved?.foreign) && { foreign: true }) };
+    const child: Child = { mapper: new CodexMapper(), modes: new Set(saved?.modes), seen: new Set(saved?.turns), unloaded: true, ...(saved && { own: true }) };
     this.children.set(threadId, child);
     return child;
   }
 
-  private save(threadId: string, { own, modes, last, foreign }: Child) {
-    if (own) this.records?.set(this.id, { ...this.records.get(this.id), [threadId]: { modes: [...modes], ...(last && { turn: last }), ...(foreign && { foreign }) } });
+  /** The child used last is the last one; the first ones go when the record is full. Without a record a child is never deleted. */
+  private save(threadId: string, { own, modes, seen }: Child) {
+    if (!own || !this.records) return;
+    const { [threadId]: _, ...others } = this.records.get(this.id) ?? {};
+    const kept: [string, ChildRecord][] = [...Object.entries(others).filter(([, r]) => validRecord(r)), [threadId, { modes: [...modes], turns: [...seen] }]];
+    let size = kept.reduce((n, [, r]) => n + 1 + r.turns.length, 0);
+    while (size > RECORD_MAX) size -= 1 + kept.shift()![1].turns.length;
+    this.records.set(this.id, Object.fromEntries(kept));
+  }
+
+  /** The only proof that this session started a child: the item of its spawn, not the one of a use (`resumeAgent`, `sendInput`; v2: `interacted`). */
+  private spawns(method: string, p: Json, threadId: string) {
+    if (method === "turn/completed") for (const [item, by] of this.spawning) if (by === threadId) this.spawning.delete(item);
+    const item = p.item;
+    let made: unknown[] = [];
+    if (item?.type === "collabAgentToolCall" && item.tool === "spawnAgent") {
+      if (method === "item/started") this.spawning.set(item.id, threadId);
+      else this.spawning.delete(item.id);
+      made = item.receiverThreadIds ?? [];
+    } else if (item?.type === "subAgentActivity" && item.kind === "started") made = [item.agentThreadId];
+    for (const id of made) {
+      if (typeof id !== "string" || id === this.id) continue;
+      const child = this.child(id, this.turnOf(p.turnId)?.mode);
+      if (child.own) continue;
+      child.own = true;
+      this.save(id, child);
+    }
   }
 
   notify(method: string, p: Json, threadId: string) {
@@ -439,6 +474,7 @@ class CodexSession implements EngineSession, ThreadHandler {
       return;
     }
     // A child's turns and items are not shown in this version; its turn end does not end ours.
+    this.spawns(method, p, threadId);
     if (threadId !== this.id) return this.childNotify(threadId, method, p);
     const turn = this.turn;
     switch (method) {
@@ -514,7 +550,8 @@ class CodexSession implements EngineSession, ThreadHandler {
       case "turn/started":
         if (root && !child.ran) child.modes.add(root.mode);
         child.ran = true;
-        child.turnId = child.last = p.turn.id;
+        child.turnId = p.turn.id;
+        child.seen.add(p.turn.id);
         this.save(threadId, child);
         if (this.halted || root?.stopped) void this.stopChild(threadId, child);
         if (!this.halted) void this.narrow();
@@ -553,7 +590,7 @@ class CodexSession implements EngineSession, ThreadHandler {
   }
 
   private child(threadId: string, mode = this.lastTurnMode ?? this.mode): Child {
-    const child = this.children.get(threadId) ?? this.know(threadId, this.loaded);
+    const child = this.children.get(threadId) ?? this.know(threadId);
     if (child.unloaded) {
       child.unloaded = undefined;
       if (!child.modes.has(mode)) {
@@ -626,12 +663,17 @@ class CodexSession implements EngineSession, ThreadHandler {
 
   /** Wider than the mode that holds. */
   private widerMode = (mode: PermissionMode | undefined) => !!mode && isStricter(this.turn && !this.turn.bash ? this.turn.mode : this.mode, mode);
-  private wider = (child: Child) => [...child.modes].some(this.widerMode);
+  private wider = ([threadId, child]: [string, Child]) => [...child.modes].some(this.widerMode) || (this.widerMode("bypassPermissions") && !this.proven(threadId, child));
 
   /** Ends what a wider child runs. A very fast command can be over by then. */
   private async stopWide(threadId: string, child: Child) {
     if (!child.turnId && !child.mapper.runningCommands().length) return;
-    const text = child.foreign
+    // A new one, perhaps: the item that proves it comes when the running spawn ends.
+    if (!child.own && child.stored === undefined && this.spawning.size) {
+      for (let ms = 0; ms < SPAWN_WAIT_MS && !child.own && this.spawning.size; ms += 20) await new Promise((r) => setTimeout(r, 20));
+      if (!this.wider([threadId, child])) return;
+    }
+    const text = !this.proven(threadId, child)
       ? "A subagent was stopped: its history is of another Codex, and it may have a wider permission mode than this session. Ask for a new subagent instead."
       : "A subagent that ran, or may have run, with a wider permission mode was stopped.";
     if (!child.told || child.told !== child.turnId) this.notice(`narrow:${randomUUID()}`, text);
@@ -645,28 +687,31 @@ class CodexSession implements EngineSession, ThreadHandler {
       this.notice(`narrow:${randomUUID()}`, "The background terminals of this session ran with a wider permission mode; they were ended.");
       work.push(this.cleanTerminals(this.id, this.own).catch((err: Error) => this.notice(`stop_failed:${randomUUID()}`, `Could not end the terminals in Codex: ${err.message}`)));
     }
-    const wide = [...this.children].filter(([, child]) => this.wider(child));
+    const wide = [...this.children].filter(this.wider);
     work.push(Promise.all(wide.map(([threadId, child]) => this.stopWide(threadId, child))).then(() => this.deleteWide()));
     // One limit for all: a Codex that does not answer must not hold the prompt. A child that is still known is interrupted when it runs.
     await atMost(NARROW_WAIT_MS, Promise.all(work));
   }
 
   /**
-   * Deletes the wider children that claude-ui alone made, also finished ones: the model can use one again, with the policy of its spawn, also after Codex
+   * Deletes the wider children that are proven to be made here, also finished ones: the model can use one again, with the policy of its spawn, also after Codex
    * unloaded it. `thread/archive` is not enough: an unloaded child then still runs with that policy.
    */
   private async deleteWide() {
     const failed = (threadId: string, err: unknown) =>
       this.notice(`narrow_failed:${threadId}`, `Could not delete a subagent in Codex that ran, or may have run, with a wider permission mode; it is interrupted if it runs again: ${(err as Error).message}`);
     // While the thread is not loaded another Codex can use its subagents: the next prompt reads them, then decides.
-    const wide = () => [...this.children].filter(([, child]) => !child.foreign && this.wider(child));
+    const wide = () => [...this.children].filter((c) => c[1].own && this.wider(c));
     if (!this.loaded || !wide().length) return;
+    const at = Date.now();
+    let listed: Set<string>;
     try {
-      await this.learnChildren();
+      listed = await this.learnChildren();
+      if (Date.now() - at > PROOF_MAX_MS) throw new Error("Codex took too long to list the subagents");
     } catch (err) {
       return failed(this.id, err);
     }
-    const done = await Promise.all(wide().map(([threadId]) => this.deleteChild(threadId, failed)));
+    const done = await Promise.all(wide().filter(([id, child]) => listed.has(id) && this.proven(id, child)).map(([threadId]) => this.deleteChild(threadId, failed)));
     const n = done.filter(Boolean).length;
     if (n) this.notice(`narrow:${randomUUID()}`, `Codex deleted ${n} subagent${n === 1 ? "" : "s"} that ran, or may have run, with a wider permission mode, with ${n === 1 ? "its" : "their"} history. What this session shows stays.`);
   }
@@ -958,6 +1003,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.ends++;
     this.loaded = false;
     this.codexTurn = undefined;
+    this.spawning.clear();
     // The next process can load them again, with the rights they had.
     for (const threadId of [...this.children.keys()]) this.unloaded(threadId);
     this.asks.clear();
