@@ -156,6 +156,18 @@ describe("Stop and a stricter mode reach what runs", () => {
     expect(d.sent("thread/backgroundTerminals/clean")).toEqual([{ threadId: CHILD }]);
   });
 
+  it("Stop reaches a subagent that its own subagent gave a task", async () => {
+    const inner = CHILD.replace("c1", "c2");
+    const activity = (threadId: string, agentThreadId: string, kind: string) => note("item/completed", { threadId, item: { type: "subAgentActivity", id: `${threadId}${kind}`, kind, agentThreadId } });
+    const d = await boot({ script: script([activity(THREAD, CHILD, "started"), activity(CHILD, inner, "started"), activity(inner, CHILD, "interacted"), childTurn]) });
+    const id = await d.session();
+    await d.prompt(id);
+    await d.idle(id);
+    await d.request({ type: "session.interrupt", sessionId: id });
+    await until(() => d.sent("turn/interrupt").length === 1);
+    expect(d.sent("turn/interrupt")).toEqual([{ threadId: CHILD, turnId: "child-turn" }]);
+  });
+
   it("a subagent that starts after Stop is interrupted", async () => {
     const d = await boot({ script: script([spawned, ask({ command: "x" }), childTurn], { open: true }) });
     const id = await d.session();
@@ -210,7 +222,7 @@ describe("Stop and a stricter mode reach what runs", () => {
     expect(d.sent("thread/delete")).toEqual([{ threadId: CHILD }]);
     await until(() => d.parts(id).filter((p) => p.type === "turn_result").length === 2);
     expect(d.sent("turn/interrupt")).toEqual([]);
-    expect(d.parts(id).filter((p) => p.type === "notice").map((p) => p.text)).toEqual(["Codex deleted 1 subagent of a wider permission mode, with the history. What this session shows stays."]);
+    expect(d.parts(id).filter((p) => p.type === "notice").map((p) => p.text)).toEqual(["Codex deleted 1 subagent that ran, or may have run, with a wider permission mode, with its history. What this session shows stays."]);
     expect(d.parts(id).filter((p) => p.type === "tool_call").map((p) => p.id)).toEqual(["spawn"]);
   });
 
@@ -249,6 +261,41 @@ describe("Stop and a stricter mode reach what runs", () => {
     expect(d.sent("thread/delete")).toHaveLength(2);
   });
 
+  it("several mode changes hold the next prompt for one limit together; a delete that ends later still gets its notice", async () => {
+    const d = await boot({ script: [script([spawned, childTurn, childDone]), script([])].join(), allowBypass: true, env: { FAKE_CODEX_DELETE_MS: "5000" } });
+    const id = await d.session("bypassPermissions");
+    await d.prompt(id);
+    await d.idle(id);
+    const at = Date.now();
+    const changes = ["auto", "acceptEdits", "default"].map((mode) => setMode(d, id, mode));
+    await d.prompt(id);
+    await until(() => d.sent("turn/start").length === 2, 20_000);
+    expect(Date.now() - at).toBeLessThan(4_500);
+    await Promise.all(changes);
+    const deleted = () => d.parts(id).filter((p) => p.type === "notice" && p.text.startsWith("Codex deleted 1 subagent"));
+    expect(deleted()).toEqual([]);
+    await until(() => deleted().length > 0, 10_000);
+    expect(deleted()).toHaveLength(1);
+    expect(d.sent("thread/delete")).toEqual([{ threadId: CHILD }]);
+  }, 30_000);
+
+  it("mode changes that wait for a Codex that does not answer share one more try", async () => {
+    const d = await boot({ script: [script([spawned, childTurn]), script([], { open: true })].join(), allowBypass: true, env: { FAKE_CODEX_HANG_ON: "turn/interrupt" } });
+    const id = await d.session("bypassPermissions");
+    await d.prompt(id);
+    await d.idle(id);
+    const at = Date.now();
+    const first = setMode(d, id, "auto");
+    await until(() => d.sent("turn/interrupt").length === 1);
+    const changes = [first, ...["acceptEdits", "default"].map((mode) => setMode(d, id, mode))];
+    await d.prompt(id);
+    await until(() => d.sent("turn/start").length === 2, 20_000);
+    expect(Date.now() - at).toBeLessThan(4_500);
+    await Promise.all(changes);
+    await new Promise((r) => setTimeout(r, 3_500));
+    expect(d.sent("turn/interrupt")).toHaveLength(2);
+  }, 30_000);
+
   it("a subagent Codex could not delete is interrupted when it is used again, with a notice", async () => {
     const d = await boot({ script: [script([spawned, childTurn, childDone]), script([childTurn], { open: true })].join(), allowBypass: true, env: { FAKE_CODEX_DELETE_ERROR: "disk full" } });
     const id = await d.session("bypassPermissions");
@@ -259,7 +306,7 @@ describe("Stop and a stricter mode reach what runs", () => {
     await until(() => d.sent("turn/interrupt").some((p) => p.threadId === CHILD));
     const notices = d.parts(id).filter((p) => p.type === "notice").map((p) => p.text);
     expect(notices).toContainEqual(expect.stringContaining("disk full"));
-    expect(notices).toContainEqual(expect.stringContaining("A subagent ran with a wider permission mode"));
+    expect(notices).toContainEqual("A subagent that ran, or may have run, with a wider permission mode was stopped.");
   });
 
   it("a stricter mode chosen during a turn leaves the turn's command and subagent alone and ends them when they outlive it", async () => {

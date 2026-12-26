@@ -42,6 +42,12 @@ describe("Codex parts", () => {
     expect(toEdit("--- a\n+++ b\n@@ -1,3 +1,3 @@\n same\n-old\n+new\n tail\n")).toEqual({ old_string: "same\nold\ntail", new_string: "same\nnew\ntail" });
   });
 
+  it.each([{ type: "collabAgentToolCall", tool: "spawnAgent", prompt: "look" }, { type: "subAgentActivity", kind: "started" }])("a subagent's row has the name other engines give it: $type", (item) => {
+    const parts = new CodexMapper().history([{ id: "t", status: "completed", items: [{ id: "a", status: "completed", ...item }] }]);
+    const { type: _, ...input } = item;
+    expect(parts.find((p) => p.type === "tool_call")).toMatchObject({ tool: "Agent", input });
+  });
+
   it("an added, deleted, updated and moved file each show as one call", () => {
     const parts = new CodexMapper().history([
       {

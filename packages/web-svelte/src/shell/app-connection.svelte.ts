@@ -97,8 +97,9 @@ export function createConn(app: App): ConnSlice {
   const modelsOf = (engine: Engine, cwd?: string): ModelInfo[] => (void catTick, catalogue.list(sourceOf(engine, cwd)));
   const modelFooterOf = (engine: Engine, cwd?: string): ModelFooterProps | undefined => {
     const src = sourceOf(engine, cwd);
-    if (!src.capabilities.providers) return undefined;
-    return { error: (void catTick, catalogue.error(src)), onRetry: () => catalogue.retry(src), onConnect: () => app.cmds.openSettingsGroup("engines") };
+    const error = (void catTick, catalogue.error(src));
+    if (!src.capabilities.providers && error === undefined) return undefined;
+    return { error, onRetry: () => catalogue.retry(src), onConnect: src.capabilities.providers ? () => app.cmds.openSettingsGroup("engines") : undefined };
   };
 
   /** The session this page shows by its URL: the hash session, or in a Popup window the owner of its target (an Aside popup is held as an Aside instead). */
@@ -274,7 +275,16 @@ export function createConn(app: App): ConnSlice {
       onPlanUsage: (u) => (app.cmds.noteStatus(globalKey(), u), (plan = u)),
       onAccountUsage: (key, u) => (app.cmds.noteStatus(key, u), (accountUsage = { ...accountUsage, [key]: u })),
       onProvidersChanged: catalogue.providersChanged,
-      onSettingsChanged: (m) => (publishSettings(m.settings, "changed"), (settingsView = applySettingsChanged(settingsView, m)), (settingsChanged += 1), (reposSeq += 1)),
+      onSettingsChanged: (m) => {
+        const path = settingsView?.codexPath;
+        publishSettings(m.settings, "changed");
+        settingsView = applySettingsChanged(settingsView, m);
+        settingsChanged += 1;
+        reposSeq += 1;
+        // Another Codex binary: its model list, or the error of it, is of the old one. A list nobody asked for starts no Codex.
+        const src = sourceOf("codex");
+        if (settingsView.codexPath !== path && (catalogue.error(src) || catalogue.list(src).length)) catalogue.retry(src);
+      },
       onUpdate: (m) => (update = nextUpdate(update, m)),
       onStale: (note) => {
         if (staleDismissed !== note) stale = note;

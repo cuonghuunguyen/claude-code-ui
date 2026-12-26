@@ -3,11 +3,11 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import { Button } from "@/components/ui/button";
 
-  /** The picker footer: why the list failed (with Retry), and the way to connect a provider, which closes the picker. */
+  /** The picker footer: why the list failed (with Retry), and for an Engine with providers the way to connect one, which closes the picker. */
   interface Props {
     error?: string;
     onRetry: () => void;
-    onConnect: () => void;
+    onConnect?: () => void;
     close: () => void;
   }
 
@@ -24,18 +24,20 @@
       </Button>
     </div>
   {/if}
-  <Button
-    type="button"
-    variant="ghost"
-    size="sm"
-    data-testid="models-connect"
-    class={row}
-    onclick={() => {
-      close();
-      onConnect();
-    }}
-  >
-    <PlugIcon aria-hidden="true" class="size-4" />
-    {t("app.toolbar.modelsConnect")}
-  </Button>
+  {#if onConnect}
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      data-testid="models-connect"
+      class={row}
+      onclick={() => {
+        close();
+        onConnect();
+      }}
+    >
+      <PlugIcon aria-hidden="true" class="size-4" />
+      {t("app.toolbar.modelsConnect")}
+    </Button>
+  {/if}
 </div>

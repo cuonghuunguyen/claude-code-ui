@@ -3,6 +3,7 @@
 // OpenCode in App: model lists per folder side, refetch after a provider change, no Claude-only plan meter (GH-665).
 import { act, createRoot, settle as settleDom } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { CODEX_CAPABILITIES } from "../../../daemon/src/codex-engine.ts";
 import { OPENCODE_CAPABILITIES } from "../../../daemon/src/opencode-engine.ts";
 import { tabHash, NEW_TAB } from "@web/tabs.ts";
 import { ALL_CAPABILITIES, type SessionListItem } from "@claude-ui/protocol";
@@ -17,8 +18,8 @@ const oc = (modes: string[]) => ({ engine: "opencode", capabilities: OPENCODE_CA
 const claude = { engine: "claude", capabilities: ALL_CAPABILITIES, permissionModes: ["default"] };
 let list: Record<string, unknown> = {};
 let settings: Record<string, unknown> = {};
-let opts: { onProvidersChanged?: (engine: "opencode") => void; onPlanUsage?: (u: unknown) => void } = {};
-/** Error messages the next OpenCode `models.list` replies reject with, in order. */
+let opts: { onProvidersChanged?: (engine: "opencode") => void; onSettingsChanged?: (m: unknown) => void; onPlanUsage?: (u: unknown) => void } = {};
+/** Error messages the next `models.list` replies of an Engine other than Claude reject with, in order. */
 const modelFailures: string[] = [];
 const sent: { type: string; [k: string]: unknown }[] = [];
 vi.mock("@xterm/xterm", () => ({ Terminal: class { options = {}; cols = 80; rows = 24; loadAddon() {} open() {} focus() {} write() {} reset() {} onData() {} onResize() {} onSelectionChange() {} onScroll() {} attachCustomKeyEventHandler() {} dispose() {} } }));
@@ -36,7 +37,7 @@ vi.mock("@web/client.ts", async (orig) => ({
         if (m.type === "session.agents") return { agents: [] };
         if (m.type === "session.subscribe") return { logEpoch: "e1", seq: 0, session: (list.sessions as SessionListItem[]).find((s) => s.id === m.sessionId) };
         if (m.type === "models.list") {
-          const failure = (m as { engine?: string }).engine === "opencode" ? modelFailures.shift() : undefined;
+          const failure = (m as { engine?: string }).engine ? modelFailures.shift() : undefined;
           if (failure) throw new Error(failure);
           return { models: [{ value: "default", displayName: "Default", description: "" }, ...((m as { engine?: string }).engine === "opencode" ? [{ value: "opencode/big-pickle", displayName: "Big Pickle", description: "", group: "OpenCode" }] : [])] };
         }
@@ -130,6 +131,31 @@ it("a failed OpenCode model list shows the error and Retry in the model picker; 
   expect(document.querySelector('[role="alert"]')).toBeNull();
   expect(document.body.textContent).toContain("Big Pickle");
   expect(document.body.textContent).toContain("OpenCode");
+});
+
+it("a failed Codex model list shows the error and Retry, without Connect; another codex.path asks again", async () => {
+  const codex = "00000000-0000-7000-8000-000000000001";
+  const at = (path: string) => ({ ...settings, codex: { path } });
+  settings = at("/bad/codex");
+  list = { sessions: [{ ...item(CLAUDE, "claude"), id: codex, engine: "codex", title: "Codex chat", capabilities: CODEX_CAPABILITIES }], projects: ["/p/demo"], engines: [claude, { engine: "codex", capabilities: CODEX_CAPABILITIES, permissionModes: ["default"] }] };
+  modelFailures.push("codex_missing: no codex", "codex_missing: still none");
+  const requests = () => sent.filter((m) => m.type === "models.list" && m.engine === "codex");
+  await mount("");
+  await open("Codex chat");
+  await settle();
+  await pickerOpen();
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("no codex");
+  expect(document.querySelector('[data-testid="models-connect"]')).toBeNull();
+  document.querySelector<HTMLElement>('[data-testid="models-retry"]')!.click(); await settleDom();
+  await settle();
+  expect(requests()).toHaveLength(2);
+  await act(() => opts.onSettingsChanged!({ settings: at("/bad/codex") }));
+  await settle();
+  expect(requests()).toHaveLength(2);
+  await act(() => opts.onSettingsChanged!({ settings: at("/good/codex") }));
+  await settle();
+  expect(requests()).toHaveLength(3);
+  expect(document.querySelector('[data-testid="models-retry"]')).toBeNull();
 });
 
 it("the OpenCode model picker links to Settings › OpenCode; a Claude session's picker has no link (GH-679)", async () => {

@@ -104,7 +104,8 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
   function learn(method: string, params: Json) {
     const child = (id: unknown, parent: unknown) => {
       if (typeof id !== "string" || typeof parent !== "string" || id === parent || handlers.has(id)) return;
-      parents.set(id, parent);
+      // A child that gives its parent a task names it too: the first parent stays while it leads to a session, else the two form a loop.
+      if (!owner(id)) parents.set(id, parent);
       const held = orphans.get(id);
       const h = held && owner(id);
       if (!h) return;

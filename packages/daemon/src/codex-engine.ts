@@ -40,6 +40,12 @@ const LIMITS = new Set(["usageLimitExceeded", "rateLimitExceeded"]);
 const GONE = /no rollout found|not loaded/i;
 const APPROVAL_KINDS = new Set(["command", "humanCommand", "writeStdin"]);
 
+/** Waits for the work, not longer than `ms`; the work goes on. */
+async function atMost(ms: number, work: Promise<unknown>): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([work, new Promise((r) => (timer = setTimeout(r, ms)))]).finally(() => clearTimeout(timer));
+}
+
 type Turn = {
   id?: string;
   mode: PermissionMode;
@@ -84,8 +90,12 @@ class CodexSession implements EngineSession, ThreadHandler {
   private readonly children = new Map<string, Child>();
   /** Stop: a child that starts from now on is interrupted. Until the next turn. */
   private halted = false;
-  /** The last `narrow()`: they run one after the other. */
+  /** The last run of `narrowNow()`: they run one after the other. */
   private narrowing = Promise.resolve();
+  /** The run that waits for its turn: every call until then shares it. */
+  private narrowNext: Promise<void> | undefined;
+  /** Children whose `thread/delete` runs. */
+  private readonly deleting = new Set<string>();
   /** How often the process ended: an answer of before counts for nothing. */
   private ends = 0;
   private model: string;
@@ -347,7 +357,13 @@ class CodexSession implements EngineSession, ThreadHandler {
    * the next prompt), else the session's.
    */
   private narrow(): Promise<void> {
-    return (this.narrowing = this.narrowing.catch(() => {}).then(() => this.narrowNow()));
+    this.narrowNext ??= this.narrowing = this.narrowing
+      .catch(() => {})
+      .then(() => {
+        this.narrowNext = undefined;
+        return this.narrowNow();
+      });
+    return atMost(NARROW_WAIT_MS, this.narrowNext);
   }
 
   private async narrowNow() {
@@ -358,29 +374,36 @@ class CodexSession implements EngineSession, ThreadHandler {
       work.push(this.cleanTerminals(this.id, this.own).catch((err: Error) => this.notice(`stop_failed:${randomUUID()}`, `Could not end the terminals in Codex: ${err.message}`)));
     }
     const children = [...this.children].filter(([, child]) => [...child.modes].some(wider));
-    work.push(...children.map(([threadId, child]) => this.deleteChild(threadId, child)));
-    if (!work.length) return;
+    work.push(
+      Promise.all(children.map(([threadId, child]) => this.deleteChild(threadId, child))).then((done) => {
+        const n = done.filter(Boolean).length;
+        if (n) this.notice(`narrow:${randomUUID()}`, `Codex deleted ${n} subagent${n === 1 ? "" : "s"} that ran, or may have run, with a wider permission mode, with ${n === 1 ? "its" : "their"} history. What this session shows stays.`);
+      }),
+    );
     // One limit for all: a Codex that does not answer must not hold the prompt. A child that is still known is interrupted when it runs.
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([Promise.all(work), new Promise((r) => (timer = setTimeout(r, NARROW_WAIT_MS)))]);
-    clearTimeout(timer);
-    const deleted = children.filter(([threadId]) => !this.children.has(threadId)).length;
-    if (deleted) this.notice(`narrow:${randomUUID()}`, `Codex deleted ${deleted} subagent${deleted === 1 ? "" : "s"} of a wider permission mode, with the history. What this session shows stays.`);
+    await atMost(NARROW_WAIT_MS, Promise.all(work));
   }
 
   /**
    * A finished child too: the model can use it again, with the policy of its spawn, also after Codex unloaded it. `thread/archive` is not
-   * enough: an unloaded child then still runs with that policy.
+   * enough: an unloaded child then still runs with that policy. True when this call deleted it.
    */
-  private async deleteChild(threadId: string, child: Child) {
-    if (child.turnId || child.mapper.runningCommands().length) this.notice(`narrow:${randomUUID()}`, "A subagent ran with a wider permission mode; it was stopped.");
+  private async deleteChild(threadId: string, child: Child): Promise<boolean> {
+    if (child.turnId || child.mapper.runningCommands().length) this.notice(`narrow:${randomUUID()}`, "A subagent that ran, or may have run, with a wider permission mode was stopped.");
     await this.stopChild(threadId, child);
+    if (this.deleting.has(threadId)) return false;
+    this.deleting.add(threadId);
     try {
       await this.server.request("thread/delete", { threadId });
       this.forget(threadId);
+      return true;
     } catch (err) {
       // It stays known: its next turn is interrupted. Codex deletes the children of a child with it: such a one is gone already.
-      if (this.children.has(threadId) && !GONE.test((err as Error).message)) this.notice(`narrow_failed:${threadId}`, `Could not delete a subagent of a wider permission mode in Codex; it is interrupted if it runs again: ${(err as Error).message}`);
+      const gone = GONE.test((err as Error).message);
+      if (this.children.has(threadId) && !gone) this.notice(`narrow_failed:${threadId}`, `Could not delete a subagent in Codex that ran, or may have run, with a wider permission mode; it is interrupted if it runs again: ${(err as Error).message}`);
+      return gone && !this.children.has(threadId);
+    } finally {
+      this.deleting.delete(threadId);
     }
   }
 

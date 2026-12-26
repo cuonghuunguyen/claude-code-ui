@@ -5,7 +5,7 @@
 // the next one. It holds at a recorded server request until the client answers it (another decision ends the process with a stderr line), and at a recorded client
 // request until the same method comes. A `turn/interrupt` the recording does not have ends the turn as interrupted.
 // FAKE_CODEX_RESUME_ERROR: `thread/resume` fails with this message. A `/work/proj` of a recording is the cwd of the thread.
-// FAKE_CODEX_DELETE_ERROR: `thread/delete` fails with this message.
+// FAKE_CODEX_DELETE_ERROR: `thread/delete` fails with this message. FAKE_CODEX_DELETE_MS: how long it takes (default 200).
 // FAKE_CODEX_EFFORT: the configured `model_reasoning_effort` (default "high").
 import { appendFileSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -156,7 +156,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       send({ method: "thread/status/changed", params: { threadId: params.threadId, status: { type: "notLoaded" } } });
       send({ id, result: {} });
       send({ method: "thread/deleted", params: { threadId: params.threadId } });
-    }, 200);
+    }, Number(env.FAKE_CODEX_DELETE_MS ?? 200));
   }
   if (method === "thread/backgroundTerminals/list") return send({ id, result: { data: [] } });
   if (method === "thread/resume" && env.FAKE_CODEX_RESUME_ERROR) return send({ id, error: { code: -32600, message: env.FAKE_CODEX_RESUME_ERROR } });
