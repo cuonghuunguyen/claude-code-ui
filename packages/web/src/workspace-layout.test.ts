@@ -1,6 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
 import { NEW_TAB } from "./tabs.ts";
+import type { SavedTabs } from "./workspace-tabs.ts";
 import { type WorkspaceEffect, type WorkspaceHost, type WorkspaceIntent, type WorkspaceState, step } from "./workspace-layout.ts";
 
 // Session ids are uuids: the docked map and the split only take those.
@@ -127,5 +128,29 @@ describe("Quick compact beside a source with a background task", { tags: ["regre
     expect(r.state.active).toBe(N);
     expect(r.state.dockSel).toEqual({ side: S });
     has(r.effects, { type: "revealDock", area: "side" });
+  });
+});
+
+describe("a switch of Workspace", () => {
+  const to = (saved: Partial<SavedTabs>, open?: string): WorkspaceIntent => ({ type: "workspace", saved: { tabs: [], pinned: [], closed: [], split: undefined, active: undefined, ...saved }, open });
+
+  it("replaces tabs, pins, split, closed stack and active tab; left sessions go to the background, new ones are held", () => {
+    const split = { dir: "row" as const, ids: [C, D], at: 0, ratio: 0.5 };
+    const r = run(ws({ tabs: [A, `plan:${B}`], pinned: [A], active: A, docked: { [A]: "side" } }), to({ tabs: [C, D], pinned: [D], split, closed: [{ id: B, at: 0 }], active: C }));
+    expect(r.state).toMatchObject({ tabs: [C, D], pinned: [D], split, closed: [{ id: B, at: 0 }], active: C });
+    // A docked session of the left workspace stays docked.
+    expect(r.state.docked).toEqual({ [A]: "side" });
+    expect(r.effects).toEqual([{ type: "background", id: A }, { type: "background", id: B }, { type: "show", id: C }, { type: "show", id: D }, { type: "url", hash: `#${C}` }]);
+  });
+
+  it("an opened docked session shows in its dock; the workspace keeps its own active tab", { tags: ["regression"] }, () => {
+    const r = run(ws({ tabs: [A], active: A, docked: { [D]: "side" } }), to({ tabs: [B, C, D], active: C }, D));
+    expect(r.state.active).toBe(C);
+  });
+
+  it("opens the given tab; a missing active tab is the first; an empty layout is the New session tab", () => {
+    expect(run(ws(), to({ tabs: [A], active: A }, B)).state).toMatchObject({ tabs: [A, B], active: B });
+    expect(run(ws(), to({ tabs: [A, B], active: C })).state.active).toBe(A);
+    expect(run(ws({ tabs: [A], active: A }), to({})).state).toMatchObject({ tabs: [NEW_TAB], active: NEW_TAB });
   });
 });

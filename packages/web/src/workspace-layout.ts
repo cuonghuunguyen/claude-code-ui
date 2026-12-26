@@ -6,6 +6,7 @@ import { type Docked, dock, dockedIn, loadDocked, neighbourAfterDock, saveDocked
 import type { DockArea } from "./layout.ts";
 import { isPaneRef, isStandalone, ownerOf } from "./pane-ref.ts";
 import { type Split, type SplitDir, followSplit, isSession, loadSplit, nextAfterClose, placeIn, saveSplit, splitTo, switchRuns } from "./split.ts";
+import type { SavedTabs } from "./workspace-tabs.ts";
 import { FOCUS_TAB, NEW_TAB, closeMany, closeTab, insertPaneTab, loadPinned, loadTabs, moveGroup, moveGroupTo, moveTabIn, openTab, replaceTab, runFromHash, runHash, savePinned, saveTabs, setPinned, tabFromHash, tabHash } from "./tabs.ts";
 
 export type WorkspaceState = {
@@ -64,7 +65,9 @@ export type WorkspaceIntent =
   | { type: "setDocked"; docked: Docked }
   | { type: "forget"; id: string; deleted: boolean }
   | { type: "dropOwners"; owners: string[] }
-  | { type: "wide"; on: boolean };
+  | { type: "wide"; on: boolean }
+  /** Another Workspace's tabs replace these; `open` is shown (a tab it has not is added). */
+  | { type: "workspace"; saved: SavedTabs; open?: string };
 
 export type WorkspaceEffect =
   /** A tab shows it: hold. `explicit`: an open by the user (App adds the project when the view or list row is missing). */
@@ -222,6 +225,27 @@ function onStrip(d: Draft, f: (strip: string[]) => string[]) {
   const m = f(stripTabs(tabs, docked, wide));
   let i = 0;
   setTabs(d, tabs.map((x) => (wide && docked[x] ? x : m[i++]!)));
+}
+
+function switchWorkspace(d: Draft, saved: SavedTabs, open: string | undefined) {
+  const before = d.s.tabs;
+  // A docked session shows in its dock: the workspace keeps its own active tab.
+  let next = open && !(d.s.wide && d.s.docked[open]) ? open : saved.active;
+  let tabs = open && open !== FOCUS_TAB ? openTab(saved.tabs, open) : saved.tabs;
+  if (next !== FOCUS_TAB && !(next && tabs.includes(next))) next = tabs[0];
+  // Nothing to show: the New session tab, as in a new browser window.
+  if (!next) ((tabs = [NEW_TAB]), (next = NEW_TAB));
+  Object.assign(d.s, { tabs, pinned: saved.pinned, split: saved.split, closed: saved.closed, dockSel: {}, dockRun: {}, active: next, run: undefined });
+  // These are not tabs that this step added (no recommendation check, no New session tab for a docked one).
+  d.tabs0 = tabs;
+  // A session that leaves the window keeps its view (instant way back), without a Hold.
+  for (const o of new Set(before.filter((t) => t !== NEW_TAB && !isStandalone(t)).map(ownerOf))) if (!tabs.includes(o)) d.fx.push({ type: "background", id: o });
+  for (const t of tabs) {
+    if (before.includes(t)) continue;
+    if (isSession(t)) d.fx.push({ type: "show", id: t });
+    else if (isPaneRef(t) && !isStandalone(t)) d.fx.push({ type: "ensure", id: ownerOf(t) });
+  }
+  d.fx.push({ type: "url", hash: tabHash(next) });
 }
 
 function apply(d: Draft, i: WorkspaceIntent) {
@@ -435,6 +459,8 @@ function apply(d: Draft, i: WorkspaceIntent) {
     case "wide":
       s.wide = i.on;
       return;
+    case "workspace":
+      return switchWorkspace(d, i.saved, i.open);
   }
 }
 
@@ -460,29 +486,30 @@ function normalize(d: Draft, prev: WorkspaceState) {
 export function step(state: WorkspaceState, intent: WorkspaceIntent, host: WorkspaceHost): Step {
   const d: Draft = { s: { ...state }, fx: [], result: {}, host, tabs0: state.tabs };
   apply(d, intent);
-  normalize(d, state);
+  // Tabs that left with their workspace are not closed: their Docked entries stay.
+  normalize(d, intent.type === "workspace" ? { ...state, tabs: d.s.tabs } : state);
   const next = (Object.keys(state) as (keyof WorkspaceState)[]).every((k) => d.s[k] === state[k]) ? state : d.s;
   return { state: next, effects: d.fx, result: d.result };
 }
 
 /** Persists the slices a step changed. */
 export type Persist = (prev: WorkspaceState, next: WorkspaceState) => void;
-export const persistToStorage: Persist = (prev, next) => {
-  if (prev.tabs !== next.tabs) saveTabs(next.tabs);
-  if (prev.pinned !== next.pinned) savePinned(next.pinned);
-  if (prev.split !== next.split) saveSplit(next.split);
+/** `at`: the key suffix of the workspace the tabs belong to; the Docked map is shared by all. */
+export const persistToStorage = (prev: WorkspaceState, next: WorkspaceState, at = "") => {
+  if (prev.tabs !== next.tabs) saveTabs(next.tabs, at);
+  if (prev.pinned !== next.pinned) savePinned(next.pinned, at);
+  if (prev.split !== next.split) saveSplit(next.split, at);
   if (prev.docked !== next.docked) saveDocked(next.docked);
-  if (prev.closed !== next.closed) saveClosed(next.closed);
+  if (prev.closed !== next.closed) saveClosed(next.closed, at);
 };
 
-/** Initial state: the stored slices and the URL hash (`#<session>/agent/<run>`). */
-export function loadWorkspace(hash: string, wide: boolean): WorkspaceState {
+/** Initial state: the stored slices (`saved`: those of a Workspace; else All's) and the URL hash (`#<session>/agent/<run>`). */
+export function loadWorkspace(hash: string, wide: boolean, saved?: Omit<SavedTabs, "active">): WorkspaceState {
   const active = tabFromHash(hash);
-  const stored = loadTabs();
+  const { tabs: stored, pinned, split, closed } = saved ?? { tabs: loadTabs(), pinned: loadPinned(), split: loadSplit(), closed: loadClosed() };
   const tabs = active && active !== FOCUS_TAB ? openTab(stored, active) : stored;
-  const pinned = loadPinned();
   const docked = loadDocked();
-  const s: WorkspaceState = { tabs, pinned: pinned.some((id) => !tabs.includes(id)) ? pinned.filter((id) => tabs.includes(id)) : pinned, active, run: runFromHash(hash) || undefined, split: loadSplit(), docked, dockSel: {}, dockRun: {}, tabKeys: {}, heirOf: {}, closed: loadClosed(), wide };
+  const s: WorkspaceState = { tabs, pinned: pinned.some((id) => !tabs.includes(id)) ? pinned.filter((id) => tabs.includes(id)) : pinned, active, run: runFromHash(hash) || undefined, split, docked, dockSel: {}, dockRun: {}, tabKeys: {}, heirOf: {}, closed, wide };
   return { ...s, split: followSplit(s.split, active, stripOf(s)) };
 }
 
@@ -497,7 +524,7 @@ export function createWorkspaceLayout(host: WorkspaceHost, initial: WorkspaceSta
   let state = initial;
   const listeners = new Set<() => void>();
   // The first page load writes what it loaded (the tab of the URL hash joins the stored list); the docked map is only written by a change.
-  persist({ ...initial, tabs: [], pinned: [], split: undefined, closed: [] }, initial);
+  persist({ ...initial, tabs: [], pinned: [], split: undefined, closed: [], active: undefined }, initial);
   /** Runs the intent; the state is committed and listeners are told before the effects are performed, so an effect reads the new state. */
   function dispatch(intent: WorkspaceIntent): StepResult {
     const prev = state;

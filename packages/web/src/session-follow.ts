@@ -22,6 +22,8 @@ export type FollowHost = {
   /** The side of the Session's cwd is the local side. */
   isLocal(id: string): boolean;
   shownAs(id: string): "hash" | "aside" | "bubble" | "tab" | undefined;
+  /** A hidden pane of the page shows this Session (a left Workspace): a reconnect keeps its view, followed in the background (no Hold). */
+  kept?(id: string): boolean;
   hashId(): string | undefined;
   unread(id: string): boolean;
   pageVisible(): boolean;
@@ -456,7 +458,7 @@ export function createSessionFollow(host: FollowHost) {
       const rank = (id: string) => (id === h ? 0 : host.shownAs(id) === "aside" || host.shownAs(id) === "bubble" ? 1 : 2);
       for (const id of Object.keys(views).sort((x, y) => rank(x) - rank(y))) {
         if (host.shownAs(id) !== undefined) settle.push(subscribe(id));
-        else if (live(id)) background.push(id);
+        else if (live(id) || host.kept?.(id)) background.push(id);
         else follow.drop(id, { unsubscribe: false });
       }
       // Bounded wait: a request that never settles must not keep the background views and the repos from loading.

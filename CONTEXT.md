@@ -81,7 +81,7 @@ _Avoid_: OpenCode 2 Engine, backend
 A session tab shown in the side or bottom panel instead of the tabs bar (wide screens). It keeps its place in the stored tab list but is never the current session.
 
 **Workspace layout**:
-The tabs of this browser window with their order, pins, split, Docked sessions, closed-tab stack and active tab, and the rules between them (`workspace-layout.ts`).
+The tabs of one Workspace in this browser window with their order, pins, split, Docked sessions, closed-tab stack and active tab, and the rules between them (`workspace-layout.ts`); each Workspace (All too) has its own, except the Docked map, which all share.
 _Avoid_: layout alone (Layout = kind homes, `claude-ui.layout`)
 
 **Interrupted turn**:
@@ -112,7 +112,7 @@ A working directory the user added in claude-ui: opened with "Open project" (als
 _Avoid_: workspace (= a named subset of Projects), folder (folder = any directory in the folder browser)
 
 **Workspace**:
-A named subset of the Projects with an optional emoji, kept in the Hub's settings; a Project can be in several. The one a browser window shows filters the sidebar and the projects of a new Session. All (every Project) is built in. Sessions, Focus and notifications do not depend on it.
+A named subset of the Projects with an optional emoji, kept in the Hub's settings; a Project can be in several. The one a browser window shows filters the sidebar and the projects of a new Session, and has its own Workspace layout. All (every Project) is built in. Sessions, Focus and notifications do not depend on it.
 _Avoid_: space, project group, folder; Workspace layout (= tabs)
 
 **Project settings**:
