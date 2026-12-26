@@ -29,6 +29,8 @@ import { raf, watch } from "./runes.svelte.ts";
 export function createSend(app: App): SendSlice {
   let optimistic = $state.raw<Record<string, Pending[]>>({});
   let draftCwd = $state.raw<string>();
+  /** The project of a first send that is pending or failed: the box takes it again in a Workspace that has it. */
+  let sendCwd: string | undefined;
   let pick = $state.raw<DraftPick>(NEW_DRAFT);
   let defaultMode = $state.raw<PermissionMode>("default");
   let insert = $state.raw<string>();
@@ -131,7 +133,7 @@ export function createSend(app: App): SendSlice {
   watch(
     () => app.ws.tabs.includes(NEW_TAB) || app.ws.kept.includes(NEW_TAB),
     () => {
-      if (!app.ws.tabs.includes(NEW_TAB) && !app.ws.kept.includes(NEW_TAB)) pick = NEW_DRAFT;
+      if (!app.ws.tabs.includes(NEW_TAB) && !app.ws.kept.includes(NEW_TAB)) (pick = NEW_DRAFT), (sendCwd = undefined);
     },
   );
   // A /clear that ended without moving the tab (it failed, or was a no-op): the queued prompts go to the session they were typed in.
@@ -361,6 +363,7 @@ export function createSend(app: App): SendSlice {
     }
     // The box of a left workspace starts empty next time.
     app.ws.unkeep((id) => id === NEW_TAB);
+    sendCwd = undefined;
     // The user switched meanwhile: the session opens in the workspace the message was sent from, and the user stays. That workspace deleted: All.
     const to = app.workspaces.list.some((w) => w.id === from) ? from : ALL;
     if (to !== app.workspaces.stored) {
@@ -381,7 +384,7 @@ export function createSend(app: App): SendSlice {
     const key = pendingKey();
     const from = app.workspaces.stored;
     // The box keeps this project through a switch: the error of a failed send stays with its text.
-    draftCwd = cwd;
+    draftCwd = sendCwd = cwd;
     const perfMarks = firstSendMarks();
     // A retry is a new send: only its own failure may say the daemon took the message (the auto-open below waits for that).
     unprompted.sent = undefined;
@@ -441,6 +444,7 @@ export function createSend(app: App): SendSlice {
     if (cwd && !added) app.workspaces.reachCwd(cwd);
     const id = app.ws.activeId;
     const of = id && id !== NEW_TAB ? app.ws.sessionOf(ownerOf(id))?.cwd : undefined;
+    if (cwd) sendCwd = undefined;
     draftCwd = defaultDraftCwd({ cwd, activeCwd: of && app.workspaces.has(of) ? of : undefined, startable, assistantCwd: app.conn.assistantCwd, current: draftCwd });
     // A maximized bottom panel would hide the draft.
     app.panels.bottomMax = false;
@@ -514,7 +518,12 @@ export function createSend(app: App): SendSlice {
     get draftCwd() {
       return draftCwd;
     },
+    get sendCwd() {
+      return sendCwd;
+    },
     set draftCwd(v) {
+      // Another project chosen in the box.
+      if (v !== undefined && v !== sendCwd) sendCwd = undefined;
       draftCwd = v;
     },
     get pick() {

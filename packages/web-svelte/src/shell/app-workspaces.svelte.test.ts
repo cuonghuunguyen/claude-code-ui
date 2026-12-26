@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem, Workspace } from "@claude-ui/protocol";
 import { DEFAULTS } from "../../../daemon/src/settings.ts";
 import { clearDrafts, saveDraftImages } from "@web/drafts.ts";
-import { emit, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, settingsChanged, settle, tabIds, toast } from "./app-test-utils.svelte.ts";
+import { emit, press, reconnect, setStatus, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, settingsChanged, settle, tabIds, toast } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
@@ -694,5 +694,106 @@ describe("workspaces: a switch loses nothing", { tags: ["regression"] }, () => {
     const message = toast(page.el)!.textContent;
     await pick("be");
     expect(toast(page.el)?.textContent).toBe(message);
+  });
+
+  const panes = () => [...page.el.querySelectorAll<HTMLElement>("main [data-session-id], [data-session-id]:not(button)")].map((e) => e.dataset.sessionId);
+
+  it("a session deleted after its /clear breaks no tab", async () => {
+    const NEXT = "dddddddd-dddd-dddd-dddd-dddddddddddd";
+    useTabs([APP, API]);
+    save("be", [API]);
+    const errors: string[] = [];
+    const onError = (e: ErrorEvent) => (errors.push(String(e.error ?? e.message)), e.preventDefault());
+    window.addEventListener("error", onError);
+    await start();
+    await hashTo(`#${APP}`);
+    await away();
+    let sessions = [item(APP, "/work/app"), item(NEXT, "/work/app"), item(API, "/work/api")];
+    replies["session.list"] = () => ({ sessions, projects: [...projects] });
+    emit({ type: "event", sessionId: APP, seq: 1, part: { type: "session_cleared", id: "c1", sessionId: NEXT } });
+    await settle(100);
+    sessions = sessions.filter((x) => x.id !== APP);
+    sessionsChanged({ type: "sessions.changed", deleted: APP });
+    await settle(100);
+    await hashTo(`#${API}`);
+    window.removeEventListener("error", onError);
+    expect(errors).toEqual([]);
+    expect(panes()).not.toContain(APP);
+  });
+
+  it("a half-typed bash command of a left workspace survives a reconnect, with no Hold", async () => {
+    useTabs([API, APP]);
+    save("be", [API]);
+    extra = { "session.list": () => ({ sessions: [item(APP, "/work/app", "closed"), item(API, "/work/api")], projects: [...projects] }) };
+    await start();
+    await hashTo(`#${APP}`);
+    await key(inPane(APP), "!");
+    await write(inPane(APP), "npm run deploy");
+    await pick("be");
+    setStatus("reconnecting");
+    await settle();
+    sent.length = 0;
+    setStatus("connected");
+    reconnect();
+    await settle(200);
+    expect(sent.filter((m) => m.type === "session.subscribe" && m.sessionId === APP).map((m) => m.background)).toEqual([true]);
+    await pick("all");
+    await settle(200);
+    expect(inPane(APP).value).toBe("npm run deploy");
+  });
+
+  for (const newTabThere of [false, true])
+    it(`a failed first message keeps its project through a switch${newTabThere ? " to a workspace with its own New session tab" : ""}`, async () => {
+      useTabs([APP]);
+      save("be", newTabThere ? [API, "new"] : [API]);
+      let fail!: (e: Error) => void;
+      // The other project is first: without the kept one the box would not suggest "app" by chance.
+      extra = { "session.list": () => ({ sessions: [item(APP, "/work/app"), item(API, "/work/api")], projects: ["/work/api", "/work/app"] }), "session.create": () => new Promise((_, r) => (fail = r)) };
+      await start();
+      await hashTo(`#${APP}`);
+      q("tab-new")!.click();
+      await settle();
+      await write(newBox(), "message for app");
+      await key(newBox(), "Enter");
+      await pick("be");
+      if (newTabThere) expect(q("project-chip")!.textContent).toContain("api");
+      fail(new Error("spawn failed"));
+      await settle(200);
+      await pick("all");
+      expect(q("project-chip")!.textContent).toContain("app");
+      // With a New session tab there, its project replaced the box's one in between, which ends the error line.
+      if (!newTabThere) expect(page.el.querySelector('[data-testid="new-session-tab"]')!.textContent).toContain("spawn failed");
+    });
+
+  it("a deleted workspace leaves no hidden pane", async () => {
+    useTabs([APP]);
+    save("be", [API]);
+    await start();
+    await hashTo(`#${APP}`);
+    await away();
+    expect(panes()).toContain(API);
+    settingsChanged({ type: "settings_changed", settings: settings([]) });
+    await settle(200);
+    expect(panes()).not.toContain(API);
+    expect(panes()).toContain(APP);
+  });
+
+  it("a switch from the command palette puts the focus in the prompt box of the shown tab", async () => {
+    // jsdom has no layout: a prompt box in a hidden pane has no layout box.
+    const layout = vi.spyOn(HTMLElement.prototype, "offsetParent", "get").mockImplementation(function (this: HTMLElement) {
+      return this.closest('[style*="display: none"]') ? null : document.body;
+    });
+    useTabs([API, APP]);
+    save("be", [API]);
+    await start();
+    await hashTo(`#${APP}`);
+    inPane(APP).focus();
+    await press({ key: "o", code: "KeyO", ctrlKey: true, altKey: true });
+    await settle(100);
+    const row = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((e) => e.textContent!.includes("Backend"))!;
+    row.click();
+    await settle(300);
+    expect(document.activeElement).toBe(inPane(API));
+    layout.mockRestore();
   });
 });

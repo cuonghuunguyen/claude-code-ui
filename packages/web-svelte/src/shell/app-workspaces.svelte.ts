@@ -80,8 +80,11 @@ export function createWorkspaces(app: App): WorkspacesSlice {
     saveCurrent(id);
     // The first project of the new workspace is suggested instead of a folder outside it.
     const draft = app.send.draftCwd;
-    if (draft && !has(draft)) app.send.draftCwd = undefined;
+    const sending = app.send.sendCwd;
     show(id, open);
+    // The box of a failed send keeps its project (and so its error) where no New session tab shows it.
+    if (draft && !has(draft) && (draft !== sending || app.ws.tabs.includes(NEW_TAB))) app.send.draftCwd = undefined;
+    if (sending && has(sending)) app.send.draftCwd = sending;
     if (open) app.ws.store.dispatch({ type: "open", id: open });
   }
 
@@ -145,7 +148,13 @@ export function createWorkspaces(app: App): WorkspacesSlice {
       // The tabs of deleted workspaces go. A broken settings file reads as an empty list: an empty one counts only when a change told it.
       const told = app.conn.settingsChanged !== broadcasts;
       broadcasts = app.conn.settingsChanged;
-      if (next.length || told) edit((m) => m.keepSaved(next.map((w) => w.id)));
+      if (next.length || told)
+        edit((m) => {
+          m.keepSaved(next.map((w) => w.id));
+          // Hidden panes that no tab of a Workspace left reaches.
+          const used = new Set([...app.ws.tabs, ...savedLayouts().flatMap((s) => s.tabs)]);
+          app.ws.unkeep((id) => !used.has(id));
+        });
     },
   );
 

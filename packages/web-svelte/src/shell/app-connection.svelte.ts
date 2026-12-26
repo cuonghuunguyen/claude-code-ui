@@ -110,6 +110,7 @@ export function createConn(app: App): ConnSlice {
     listed: (id) => list.find((s) => s.id === id),
     isLocal: (id) => (sideOf.sideOf(list.find((x) => x.id === id)?.cwd ?? infos[id]?.cwd ?? "") ?? LOCAL_SIDE) === LOCAL_SIDE,
     shownAs: (id) => (shownHashId() === id ? "hash" : app.asides.asides.some((a) => a.id === id) ? "aside" : app.bubble?.shownId === id ? "bubble" : app.ws.store.get().tabs.includes(id) ? "tab" : undefined),
+    kept: (id) => app.ws.kept.includes(id),
     hashId: () => shownHashId(),
     unread: (id) => app.tabs.unread.has(id),
     pageVisible: () => document.visibilityState === "visible",
@@ -246,6 +247,7 @@ export function createConn(app: App): ConnSlice {
     delete app.send.clearQueue[sessionId];
     // Its pane tabs go with it (its file tabs go back to Files through the effect on `tabs`); the shown session's neighbour becomes active when it was deleted.
     const before = app.ws.store.get().active;
+    app.ws.unkeep((id) => id === sessionId);
     app.ws.store.dispatch({ type: "forget", id: sessionId, deleted });
     app.workspaces.edit((m) => m.forgetOwners(new Set([sessionId])));
     if (deleted && app.ws.store.get().active && app.ws.store.get().active !== before) app.ws.afterOpen(before);

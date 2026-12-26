@@ -148,6 +148,8 @@ export function createWs(app: App): WsSlice {
     if (isShown && document.activeElement && document.activeElement === shownPrompt()) refocus = to;
     // The layout moves the tab key, pin, place, dock and split slot to `to`; the shown tab opens it.
     if (isShown) openUi(to);
+    // Its key goes to `to`: a hidden pane kept under the old id would take the same key.
+    if (store.get().tabs.includes(from)) unkeep((x) => x === from);
     store.dispatch({ type: "heir", from, to });
     app.workspaces.edit((m) => m.renameTab(from, to));
   }
