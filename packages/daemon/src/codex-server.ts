@@ -61,6 +61,8 @@ export type CodexServer = {
   env(): NodeJS.ProcessEnv;
   /** Each notification `method`, of any thread or none. The returned function ends it. */
   onGlobal(method: string, cb: (params: Json) => void): () => void;
+  /** The process is ready, once per process. */
+  onStart(cb: () => void): void;
   /** The process ended or was stopped, once per process. */
   onEnd(cb: () => void): () => void;
   /** Every text of Codex that is shown, logged or kept goes through it. */
@@ -93,6 +95,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
   const timeoutMs = o.timeoutMs ?? TIMEOUT_MS;
   const redact = createCodexRedact();
   const globals = new Map<string, Set<(params: Json) => void>>();
+  const starters = new Set<() => void>();
   const enders = new Set<() => void>();
   const env = () => ({ ...process.env, ...o.env });
   let proc: Proc | undefined;
@@ -355,6 +358,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
       p.ready = true;
       version = found.version;
       lastError = undefined;
+      for (const cb of starters) cb();
       return p;
     } catch (err) {
       if (p) void stop(p);
@@ -401,6 +405,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
       globals.set(method, set.add(cb));
       return () => void set.delete(cb);
     },
+    onStart: (cb) => void starters.add(cb),
     onEnd: (cb) => (enders.add(cb), () => void enders.delete(cb)),
     redact,
     async check() {

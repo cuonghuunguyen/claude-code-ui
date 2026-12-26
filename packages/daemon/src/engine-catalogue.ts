@@ -1,6 +1,6 @@
 // The Engine catalogue (CONTEXT.md "Engine catalogue", ADR 0012): everything about the stored sessions of one Engine outside a live run.
 // The `Engine` (engine.ts) is the live run; `catalogue.engine` reaches it. server.ts knows only this interface and the registry.
-import type { ClientMessage, Engine as EngineName, EngineCapabilities, ModelInfo, PermissionMode, ServerMessage, SessionListItem, SlashCommand } from "@claude-ui/protocol";
+import type { ClientMessage, Engine as EngineName, EngineCapabilities, ModelInfo, PermissionMode, PlanUsage, ServerMessage, SessionListItem, SlashCommand } from "@claude-ui/protocol";
 import type { Engine } from "./engine.ts";
 import type { Session, SessionSettings } from "./session.ts";
 import type { Link, SessionSettingsStore } from "./session-settings.ts";
@@ -103,6 +103,8 @@ export interface EngineCatalogue {
   onServerUp?(cb: () => void): void;
   /** The app settings changed (`settings.set`). */
   settingsChanged?(before: Settings, after: Settings): void;
+  /** The plan limits of the Engine's own login; null = none known, or none apply. Never starts the Engine's server. Absent = the Engine has none, or (Claude) one per account. */
+  usage?(): PlanUsage | null;
   /** Requests only this Engine answers (its provider login, its server restart). */
   requests?: Partial<Record<ClientMessage["type"], EngineRequest>>;
   close(): Promise<void>;

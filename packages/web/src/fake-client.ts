@@ -44,6 +44,7 @@ export function connect(opts: Opts): Client {
     if (m.type === "sessions.changed") return opts.onSessionsChanged?.(m);
     if (m.type === "plan_usage") return opts.onPlanUsage?.(m.usage);
     if (m.type === "account_usage") return opts.onAccountUsage?.(m.key, m.usage);
+    if (m.type === "engine_usage") return opts.onEngineUsage?.(m.engine, m.usage);
     if (m.type === "settings_changed") return opts.onSettingsChanged?.(m);
     if (m.type === "opencode.providersChanged") return opts.onProvidersChanged?.("opencode");
     if (m.type === "codex.account") return opts.onCodexAccount?.({ account: m.account, login: m.login });
