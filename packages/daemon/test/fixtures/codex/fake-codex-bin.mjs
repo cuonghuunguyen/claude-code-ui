@@ -15,7 +15,7 @@
 // FAKE_CODEX_START_MS: how long each `thread/start` after the first one takes.
 // FAKE_CODEX_EFFORT: the configured `model_reasoning_effort` (default "high"). FAKE_CODEX_INSTRUCTIONS: the configured `developer_instructions`.
 // A server request of a script with `open: true` next to `msg` is not waited for: the lines after it come at once.
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
@@ -89,7 +89,13 @@ const readDb = () => {
     if (env.FAKE_CODEX_DATA) db = JSON.parse(readFileSync(env.FAKE_CODEX_DATA, "utf8"));
   } catch {}
 };
-const writeDb = () => env.FAKE_CODEX_DATA && writeFileSync(env.FAKE_CODEX_DATA, JSON.stringify(db));
+/** By rename: a test that reads the file meanwhile gets it whole. */
+const writeDb = () => {
+  if (!env.FAKE_CODEX_DATA) return;
+  const next = `${env.FAKE_CODEX_DATA}.${process.pid}`;
+  writeFileSync(next, JSON.stringify(db));
+  renameSync(next, env.FAKE_CODEX_DATA);
+};
 const cwds = new Map();
 /** Keeps what a played message says about the thread. */
 function store({ method, params }) {
