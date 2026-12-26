@@ -58,6 +58,8 @@ export type CodexServer = {
   check(): Promise<CodexStatus>;
   /** Stops the process and forgets the version and the last error (the path changed). */
   reset(): Promise<void>;
+  /** `cb` runs each time a process is up. */
+  onUp(cb: () => void): void;
   /** Stops the process; later requests fail. Ends its stdin before the first await. Never rejects. */
   close(): Promise<void>;
 };
@@ -91,6 +93,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
   const handlers = new Map<string, ThreadHandler>();
   /** Child thread → parent thread. */
   const parents = new Map<string, string>();
+  const upListeners: (() => void)[] = [];
   /** `turn/started` of a thread nobody owns yet: a child's can come before the parent names it. */
   const orphans = new Map<string, Json>();
 
@@ -324,6 +327,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
       p.ready = true;
       version = found.version;
       lastError = undefined;
+      for (const cb of upListeners) cb();
       return p;
     } catch (err) {
       if (p) void stop(p);
@@ -364,6 +368,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     adopt: (threadId, parentId) => void (!owner(threadId) && threadId !== parentId && parents.set(threadId, parentId)),
     request: async <T>(method: string, params: unknown) => ask<T>(await ensure(), method, params),
     running: () => !!proc?.ready,
+    onUp: (cb) => void upListeners.push(cb),
     async check() {
       const path = o.path() || undefined;
       const at = path && { path };

@@ -8,7 +8,8 @@
 // FAKE_CODEX_DELETE_ERROR: `thread/delete` fails with this message. FAKE_CODEX_DELETE_MS: how long it takes (default 200).
 // FAKE_CODEX_DATA=<file>: the stored threads as JSON (in memory without it), read again for each request, so a test can write what another Codex does. A thread:
 // {id, cwd, name, preview, source, updatedAt, archived, parentThreadId, turns, locked, modelProvider}; `locked`: another Codex has it open. One with a
-// `modelProvider` is of another provider than the configured one.
+// `modelProvider` is of another provider than the configured one. A fork has `forkedFromId`, and its copied turns name their thread in `of`: that one is not deleted.
+// FAKE_CODEX_FAIL_ON=<method>: that request is refused.
 // FAKE_CODEX_REVERT_ERROR: it fails with this message, after 300 ms.
 // A `turn/steer` during a turn is accepted; the recording's own one, when it has one, gives the rest (its message is read later). Without a running turn it is refused as by the real one.
 // FAKE_CODEX_STEER=late|closed: every `turn/steer` is refused because the turn ended; late: after `turn/completed`, closed: before it. Another value: refused with it as the message.
@@ -112,22 +113,40 @@ const page = (rows, { limit = 25, cursor }) => {
   return { data: rows.slice(at, at + limit), nextCursor: rows.length > at + limit ? String(at + limit) : null };
 };
 const under = (t, ancestor) => !!t?.parentThreadId && (t.parentThreadId === ancestor || under(db.find((x) => x.id === t.parentThreadId), ancestor));
+/** The first `at` turns of a thread for a fork. A turn stays with the thread that made it, but all that `t` inherited itself are read from `t`. */
+const inherited = (t, at) => {
+  const edge = t.turns.findLastIndex((x) => x.of);
+  return structuredClone(t.turns.slice(0, at)).map((x, i) => (i === edge ? { ...x, of: t.id } : { of: t.id, ...x }));
+};
 /** The answer of the real one to a request about a stored thread; undefined: not such a request. */
 function stored(method, params) {
   const t = db.find((x) => x.id === params.threadId);
-  const row = ({ turns: _, locked: __, archived: ___, ...x }) => ({ name: null, preview: "", source: "vscode", updatedAt: 1, parentThreadId: null, ...x, turns: [] });
+  const row = ({ turns: _, locked: __, archived: ___, ...x }) => ({ forkedFromId: null, name: null, preview: "", source: "vscode", updatedAt: 1, parentThreadId: null, ...x, turns: [] });
   const missing = { error: `no rollout found for thread id ${params.threadId}` };
   const locked = { error: `thread ${params.threadId} already has an active writer` };
   switch (method) {
     case "thread/list": {
       const kind = (x) => (x.parentThreadId ? "subAgent" : (x.source ?? "vscode"));
       const rows = db.filter((x) => !!x.archived === !!params.archived && (!x.modelProvider || params.modelProviders?.length === 0) && (!params.cwd || params.cwd.includes(x.cwd)) && (!params.sourceKinds || params.sourceKinds.includes(kind(x))) && (!params.ancestorThreadId || under(x, params.ancestorThreadId)));
-      return { result: page(rows.map(row), params) };
+      // Only a read names the source of a fork.
+      return { result: page(rows.map((x) => ({ ...row(x), forkedFromId: null })), params) };
     }
     case "thread/read":
       return t ? { result: { thread: row(t) } } : { error: `thread not loaded: ${params.threadId}` };
     case "thread/turns/list":
-      return t ? { result: page(params.sortDirection === "desc" ? [...t.turns].reverse() : t.turns, params) } : { error: `thread not loaded: ${params.threadId}` };
+    {
+      if (!t) return { error: cwds.has(params.threadId) ? `thread ${params.threadId} is not materialized yet; thread/turns/list is unavailable before first user message` : `thread not loaded: ${params.threadId}` };
+      const rows = t.turns.map((x) => (play && !play.ended && x.id === play.turnId ? { ...x, status: "inProgress" } : x));
+      return { result: page(params.sortDirection === "desc" ? rows.reverse() : rows, params) };
+    }
+    case "thread/fork": {
+      if (!t?.turns.length) return missing;
+      const at = params.beforeTurnId ? t.turns.findIndex((x) => x.id === params.beforeTurnId) : t.turns.length;
+      if (at < 0) return { error: `turn not found: ${params.beforeTurnId}` };
+      const fork = { id: v7(), cwd: params.cwd ?? t.cwd, name: t.name, preview: at ? t.preview : "", updatedAt: 1, forkedFromId: t.id, turns: inherited(t, at) };
+      db.push(fork);
+      return { result: { thread: row(fork) }, notes: [] };
+    }
     case "thread/name/set":
       if (!t || t.archived) return missing;
       t.name = params.name;
@@ -145,6 +164,7 @@ function stored(method, params) {
       return t?.locked ? locked : undefined;
     case "thread/delete":
       if (t?.locked) return locked;
+      if (db.some((x) => x.id !== params.threadId && !under(x, params.threadId) && x.turns.some((turn) => turn.of === params.threadId || under(db.find((y) => y.id === turn.of), params.threadId)))) return { error: `cannot delete thread ${params.threadId}: forked history still references it` };
       db = db.filter((x) => x.id !== params.threadId && !under(x, params.threadId));
   }
 }
@@ -241,6 +261,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return;
   }
   if (method && method === env.FAKE_CODEX_HANG_ON) return;
+  if (method && method === env.FAKE_CODEX_FAIL_ON) return send({ id, error: { code: -32600, message: "failed" } });
   if (ready && played(msg)) return;
   if (id === undefined || !method) return;
   if (method === "initialize") {

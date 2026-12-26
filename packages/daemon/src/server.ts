@@ -1998,7 +1998,7 @@ export function createDaemon(opts: {
       origins,
       // A worker of a listed coordinator shows under it, also when the user removed the worker's project.
       // An Aside is not listed (the OpenCode catalogues name every fork).
-      sessions: all2.filter((s) => !read().linked.get(s.id)?.ownerId && (topIds.has(s.id) || (s.coordinatorId && topIds.has(s.coordinatorId)))).sort((a, b) => b.lastActivity - a.lastActivity),
+      sessions: all2.filter((s) => !read().linked.get(s.id)?.ownerId && !asideOf(s.id) && (topIds.has(s.id) || (s.coordinatorId && topIds.has(s.coordinatorId)))).sort((a, b) => b.lastActivity - a.lastActivity),
       permissionModes: catalogues.byName(DEFAULT_ENGINE)?.entry().permissionModes ?? [],
     };
   }
@@ -2078,6 +2078,15 @@ export function createDaemon(opts: {
     const state = at.live?.info().state;
     // `force` (an Aside overlay closing): Session.close() ends the CLI and abandons its pending requests.
     if (!force && (state === "running" || state === "needs_input")) return { code: "session_running", message: "stop the session before deleting it" };
+    const owner = catalogues.ownerOf(id, at.live);
+    if (owner?.deleteBlock) {
+      const block = await owner.deleteBlock(id).catch((e: Error) => e.message);
+      if (block) return { code: "delete_failed", message: block };
+      for (const [aside, l] of [...settings.entries()]) {
+        const err = l.ownerId === id ? await deleteSessionById(aside, true) : undefined;
+        if (err && err.code !== "unknown_session") return err;
+      }
+    }
     // The CLI exits first: it writes session metadata on exit, which would recreate the transcript. A failed delete keeps the transcript.
     autoContinue.cancel(id);
     queue.drop(id);

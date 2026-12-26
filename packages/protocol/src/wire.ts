@@ -57,6 +57,8 @@ export type EngineCapabilities = {
   effort: boolean;
   rewind: boolean;
   fork: boolean;
+  /** Fork from a prompt (`session.fork` with `messageId`). Absent = false. */
+  forkAt?: boolean;
   steering: boolean;
   slashCommands: boolean;
   planMeter: boolean;
@@ -364,7 +366,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "aside.open"; sessionId: string; text: string }
   /** Quick compact (docs/spec.md "Quick compact"): digests the session into a new one on the same Engine, or in place (the reply's `session.id` is the source's) when its `quickCompactInPlace` flag is set. A new session archives the source session (at once, or when its background tasks end: reply `source`). Reply QuickCompactResult; errors unknown_session, quick_compact_busy (a turn or background task runs, a terminal CLI has the session open; `message` is the reason), quick_compact_unavailable, quick_compact_failed. */
   | { type: "session.quickCompact"; sessionId: string }
-  /** /fork (GH-1310, OpenCode): a new session with the history before user message `messageId` (all of it without one), the settings of this one. Reply SessionForkResult; errors unknown_session, fork_unavailable, fork_failed, bad_request. */
+  /** /fork (GH-1310, `forkAt`): a new session with the history before user message `messageId` (all of it without one), the settings of this one. Reply SessionForkResult; errors unknown_session, fork_unavailable, fork_failed, bad_request. */
   | { type: "session.fork"; sessionId: string; messageId?: string }
   /** /share and /unshare (GH-1310, OpenCode 1): turns the session's share link on (an existing link is reused) or off. Reply SessionShareResult (`url` when on); errors unknown_session, bad_request, share_unsupported, share_failed (`message` is OpenCode's, e.g. "Sharing is disabled in configuration"). */
   | { type: "session.share"; sessionId: string; on: boolean }
