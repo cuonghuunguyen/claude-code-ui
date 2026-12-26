@@ -8,7 +8,7 @@ import { checkLive, STOPPED_CALL, ToolError as DaemonToolError } from "./daemon-
 import { z } from "zod";
 import { EFFORTS, WORKER_ENGINES, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, type AgentInfo, type Engine, type Event, type ModelInfo, type Part, type PermissionMode, type SessionListItem, type SessionState, type Settings, type Worktree, type WorktreeCreateResult } from "@claude-ui/protocol";
 import { basename } from "node:path";
-import { MAX_READ, MAX_TEXT, PAGE, cut, partText, readMore, replay } from "./session-text.ts";
+import { MAX_READ, MAX_TEXT, PAGE, cut, partText, readMore, replay, turnError } from "./session-text.ts";
 import { WorktreeError, type CreateWorktreeOptions } from "./git.ts";
 import { BackgroundRunningError } from "./engine.ts";
 import { OPENCODE_MODES } from "./opencode-engine.ts";
@@ -54,7 +54,7 @@ export function checkRemoteWorker(w: unknown, mode: PermissionMode | undefined):
   if (mode !== undefined && (mode === "bypassPermissions" || mode === "dontAsk")) return `a worker does not run in ${mode}`;
   return undefined;
 }
-const CODEX_DONT_ASK = "A Codex worker in dontAsk could only read. Pass mode: plan, default, acceptEdits or auto.";
+export const CODEX_DONT_ASK = "A Codex session in dontAsk could only read. Pass mode: plan, default, acceptEdits or auto.";
 const CODEX_OFF = "Codex is turned off in Settings › Engines, and only the user turns it on. Use claude or opencode.";
 const CODEX_LATE = "Codex was turned on after your tools were loaded. You can use it once your session is started again; until then use claude or opencode.";
 const EVENT_TYPES = ["denied", "turn_end", "error", "stalled", "unreachable", "back", "ended"] as const;
@@ -110,6 +110,8 @@ export type WorkerEvent = {
   /** turn_end, stalled closed_idle: the worker's last reply text. */
   result?: string;
   isError?: boolean;
+  /** turn_end with isError: why, when the Engine tells it outside the reply (Codex, OpenCode). */
+  error?: string;
   interrupted?: boolean;
   /** turn_end: the daemon closed the worker's CLI after the turn (Close finished workers); worker_send resumes it. */
   closed?: true;
@@ -751,8 +753,11 @@ export function createOrchestration(deps: OrchestrationDeps) {
     if (p.type === "turn_result" || p.type === "turn_interrupted") {
       const t = lastText.get(s.id);
       e.result = cut(t?.text ?? "", MAX_TEXT, t && readMore(l.name, t.id));
-      if (p.type === "turn_result") e.isError = p.isError;
-      else e.interrupted = true;
+      if (p.type === "turn_result") {
+        e.isError = p.isError;
+        const why = p.isError ? turnError(s) : undefined;
+        if (why) e.error = cut(why);
+      } else e.interrupted = true;
     } else if (p.type === "tool_call") {
       e.toolUseId = p.toolUseId;
       e.tool = p.tool;
@@ -1303,7 +1308,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
       ),
       def(
         "worker_wait",
-        `Wait for worker events: denied (cannot be undone), turn_end (\`result\`: first ${MAX_TEXT} characters, \`closed: true\`: the daemon closed the CLI), error, stalled (\`reason\`; \`result\` for closed_idle; a report only, the worker is not stopped), and for a worker on a Side: unreachable (the Side's connection dropped; the worker may still run), back (it returned, missed events follow), ended (\`reason\`: side_restarted or side_unreachable; worker_send resumes it once the Side is back). Returns unread events at once, else waits up to timeoutMs (default ${DEFAULT_WAIT_MS}, max ${MAX_WAIT_MS}); an empty list on timeout.`,
+        `Wait for worker events: denied (cannot be undone), turn_end (\`result\`: first ${MAX_TEXT} characters, \`error\`: why a turn failed, \`closed: true\`: the daemon closed the CLI), error, stalled (\`reason\`; \`result\` for closed_idle; a report only, the worker is not stopped), and for a worker on a Side: unreachable (the Side's connection dropped; the worker may still run), back (it returned, missed events follow), ended (\`reason\`: side_restarted or side_unreachable; worker_send resumes it once the Side is back). Returns unread events at once, else waits up to timeoutMs (default ${DEFAULT_WAIT_MS}, max ${MAX_WAIT_MS}); an empty list on timeout.`,
         {
           names: z.array(name).max(50).optional(),
           types: z.array(z.enum(EVENT_TYPES)).max(EVENT_TYPES.length).optional(),

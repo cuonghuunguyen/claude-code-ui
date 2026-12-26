@@ -27,6 +27,19 @@ export function replay(s: Pick<Session, "subscribe">, main = false) {
   return parts;
 }
 
+/** Codex and OpenCode tell in a notice why a turn failed (or their process ended); Claude tells it as its reply. */
+const isTurnError = (p: Part) => p.type === "notice" && /^(error|crash):/.test(p.id);
+
+/** Why the last turn of a session failed; undefined when no notice tells it. */
+export function turnError(s: Pick<Session, "subscribe">): string | undefined {
+  let text: string | undefined;
+  for (const p of replay(s, true).values()) {
+    if (p.type === "user_text") text = undefined;
+    else if (p.type === "notice" && isTurnError(p)) text = p.text;
+  }
+  return text;
+}
+
 /** One timeline line of a main-thread part; none for parts with nothing to read. `tool`: the read call a cut reply names. */
 export function partText(p: Part, name: string, tool = "worker_read"): string[] {
   switch (p.type) {
@@ -40,6 +53,8 @@ export function partText(p: Part, name: string, tool = "worker_read"): string[] 
       return [`question ${p.requestId} (${p.settled ? (p.answers ? `answered: ${cut(JSON.stringify(p.answers), 500)}` : "cancelled") : "pending, waiting for the user"}): ${cut(p.questions.map((q) => q.question).join(" | "), 1000)}`];
     case "permission_request":
       return [`permission request ${p.requestId} for ${p.tool} (${p.settled ? `${p.decision ?? "settled"}` : "pending, waiting for the user"})`];
+    case "notice":
+      return isTurnError(p) ? [`error: ${cut(p.text)}`] : [];
     case "turn_result":
       return [`turn ended${p.isError ? " with an error" : ""}`];
     case "turn_interrupted":

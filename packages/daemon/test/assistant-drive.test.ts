@@ -97,7 +97,7 @@ function setup(o: { sessions?: Record<string, FakeSession & { cwd: string }>; li
       { value: "sonnet", supportsAutoMode: true },
       { value: "haiku", supportsAutoMode: false },
     ],
-    catalogues: { ownerOf: () => owner },
+    catalogues: { ownerOf: () => owner, byName: () => owner },
     deleteSessionById: vi.fn(async (id: string) => (live.get(id)?.info().state === "running" ? { code: "session_running", message: "stop" } : undefined)),
   } as unknown as AssistantDeps;
   const tools = driveTools(deps, access as never);
@@ -205,6 +205,11 @@ describe("session_start", () => {
     const f = setup({ sendError: "nope" });
     await expect(f.call("session_start", { project: "full-app", prompt: "x" })).rejects.toThrow("first prompt failed: nope");
     expect(f.links["new-1"]).toBeUndefined();
+  });
+  it("starts no Codex session that could only read: Don't ask of the Assistant itself is refused", async () => {
+    const { call, created } = setup({ mode: "dontAsk" });
+    await expect(call("session_start", { project: "full-app", prompt: "x", engine: "codex" })).rejects.toThrow("A Codex session in dontAsk could only read.");
+    expect(created).toEqual([]);
   });
   it("never offers bypassPermissions or dontAsk", () => {
     const { tools } = setup();

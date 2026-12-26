@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import type { ServerMessage } from "@claude-ui/protocol";
+import type { CodexAccountResult, ServerMessage } from "@claude-ui/protocol";
 import { claudeBin } from "../claude-bin.ts";
 import { ToolError } from "../daemon-mcp.ts";
 import type { EngineRequest } from "../engine-catalogue.ts";
@@ -111,14 +111,36 @@ export const helpTools: AssistantToolSet = (deps) => {
     return hits[0];
   }
 
-  /** The OpenCode status through the catalogue that answers `opencode.status`; undefined when OpenCode is off. */
-  async function openCodeStatus(): Promise<{ state?: string; version?: string; message?: string } | undefined> {
-    const request = deps.catalogues.all.map((c) => c.requests?.["opencode.status"]).find((r): r is EngineRequest => !!r);
+  /** The answer of the catalogue that takes `type`; undefined when its Engine is off. */
+  async function askEngine<T>(type: "opencode.status" | "codex.status" | "codex.account"): Promise<T | undefined> {
+    const request = deps.catalogues.all.filter((c) => !c.off?.()).map((c) => c.requests?.[type]).find((r): r is EngineRequest => !!r);
     if (!request) return undefined;
     let result: unknown;
     let failed: string | undefined;
-    await request({ type: "opencode.status" } as Parameters<EngineRequest>[0], (r) => (result = r), (_code, message) => (failed = message));
-    return failed ? { state: "failed", message: failed } : (result as { state?: string; version?: string; message?: string });
+    await request({ type } as Parameters<EngineRequest>[0], (r) => (result = r), (_code, message) => (failed = message));
+    if (failed) throw new Error(failed);
+    return result as T;
+  }
+  type Status = { state?: string; version?: string; message?: string };
+
+  /** What Codex still needs from the user; undefined while it is off. `codex.account` without `start` starts nothing. No e-mail goes to the model. */
+  async function codexStep(): Promise<Step | undefined> {
+    const step = "codex";
+    try {
+      const s = await askEngine<Status>("codex.status");
+      if (!s) return undefined;
+      if (s.state === "missing") return { step, ok: false, detail: s.message ?? "Codex is not installed.", fix: "Install Codex or set its path in Settings › Engines › Codex, or turn Codex off there." };
+      if (s.state === "old") return { step, ok: false, detail: s.message ?? "Codex is too old.", fix: "Update Codex, or see its state in Settings › Engines › Codex." };
+      if (s.state === "failed") return { step, ok: false, detail: s.message ?? "Codex failed.", fix: "See its state in Settings › Engines › Codex." };
+      const name = `Codex ${s.version ?? ""}`.trim();
+      const state = (await askEngine<CodexAccountResult>("codex.account"))?.account?.state ?? "stopped";
+      if (state === "signedOut") return { step, ok: false, detail: `${name} runs but is not signed in.`, fix: "Sign in in Settings › Engines › Codex." };
+      if (state === "stopped") return { step, ok: true, detail: `${name} is installed. Its login is checked once it runs.` };
+      if (state === "provider") return { step, ok: true, detail: `${name} runs. Its model provider needs no login of Codex.` };
+      return { step, ok: true, detail: `${name} runs and is signed in.` };
+    } catch (e) {
+      return { step, ok: false, detail: (e as Error).message, fix: "See its state in Settings › Engines › Codex." };
+    }
   }
 
   const tools: AssistantTool[] = [
@@ -174,7 +196,7 @@ export const helpTools: AssistantToolSet = (deps) => {
     },
     {
       name: "setup_check",
-      description: "Check the claude-ui setup without running a turn: the Claude CLI, the login and account, a first project, OpenCode, Sides. Each step has `ok`, a `detail` and, when not ok, a `fix` to tell the user. Run it first when the user says something does not work.",
+      description: "Check the claude-ui setup without running a turn: the Claude CLI, the login and account, a first project, the other engines, Sides. Each step has `ok`, a `detail` and, when not ok, a `fix` to tell the user. Run it first when the user says something does not work.",
       shape: {},
       permission: "allow",
       run: async () => {
@@ -197,7 +219,7 @@ export const helpTools: AssistantToolSet = (deps) => {
         const own = list.projects.filter((p) => !deps.sideOf(p));
         steps.push(own.length ? { step: "first_project", ok: true, detail: `${own.length} project${own.length === 1 ? "" : "s"} added.` } : { step: "first_project", ok: false, detail: "No project is added.", fix: "Open a folder from the + of the sidebar (a git repository works best)." });
         try {
-          const oc = await openCodeStatus();
+          const oc = await askEngine<Status>("opencode.status");
           if (!oc) steps.push({ step: "opencode", ok: true, detail: "OpenCode is off (optional)." });
           else if (oc.state === "missing") steps.push({ step: "opencode", ok: true, detail: "OpenCode is not installed (optional).", fix: "Only needed for OpenCode sessions: install OpenCode or set its path in Settings > Engines." });
           else if (oc.state === "old" || oc.state === "failed") steps.push({ step: "opencode", ok: false, detail: oc.message ?? `OpenCode is ${oc.state}.`, fix: "Update OpenCode or restart it in Settings > Engines." });
@@ -205,6 +227,8 @@ export const helpTools: AssistantToolSet = (deps) => {
         } catch (e) {
           steps.push({ step: "opencode", ok: false, detail: (e as Error).message, fix: "Restart OpenCode in Settings > Engines." });
         }
+        const codex = await codexStep();
+        if (codex) steps.push(codex);
         const sides = deps.sides?.list() ?? [];
         const bad = sides.filter((s) => s.state === "error");
         steps.push(

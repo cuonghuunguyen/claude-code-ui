@@ -25,7 +25,7 @@ export const PERMISSION_MODES: PermissionMode[] = ["default", "acceptEdits", "pl
 /** The agent runtimes a session can run on (ADR 0012); the engine of a session follows its id (UUID version 4 = claude, `ses_` = opencode, UUID version 7 = codex). */
 export const ENGINES = ["claude", "opencode", "codex"] as const;
 export type Engine = (typeof ENGINES)[number];
-/** The Engines that can run a prompt nobody watches: workers, the Assistant's session_start, the commit message generator. Codex is not one of them yet. */
+/** The Engines of the commit message generator, and of workers while Codex is off (orchestration.ts adds it). */
 export const WORKER_ENGINES = ["claude", "opencode"] as const satisfies readonly Engine[];
 /** The Engine of a session or draft that names none (an older daemon, a Claude-only request). */
 export const DEFAULT_ENGINE: Engine = "claude";
