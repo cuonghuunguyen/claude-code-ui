@@ -3,7 +3,7 @@
 import { errorText, type OpenCodeError as OpenCodeErrorBody } from "./opencode-errors.ts";
 import type { OpenCodeServer } from "./opencode-server.ts";
 
-/** What a catalogue's `oneShot` takes. `model` is `provider/model`; `signal` aborts the run. `title`: the temporary session's title (default "Commit message"); `tag`: what it is for (default "commit-message"; OpenCode 2 hides the session by it and keys the instruction entry by it). */
+/** What a catalogue's `oneShot` takes. `model`: `provider/model` of OpenCode, a model name of Codex or ""; `signal` aborts the run. `title`: the temporary session's title (default "Commit message"); `tag`: what it is for (default "commit-message"; OpenCode 2 hides the session by it and keys the instruction entry by it). */
 export type OneShotRequest = { cwd: string; system: string; text: string; model: string; signal: AbortSignal; title?: string; tag?: string };
 
 /** `provider/model` of OpenCode as its two ids. A value without `/` is no model (the caller asked for a pick). */

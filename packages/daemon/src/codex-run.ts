@@ -6,6 +6,25 @@ import { FORK_PREAMBLE } from "./opencode-fork.ts";
 import { clip } from "./opencode-inline.ts";
 import { Denials, INLINE_TIMEOUT_MS, stepLine, type ForkResult, type ForkSpec, type InlineHooks, type InlineResult } from "./inline-types.ts";
 
+/** Of a thread that only does one small job (an inline task, a commit message): no subagents, no web, no apps or plugins (they bring MCP servers), no questions, no instructions of the user. */
+export const SMALL_CONFIG = {
+  "agents.enabled": false,
+  "features.multi_agent": false,
+  "features.multi_agent_v2": false,
+  "features.goals": false,
+  "features.memories": false,
+  "features.image_generation": false,
+  "features.view_image": false,
+  "features.apps": false,
+  "features.plugins": false,
+  "features.default_mode_request_user_input": false,
+  web_search: "disabled",
+  include_permissions_instructions: false,
+  project_doc_max_bytes: 0,
+  "skills.include_instructions": false,
+  suppress_unstable_features_warning: true,
+};
+
 type Json = Record<string, any>;
 
 /** Codex answered with an error: it did nothing. */
@@ -185,7 +204,7 @@ async function atMost(ms: number, ...work: Promise<unknown>[]) {
  * began, and tells nothing of a thread that was let go: so a stopped run lets go of it only when its turn is over. When that takes longer than RUN_STOP_MS,
  * or the session closes, the caller gets its answer and `stopLater` goes on.
  */
-export async function runThread(host: RunHost, o: ThreadRun, run: Run, start: () => Promise<{ turn: { id: string } }>): Promise<RunEnd> {
+export async function runThread<O extends Pick<ThreadRun, "threadId" | "signal" | "timeoutMs">>(host: Pick<RunHost, "server" | "stop" | "shut"> & { open: (o: O, run: Run) => void }, o: O, run: Run, start: () => Promise<{ turn: { id: string } }>): Promise<RunEnd> {
   const stop = () => run.settle({ status: "stopped" });
   const timer = setTimeout(() => run.settle({ status: "limit", limit: "time" }), o.timeoutMs);
   o.signal.addEventListener("abort", stop, { once: true });

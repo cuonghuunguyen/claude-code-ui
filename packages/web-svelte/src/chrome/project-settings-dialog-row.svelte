@@ -4,12 +4,12 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import type { Change, Ids, Ui } from "./project-settings-dialog.types.ts";
 
-  /** One row: label, hint, control, status and reset. `set`: the Project sets this field. */
-  type Props = { ui: Ui; id: string; label: string; hint: string; set: boolean; reset: Change; children: Snippet<[Ids]> };
-  let { ui, id, label, hint, set, reset, children }: Props = $props();
+  /** One row: label, hint, control, status and reset. `set`: the Project sets this field. `warning`: why the value does not work now. */
+  type Props = { ui: Ui; id: string; label: string; hint: string; set: boolean; reset: Change; warning?: string; children: Snippet<[Ids]> };
+  let { ui, id, label, hint, set, reset, warning, children }: Props = $props();
 
   const message = $derived(ui.error?.id === id ? ui.error.message : undefined);
-  const describedBy = $derived(`${id}-hint${message ? ` ${id}-error` : ""}`);
+  const describedBy = $derived(`${id}-hint${warning ? ` ${id}-warning` : ""}${message ? ` ${id}-error` : ""}`);
 </script>
 
 <div class="flex flex-col gap-1 border-t py-2" data-testid={id} data-set={set ? "project" : "global"}>
@@ -17,6 +17,7 @@
     <div class="min-w-0 flex-1">
       <span id={`${id}-label`} class="block text-sm">{label}</span>
       <span id={`${id}-hint`} class="block text-muted-foreground text-xs">{hint}</span>
+      {#if warning}<span id={`${id}-warning`} class="block text-warning text-xs" data-testid={`${id}-warning`}>{warning}</span>{/if}
     </div>
     <div class="flex items-center gap-2 max-md:w-full">
       {@render children({ labelId: `${id}-label`, describedBy })}
