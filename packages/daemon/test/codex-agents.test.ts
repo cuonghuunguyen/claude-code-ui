@@ -54,6 +54,26 @@ describe("Codex subagents", () => {
     expect(d.parts(id).filter((p) => p.type === "tool_call" && !p.parentId)).toEqual([]);
   });
 
+  it("Codex is not turned off while a subagent runs after the turn; off then keeps the card, readable, and on again finds it as it was", async () => {
+    const d = await boot({ codex: "switch", settings: { codex: { enabled: true } }, script: script([spawn(A, "reader"), turn(A), note("turn/completed", { turn: { id: TURN, status: "completed", items: [], error: null } }), client("turn/interrupt"), done(A, { status: "interrupted" })], { open: true }) });
+    const flip = (enabled: boolean) => d.request({ type: "settings.set", patch: { codex: { enabled } } });
+    const id = await d.session();
+    await d.prompt(id);
+    await until(() => d.events(id).some((p) => p.type === "turn_result"));
+    expect(card(d, id, "reader").status).toBe("running");
+    expect(await flip(false)).toMatchObject({ type: "error", code: "codex_busy", message: "A Codex session is running. Stop it first." });
+    expect(d.appSettings.get().codex.enabled).toBe(true);
+    expect(await stop(d, id, card(d, id, "reader").id)).toMatchObject({ type: "reply" });
+    await until(() => card(d, id, "reader").status === "stopped");
+    expect(await flip(false)).toMatchObject({ type: "reply" });
+    const before = JSON.stringify(card(d, id, "reader"));
+    expect(await d.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 })).toMatchObject({ type: "reply" });
+    expect(await stop(d, id, card(d, id, "reader").id)).toMatchObject({ type: "error" });
+    await flip(true);
+    await d.list();
+    expect(JSON.stringify(card(d, id, "reader"))).toBe(before);
+  });
+
   it("a subagent used again runs in the same card; the message to it is a row", async () => {
     const { d, id } = await start([spawn(A, "reader"), turn(A), say(A, "m1", "one"), done(A), item(THREAD, { type: "subAgentActivity", id: "again", kind: "interacted", agentThreadId: A }), turn(A, "t2"), say(A, "m2", "two"), done(A, {}, "t2")]);
     expect(d.events(id).filter((p) => p.type === "subagent").map((p) => [p.id, p.status, !!p.endedAt])).toEqual([["spawn-reader", "running", false], ["spawn-reader", "done", true], ["spawn-reader", "running", false], ["spawn-reader", "done", true]]);

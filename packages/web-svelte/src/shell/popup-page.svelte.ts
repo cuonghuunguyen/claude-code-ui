@@ -101,7 +101,7 @@ export function createPopupPage(app: App) {
 
   async function keep() {
     if (!aside) return;
-    await app.asides.keepAside(aside.id);
+    if (!(await app.asides.keepAside(aside.id))) return;
     kept = true;
     history.replaceState(null, "", `${location.pathname}?t=${encodeURIComponent(target)}&from=main`);
   }

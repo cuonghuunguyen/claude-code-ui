@@ -253,6 +253,17 @@ describe("daemon tools in a Codex session", () => {
     expect(params.developerInstructions).toMatch(/^Answer in Latin\.\n\nTools to start and drive worker sessions\.[^]*terminal_list/);
   });
 
+  it("a new session is told how to draw inline, with the drawing in the reply itself; not while that is off in Settings", async () => {
+    const d = await start();
+    await d.create();
+    const text: string = d.sent("thread/start")[0].developerInstructions;
+    expect(text).toMatch(/terminal_list[^]*```visualize[^]*directly in the fence/);
+    expect(text).not.toContain("uploads/<session id>");
+    await d.request({ type: "settings.set", patch: { chat: { visualize: false } } });
+    await d.create();
+    expect(d.sent("thread/start")[1].developerInstructions).not.toContain("```visualize");
+  });
+
   it("a question of a session with workers is answered at once with where the answer comes from", async () => {
     const question = { method: "item/tool/requestUserInput", params: { itemId: "q", questions: [{ id: "a", header: "H", question: "Which?", options: [{ label: "x" }] }] } };
     const d = await start({ script: script([...startWorker(), question]) });

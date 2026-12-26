@@ -39,7 +39,7 @@ export type FollowHost = {
   /** unknown_session: App's `forget`. */
   gone(id: string): void;
   /** One call per burst of failed subscribes. */
-  failed(ids: string[], message: string): void;
+  failed(ids: string[], message: string, code?: string): void;
   error(message: string): void;
   /** Test clock; default `Date.now`. */
   now?(): number;
@@ -92,7 +92,7 @@ export function createSessionFollow(host: FollowHost) {
   let readySides = new Set<string>();
   /** Sessions whose view came from the view cache and was not resubscribed yet. */
   const fromCache = new Set<string>();
-  const failedBatch: string[] = [];
+  const failedBatch: { id: string; code?: string }[] = [];
   let failedMessage = "";
   const loadingOlder = new Set<string>();
   const resnapshotting = new Set<string>();
@@ -219,12 +219,16 @@ export function createSessionFollow(host: FollowHost) {
       if ((e as RequestError).code === "unknown_session") return host.gone(id);
       if ((e as Error).message !== "disconnected") {
         // One toast and one state update for a burst of failures (a stopped side fails every one of its Sessions at once).
-        failedBatch.push(id);
+        failedBatch.push({ id, code: (e as RequestError).code });
         failedMessage = (e as Error).message;
         if (failedBatch.length === 1)
           setTimeout(() => {
-            const ids = failedBatch.splice(0);
-            host.failed(ids, failedMessage);
+            const batch = failedBatch.splice(0);
+            // A session whose Engine is off says why in its own place: apart from the others.
+            const off = batch.filter((x) => x.code === "engine_off").map((x) => x.id);
+            const rest = batch.filter((x) => x.code !== "engine_off").map((x) => x.id);
+            if (off.length) host.failed(off, failedMessage, "engine_off");
+            if (rest.length) host.failed(rest, failedMessage);
           });
         // A stopped side (side_not_ready) fails the same way again: asked again only after a reconnect or when a side becomes ready, not by every list change.
         // Another failure may be transient: asked again by the next follow instead of waiting for good.

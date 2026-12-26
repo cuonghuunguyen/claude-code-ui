@@ -35,7 +35,7 @@ export const until = async (cond: () => boolean, ms = 15_000) => {
 const cleanups: (() => unknown)[] = [];
 afterEach(() => Promise.all(cleanups.splice(0).map((c) => c())));
 
-export async function boot(o: { codex?: false; env?: Record<string, string>; transcripts?: string[]; script?: string; allowBypass?: boolean; idleCloseMs?: number; settings?: SettingsPatch; /** The fake `opencode` with these agents (none: its own) and one text turn per prompt; without it OpenCode is missing. */ opencode?: { agents?: object[] }; /** The folder of an earlier boot: the daemon after a restart. */ root?: string; port?: number } = {}) {
+export async function boot(o: { codex?: false | "switch"; env?: Record<string, string>; transcripts?: string[]; script?: string; allowBypass?: boolean; idleCloseMs?: number; /** How often due reminders are looked for. */ remindMs?: number; /** The uploads folder, cleaned up at once and often. */ uploadDir?: string; settings?: SettingsPatch; /** The fake `opencode` with these agents (none: its own) and one text turn per prompt; without it OpenCode is missing. */ opencode?: { agents?: object[] }; /** The folder of an earlier boot: the daemon after a restart. */ root?: string; port?: number } = {}) {
   const root = o.root ?? realpathSync(mkdtempSync(join(tmpdir(), "cx-")));
   const project = join(root, "project");
   const other = join(root, "other");
@@ -69,9 +69,10 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
     settingsFile: join(root, "sessions.json"),
     claudeDir: join(root, "claude"),
     projectsDir,
-    uploadSweepMs: 0,
+    ...(o.uploadDir ? { uploadDir: o.uploadDir, uploadSweepMs: 50, uploadSweepFirstMs: 10 } : { uploadSweepMs: 0 }),
     hostnames: [OTHER_HOST],
     idleCloseMs: o.idleCloseMs,
+    ...(o.remindMs && { backReminders: { everyMs: o.remindMs } }),
     ...(o.allowBypass && { allowBypass: true }),
     history: {
       listSessions: (async () => []) as never,
@@ -79,7 +80,7 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
       getSessionMessages: (async () => []) as never,
     },
     opencode: o.opencode ? { command: [process.execPath, OPENCODE], env: () => ({ FAKE_OPENCODE_DATA: opencodeData }) } : { command: [process.execPath, join(root, "no-opencode")] },
-    ...(o.codex !== false && { codex: { command: [process.execPath, BIN], env } }),
+    ...(o.codex !== false && { codex: { command: [process.execPath, BIN], env, ...(o.codex === "switch" && { switch: true }) } }),
   });
   await new Promise<void>((r) => http.listen(o.port ?? 0, "127.0.0.1", r));
   const port = (http.address() as AddressInfo).port;

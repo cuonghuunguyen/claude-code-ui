@@ -12,21 +12,23 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-const SETTINGS = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude" }, opencode: { path: "", autoModel: "", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask", autoModeLog: true, autoModeLogMaxMB: 20 }, codex: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: [] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: [], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } } as unknown as Settings;
+const SETTINGS = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude" }, opencode: { path: "", autoModel: "", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask", autoModeLog: true, autoModeLogMaxMB: 20 }, codex: { path: "", enabled: false }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: [] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: [], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } } as unknown as Settings;
 
-type Extra = { project?: { cwd: string; name: string }; overrides?: Settings["projects"]["overrides"]; onProjectSettings?: () => void };
-async function render({ project, overrides, onProjectSettings }: Extra = {}) {
+type Extra = { project?: { cwd: string; name: string }; overrides?: Settings["projects"]["overrides"]; onProjectSettings?: () => void; /** Answers a request instead of the daemon of this file. */ answer?: (m: Request) => unknown; codex?: object; codexForced?: true };
+async function render({ project, overrides, onProjectSettings, answer, codex, codexForced }: Extra = {}) {
   localStorage.removeItem("claude-ui.settingsGroup");
-  let settings = { ...SETTINGS, projects: { overrides: overrides ?? {} } } as Settings;
+  let settings = { ...SETTINGS, projects: { overrides: overrides ?? {} }, ...(codex && { codex }) } as Settings;
   const calls: Request[] = [];
   const request = vi.fn(async (msg: Request) => {
     calls.push(msg);
+    const own = await answer?.(msg);
+    if (own) return own;
     if (msg.type === "settings.set") {
       const patch = msg.patch as Record<string, object>;
       settings = Object.fromEntries(Object.entries(settings).map(([k, v]) => [k, patch[k] ? { ...(v as object), ...patch[k] } : v])) as unknown as Settings;
     }
     if (msg.type === "perf.report") return { daemon: { pid: 1, since: 0, monitor: true, eld: { resolutionMs: 50 }, elu: 0, handlers: {}, spans: {}, children: {}, memory: [], worst: [], cost: { ownMs: 0, wallMs: 0 } } };
-    return { settings, daemon: { host: "box" }, claudeAccounts: [] };
+    return { settings, daemon: { host: "box", codexForced }, claudeAccounts: [] };
   });
   const props = $state({ open: true, changed: 0, request: request as never, onClose: () => {}, project, onProjectSettings });
   app = mount(SettingsDialog, { target: document.body, props });
@@ -124,6 +126,52 @@ describe("Settings dialog", () => {
     type(q("settings-opencode-autoAllow-input") as HTMLInputElement, "Run local migrations");
     q("settings-opencode-autoAllow-ok")!.click();
     await vi.waitFor(() => expect(sets(calls)).toEqual([{ opencode: { autoAllow: ["Run local migrations"] } }]));
+  });
+
+  const codexCalls = (calls: Request[]) => calls.filter((c) => c.type.startsWith("codex.")).map((c) => c.type);
+  const status = (m: Request) => (m.type === "codex.status" ? { state: "stopped", version: "9.9.9" } : m.type === "codex.account" ? { account: { state: "unknown" } } : undefined);
+
+  it("Codex is one switch, off, and asks the daemon for nothing; on, its path, status and limits show", async () => {
+    const { q, pick, calls } = await render({ answer: status });
+    pick("engines");
+    expect(q("settings-codex")!.querySelector("h3")!.textContent).toBe("Codex (experimental)");
+    expect(q("settings-codex-enabled")!.getAttribute("aria-checked")).toBe("false");
+    for (const id of ["path", "status", "notes", "forced"]) expect(q(`settings-codex-${id}`), id).toBeNull();
+    expect(codexCalls(calls)).toEqual([]);
+    q("settings-codex-enabled")!.click();
+    await vi.waitFor(() => expect(q("settings-codex-status")?.textContent).toContain("9.9.9"));
+    expect(sets(calls)).toEqual([{ codex: { enabled: true } }]);
+    expect(q("settings-codex-enabled")!.getAttribute("aria-checked")).toBe("true");
+    for (const id of ["path", "notes"]) expect(q(`settings-codex-${id}`), id).not.toBeNull();
+  });
+
+  it("the Codex switch that the daemon refuses stays on and says why in its row", async () => {
+    const busy = "A Codex session is running. Stop it first.";
+    const { q, pick } = await render({ codex: { path: "", enabled: true }, answer: (m) => (m.type === "settings.set" ? Promise.reject(new Error(busy)) : status(m)) });
+    pick("engines");
+    q("settings-codex-enabled")!.click();
+    await vi.waitFor(() => expect(q("settings-codex-refused")?.textContent).toBe(busy));
+    expect(q("settings-codex-enabled")!.getAttribute("aria-checked")).toBe("true");
+    expect(q("banner-error")).toBeNull();
+  });
+
+  it("the Codex switch is on and cannot be moved while the daemon's environment turns Codex on", async () => {
+    const { q, pick, calls } = await render({ codexForced: true, answer: status });
+    pick("engines");
+    const row = q("settings-codex-enabled")!;
+    expect(row.getAttribute("aria-checked")).toBe("true");
+    expect(q("settings-codex-forced")!.textContent).toContain("CLAUDE_UI_EXPERIMENTAL_CODEX");
+    row.click();
+    flushSync();
+    expect(sets(calls)).toEqual([]);
+  });
+
+  it("a daemon that has no Codex switch shows no Codex section", async () => {
+    const { q, pick, calls } = await render({ codex: { path: "" } });
+    pick("engines");
+    expect(q("settings-openCodeAutoMode")).not.toBeNull();
+    expect(q("settings-codex")).toBeNull();
+    expect(codexCalls(calls)).toEqual([]);
   });
 
   it("two fields edited before the refetch of the first save both keep their edit", async () => {

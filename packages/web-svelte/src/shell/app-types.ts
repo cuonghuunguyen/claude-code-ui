@@ -89,7 +89,7 @@ export interface ConnSlice { // S1, app-connection.svelte.ts
   sourceOf(engine: Engine, cwd?: string): ModelSource; modelsOf(engine: Engine, cwd?: string): ModelInfo[];
   modelFooterOf(engine: Engine, cwd?: string): ModelFooterProps | undefined;
   modelFooterProps(engine: Engine, cwd?: string): { modelsError?: string; onModelsRetry?: () => void; onModelsConnect?: () => void };
-  enginesOf(cwd?: string): NonNullable<ListResult["engines"]>; readonly models: ModelInfo[];
+  enginesOf(cwd?: string): NonNullable<ListResult["engines"]>; engineOff(id: string): boolean; readonly models: ModelInfo[];
   request<T = unknown>(m: Request, o?: { timeoutMs?: number }): Promise<T>; // client!.request
   refreshList(): Promise<void>;
   applyList(reply: ListResult, sessions: ListResult["sessions"], gen?: number): void;            // used by cache (S10)
@@ -131,7 +131,7 @@ export interface SendSlice { // S1, app-send.svelte.ts
   sendPrompt(id: string, text: string, images: string[], cold?: "check" | "compact" | "send"): Promise<unknown>; queueRequest<T = unknown>(m: Request): Promise<T>;
   promptOf(s: SessionInfo, v: SessionView, pend: Pending[] | undefined): (text: string, images: string[], cold?: "compact" | "send") => Promise<unknown>; // 2438-2450
   flushClearQueue(from: string, to: string): void;
-  configure(msg: ConfigureMsg): Promise<void>; respond(requestId: string, answer: PermissionAnswer): Promise<void>;
+  /** false: refused. */ configure(msg: ConfigureMsg): Promise<boolean>; respond(requestId: string, answer: PermissionAnswer): Promise<void>;
   answer(requestId: string, answers: Record<string, string>, choices?: Record<string, string[]>): Promise<void>;
   createSession(cwd: string, opts: StartOptions, first: FirstMessage): Promise<void>; newSession(cwd?: string, added?: boolean): void;
   newPrompt: HTMLTextAreaElement | null;
@@ -280,7 +280,7 @@ export interface SplitSlice { // S6, app-split.svelte.ts
 
 export interface AsidesSlice { // S7, app-asides.svelte.ts
   asides: AsideState[]; asideFocused: string | undefined; switching: { ownerId: string; draft: PointDraft; id: string } | undefined;
-  openAside(ownerId: string, question: string): Promise<void>; closeAside(id: string): void; keepAside(id: string): Promise<void>; showAside(id: string): void;
+  openAside(ownerId: string, question: string): Promise<void>; closeAside(id: string): void; keepAside(id: string): Promise<boolean>; showAside(id: string): void;
   startPointDraft(ownerId: string, draft: PointDraft): void; openPointDraft(ownerId: string, draft: PointDraft): void; sendPointDraft(draftId: string, text: string): Promise<void>;
   openPoint(ownerId: string, point: { id: string; sessionId: string; from?: string; title: string }): void; closePointPopup(id: string): void; adoptAside(a: AsideState): void; handOff(id: string): void;
   readonly compactingIds: ReadonlySet<string>; compactConfirm: string | undefined; isQuickCompacting(id: string): boolean;

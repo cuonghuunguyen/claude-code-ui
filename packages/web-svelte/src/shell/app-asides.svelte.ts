@@ -149,19 +149,25 @@ export function createAsides(app: App): AsidesSlice {
     asides = asides.filter((x) => x.id !== id);
     unfocus(id);
     app.conn.follows.drop(id);
-    app.conn.client?.request({ type: "aside.close", sessionId: id }).catch((e) => (app.conn.error = (e as Error).message));
+    app.conn.client?.request({ type: "aside.close", sessionId: id }).catch((e) => {
+      // Its Engine is off: the daemon deletes it once the Engine is on again.
+      if ((e as RequestError).code !== "engine_off") app.conn.error = (e as Error).message;
+    });
   }
   /** Keep as session: the popup becomes a tab; the view and subscription stay, `loadOlder` brings the copied history on scroll up. */
-  async function keepAside(id: string) {
+  async function keepAside(id: string): Promise<boolean> {
     try {
       await client().request({ type: "aside.keep", sessionId: id });
     } catch (e) {
-      return void (app.conn.error = (e as Error).message);
+      // Not the page's error line: the popup window has none, and the overlay covers it on a phone.
+      app.ui.setToast((e as Error).message);
+      return false;
     }
     asides = asides.filter((x) => x.id !== id);
     unfocus(id);
     app.ws.open(id);
     void app.conn.refreshList();
+    return true;
   }
   /** Brings an Aside overlay forward (Focus "open"): its owner tab shows, the popup is restored and on top. */
   function showAside(id: string) {

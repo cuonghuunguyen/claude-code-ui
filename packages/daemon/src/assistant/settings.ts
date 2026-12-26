@@ -154,7 +154,9 @@ export const settingsTools: AssistantToolSet = (deps, access) => {
         if (Object.hasOwn(a.patch, "projects")) throw new ToolError("projects: change a project's settings with project_settings_set; access to a project is the user's (request_access asks for it).");
         if (Object.hasOwn(a.patch, "editor")) throw new ToolError("editor: the command runs on the user's desktop: the user changes it in Settings.");
         if (Object.hasOwn(a.patch, "launcher")) throw new ToolError("launcher: start options (folders served, network, bypass permissions) are the user's: they change them in Settings.");
-        if (isObj(a.patch.codex) && Object.hasOwn(a.patch.codex, "path")) throw new ToolError("codex.path: it decides what Codex runs: the user changes it in Settings.");
+        const cx = a.patch.codex;
+        const own = isObj(cx) ? ["path", "enabled"].find((k) => Object.hasOwn(cx, k)) : undefined;
+        if (own) throw new ToolError(`codex.${own}: it decides ${own === "path" ? "what" : "whether"} Codex runs: the user changes it in Settings.`);
         const op = a.patch.opencode;
         const guarded = isObj(op) ? OPENCODE_GUARDED.find((k) => Object.hasOwn(op, k)) : undefined;
         if (guarded) throw new ToolError(`opencode.${guarded}: it decides what OpenCode runs or what Auto mode lets through: the user changes it in Settings.`);

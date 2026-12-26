@@ -318,7 +318,7 @@ export function createSend(app: App): SendSlice {
   }
 
   /** session.setModel, session.setPermissionMode, session.setEffort, session.setAgent: the reply carries the new SessionInfo. */
-  async function configure(msg: ConfigureMsg) {
+  async function configure(msg: ConfigureMsg): Promise<boolean> {
     setError(undefined);
     try {
       const before = app.conn.follows.views()[msg.sessionId]?.permissionMode ?? app.conn.infos[msg.sessionId]?.permissionMode;
@@ -326,8 +326,11 @@ export function createSend(app: App): SendSlice {
       app.conn.infos = { ...app.conn.infos, [session.id]: session };
       // The daemon drops auto to ask when the new model has no auto support.
       if (msg.type === "session.setModel" && before === "auto" && session.permissionMode !== "auto") app.ui.setToast(autoUnavailable(app.conn.modelsOf(engineOf(session), session.cwd), session.model));
+      return true;
     } catch (e) {
-      setError((e as Error).message);
+      // The control shows the old value again: the reason must be seen, also on a phone and in a popup window (their error line is hidden).
+      app.ui.setToast((e as Error).message);
+      return false;
     }
   }
 

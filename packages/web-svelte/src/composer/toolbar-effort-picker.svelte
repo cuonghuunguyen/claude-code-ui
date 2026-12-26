@@ -10,11 +10,12 @@
     effort: Effort;
     onEffort: (e: Effort) => void;
     class?: string;
+    disabled?: boolean;
     /** `/variants` (GH-1310): each new number opens the chooser. */
     openSeq?: number;
   }
 
-  let { efforts, effort, onEffort, class: className = "shrink-0", openSeq }: Props = $props();
+  let { efforts, effort, onEffort, class: className = "shrink-0", disabled, openSeq }: Props = $props();
 </script>
 
-<Chooser label={t("app.toolbar.thinkingEffort")} testId="effort-select" value={effort} onChange={onEffort} icon={BrainIcon} items={efforts.map((e) => ({ value: e, label: t(EFFORT_LABEL[e]) }))} class={className} {openSeq} />
+<Chooser label={t("app.toolbar.thinkingEffort")} testId="effort-select" value={effort} onChange={onEffort} icon={BrainIcon} items={efforts.map((e) => ({ value: e, label: t(EFFORT_LABEL[e]) }))} class={className} {disabled} {openSeq} />

@@ -20,6 +20,7 @@
   import type { OpenViewer } from "@web/viewer.ts";
   import { NO_LINKS } from "@web/workers.ts";
   import Toast from "@/components/app/toast.svelte";
+  import ToastRegion from "@/components/app/toast-region.svelte";
   import { Badge } from "@/components/ui/badge";
   import { Button } from "@/components/ui/button";
   import SessionSkeleton from "@/transcript/session-skeleton.svelte";
@@ -113,7 +114,7 @@
             onLoadOlder: () => Promise.resolve(),
             onAside: notHere,
             onQuickCompact: undefined,
-            onMode: (mode) => (app.asides.unlock(sid), app.send.configure({ type: "session.setPermissionMode", sessionId: sid, mode })),
+            onMode: (mode) => void app.send.configure({ type: "session.setPermissionMode", sessionId: sid, mode }).then((ok) => ok && app.asides.unlock(sid)),
             onPrompt: (text, images) => (isClearCommand(text) ? notHere() : app.send.sendPrompt(sid, text, images)),
           }}
         />
@@ -122,6 +123,8 @@
       {/if}
     {:else if popup.aside && !aside && !page.kept}
       <p class="m-auto text-muted-foreground text-sm">{t("app.main.sessionGone")}</p>
+    {:else if sid && app.conn.engineOff(sid)}
+      <p class="m-auto px-4 text-center text-muted-foreground text-sm">{t("app.main.codexOff")}</p>
     {:else}
       <SessionSkeleton session={s} place={s && worktreeName(s.cwd, app.conn.worktrees)} />
     {/if}
@@ -226,8 +229,10 @@
   {/if}
 </div>
 <ShellFileDialogs />
-{#if app.ui.toast}
-  {#key app.ui.toast.key}
-    <Toast message={app.ui.toast.message} action={app.ui.toast.action} onClose={() => app.ui.closeToast()} />
-  {/key}
-{/if}
+<ToastRegion>
+  {#if app.ui.toast}
+    {#key app.ui.toast.key}
+      <Toast message={app.ui.toast.message} action={app.ui.toast.action} onClose={() => app.ui.closeToast()} />
+    {/key}
+  {/if}
+</ToastRegion>

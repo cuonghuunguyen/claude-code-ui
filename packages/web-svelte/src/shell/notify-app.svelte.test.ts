@@ -31,11 +31,13 @@ const replies: Record<string, unknown> = {
 vi.mock("@xterm/xterm", () => ({ Terminal: class { options = {}; cols = 80; rows = 24; loadAddon() {} open() {} focus() {} write() {} reset() {} onData() {} onResize() {} onSelectionChange() {} onScroll() {} attachCustomKeyEventHandler() {} dispose() {} } }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
 let emit: (e: unknown) => void = () => {};
+let changed: () => void = () => {};
 const sent: { type: string; [k: string]: unknown }[] = [];
 vi.mock("@web/client.ts", async (orig) => ({
   ...(await orig<typeof import("@web/client.ts")>()),
-  connect: (opts: { onEvents: (es: unknown[]) => void; onSettingsChanged?: (m: unknown) => void; onOpen?: () => void; onStatus?: (s: string) => void }) => {
+  connect: (opts: { onEvents: (es: unknown[]) => void; onSettingsChanged?: (m: unknown) => void; onSessionsChanged?: (m: object) => void; onOpen?: () => void; onStatus?: (s: string) => void }) => {
     emit = (e) => opts.onEvents([e]);
+    changed = () => opts.onSessionsChanged!({});
     queueMicrotask(() => (opts.onStatus?.("connected"), opts.onOpen?.()));
     return {
       request: async (m: { type: string; sessionId?: string }) => {
@@ -264,6 +266,18 @@ const idleTurn = async (id: string) => {
   await live(id, state("idle"));
   await ((await new Promise((r) => setTimeout(r, 1600)))); await settleDom();
 };
+
+it("a session that leaves the list after its turn ended (deleted, or its engine turned off) is not announced as Untitled", { tags: ["regression"] }, async () => {
+  await mount(`#${A}`);
+  await idleTurn(B);
+  expect(status()).toContain("Fix login redirect finished");
+  replies["session.list"] = { sessions: [sessions[0]], projects: ["/p/demo"] };
+  await act(() => changed());
+  await settle();
+  expect(cards()).toHaveLength(0);
+  expect(status()).not.toContain("finished");
+  replies["session.list"] = { sessions, projects: ["/p/demo"] };
+});
 
 it("Notifications from workers off: a worker's finished turn makes no card; its request (escalated) does (GH-387, GH-835)", async () => {
   await withWorker(false, async () => {

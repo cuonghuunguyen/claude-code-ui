@@ -33,9 +33,10 @@
     onRetryAgents?: () => void;
     /** `/models`, `/variants`, `/agents` (GH-1310): each new number opens the popup that stacks the choosers. */
     openSeq?: number;
+    disabled?: boolean;
   }
 
-  let { modelFooter, models, model, mode, modes, onMode, onModel, onEffort, efforts, effort, modelItems, showAgents, agent = DEFAULT_AGENT, agentList = [], onAgent, agentsFailed, onRetryAgents, openSeq }: Props = $props();
+  let { modelFooter, models, model, mode, modes, onMode, onModel, onEffort, efforts, effort, modelItems, showAgents, agent = DEFAULT_AGENT, agentList = [], onAgent, agentsFailed, onRetryAgents, openSeq, disabled }: Props = $props();
   const Mode = $derived(MODE_LABEL[mode].Icon);
   const name = $derived(models.find((m) => m.value === model)?.displayName ?? model);
   const visible = $derived(`${showAgents ? `${agentLabel(agent)} · ` : ""}${t(MODE_LABEL[mode].short)} · ${shortModel(name)}`);
@@ -66,9 +67,9 @@
     aria-label={t("app.toolbar.sessionSettings")}
     class="flex w-64 max-w-[calc(100vw-16px)] origin-(--transform-origin) flex-col gap-1 rounded-2xl border bg-popover p-1 text-popover-foreground text-sm shadow-floating outline-none duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
   >
-    {#if showAgents}<AgentPicker {agent} agents={agentList} onAgent={onAgent!} onRetry={agentsFailed ? onRetryAgents : undefined} shortcut={false} class={wide} />{/if}
-    <ModePicker {mode} {modes} {onMode} shortcut={false} class={wide} />
-    <ModelChooser label={t("app.toolbar.model")} testId="session-model" value={model} onChange={onModel} items={modelItems} class={wide} footer={modelFooter} />
-    {#if efforts.length > 0}<EffortPicker {efforts} {effort} {onEffort} class={wide} />{/if}
+    {#if showAgents}<AgentPicker {agent} agents={agentList} onAgent={onAgent!} onRetry={agentsFailed ? onRetryAgents : undefined} shortcut={false} class={wide} {disabled} />{/if}
+    <ModePicker {mode} {modes} {onMode} shortcut={false} class={wide} {disabled} />
+    <ModelChooser label={t("app.toolbar.model")} testId="session-model" value={model} onChange={onModel} items={modelItems} class={wide} {disabled} footer={modelFooter} />
+    {#if efforts.length > 0}<EffortPicker {efforts} {effort} {onEffort} class={wide} {disabled} />{/if}
   </PopoverContent>
 </Popover>

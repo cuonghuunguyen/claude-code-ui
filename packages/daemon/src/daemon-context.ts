@@ -89,6 +89,7 @@ export type DaemonContext = {
   replaceUndo: ReturnType<typeof createReplaceUndo>;
   /** The upload folders; `fs.read` also reads a visualize file there. */
   uploads: ReturnType<typeof createUploads>;
+  uploadOwnerOf(id: string): string;
   /** Draft and `once` keys of a first send, for an idempotent retry (first-send.ts). */
   firstSend: FirstSend;
   terminals: ReturnType<typeof createTerminals>;
@@ -132,6 +133,8 @@ export type DaemonContext = {
   findSession(id: string, background?: boolean): Promise<Session | undefined>;
   /** After `findSession` answered undefined: the refusal that explains it (the session needs an OpenCode binary of the other version), else undefined (no such session). */
   restoreRefusal(id: string): { code: string; message: string } | undefined;
+  /** Why the Engine of a session is turned off; undefined = it is on. */
+  offOf(id: string): { code: string; message: string } | undefined;
   /** Where a session is: its folder and whether it is live (undefined: no such session). */
   locate(id: string): Promise<{ cwd: string; live: Session | undefined } | undefined>;
   titleOf(s: Session): Promise<string>;

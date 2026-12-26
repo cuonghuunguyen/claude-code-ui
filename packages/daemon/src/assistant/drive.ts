@@ -80,16 +80,18 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     return { cwd: norm(dir), project: scope.project.name };
   }
 
-  /** A session of a Full-access Project: not an Assistant session, not an Aside. */
-  async function target(sessionId: string) {
+  /** A session of a Full-access Project: not an Assistant session, not an Aside. Refused while its Engine is off, like the user's own requests (engine-off.ts); `stop`: not then. */
+  async function target(sessionId: string, stop = false) {
     const link = deps.links.get(sessionId);
     const loc = link?.assistant || link?.ownerId || link?.forkOf || link?.inlineOf ? undefined : await deps.locate(sessionId);
     if (!loc) throw new ToolError(UNKNOWN);
     const scope = await fullScope(loc.cwd);
+    const off = stop ? undefined : deps.catalogues.ownerOf(sessionId, loc.live)?.off?.();
+    if (off) throw new ToolError(off.message);
     return { ...scope, cwd: loc.cwd, live: loc.live };
   }
-  async function live(sessionId: string) {
-    await target(sessionId);
+  async function live(sessionId: string, stop = false) {
+    await target(sessionId, stop);
     const s = deps.sessions.get(sessionId) ?? (await deps.find(sessionId));
     if (!s) throw new ToolError("The session transcript is gone.");
     return s;
@@ -242,7 +244,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
       shape: { sessionId: id },
       permission: "allow",
       run: async (_ctx, a: { sessionId: string }) => {
-        const s = await live(a.sessionId);
+        const s = await live(a.sessionId, true);
         await s.interrupt();
         await settled(s);
         return { state: s.info().state };

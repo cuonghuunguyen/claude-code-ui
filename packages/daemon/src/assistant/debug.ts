@@ -110,7 +110,7 @@ export const debugTools: AssistantToolSet = (deps, access) => {
 
   async function engines() {
     return Promise.all(
-      deps.catalogues.all.map(async (c) => {
+      deps.catalogues.all.filter((c) => !c.off?.()).map(async (c) => {
         const status = c.requests?.["opencode.status"];
         const row: Record<string, unknown> = { engine: c.entry().engine };
         if (!status) return row;

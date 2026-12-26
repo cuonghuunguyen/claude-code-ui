@@ -25,8 +25,8 @@ export type SettingsView = {
   visualizeOn: boolean;
   /** Settings › Performance monitor: the app reports its first-send marks (perf.client) only while on. */
   perfMonitor: boolean;
-  /** Settings codex.path; undefined: an older daemon. */
-  codexPath?: string;
+  /** Settings `codex` as one value to compare: another binary, or on and off; undefined: an older daemon. */
+  codexSetup?: string;
   claudeAccount: string;
   claudeAccounts: ClaudeAccountInfo[];
   /** Settings › Notifications › desktop. */
@@ -61,7 +61,7 @@ function project(s: Settings, accounts: ClaudeAccountInfo[] | undefined, f: Fact
     chromeOn: s.chrome?.enabled,
     visualizeOn: s.chat?.visualize === true,
     perfMonitor: s.performance?.monitor === true,
-    codexPath: s.codex?.path,
+    codexSetup: s.codex && JSON.stringify(s.codex),
     claudeAccount: s.claude?.account ?? "",
     claudeAccounts: accounts ?? [],
     desktop: s.notifications?.desktop === true,

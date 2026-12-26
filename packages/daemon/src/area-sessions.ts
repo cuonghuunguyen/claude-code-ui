@@ -54,10 +54,10 @@ function parseKnown(v: unknown): Map<string, string> | undefined | null {
   return out;
 }
 
-export type SessionsAreaContext = Pick<DaemonContext, "sessions" | "findSession" | "restoreRefusal" | "locate" | "titleOf" | "list" | "listVersions" | "sessionIds" | "catalogues" | "rememberEngine" | "rememberLastUsed" | "addProject" | "projects" | "allowed" | "inside" | "refused" | "isRemoving" | "deleting" | "uploads" | "firstSend" | "localFiles" | "localFilesCache" | "mirror" | "holds" | "unhold" | "queue" | "sendPrompt" | "runBash" | "autoContinue" | "turnMarks" | "compactArchive" | "briefDropped" | "briefFailed" | "updateDiscussion" | "endDiscussion" | "cancelDiscussionSend" | "discussionSendTaken" | "dropDiscussionItem" | "outcomeDropped" | "startOutcome" | "startBrief" | "dropQueuedBrief" | "asideOf" | "assistantDir" | "isAssistantDir" | "settings" | "saveSettings" | "orchestration" | "assistant" | "deleteSessionById" | "appSettings" | "broadcast" | "broadcastSettings" | "clock" | "perfMon" | "logEpoch" | "media" | "checkArtifact" | "readArtifactPiece" | "scratchpadRoot" | "within" | "transcripts" | "transcriptCwd" | "sessionCwd" | "projectsDir" | "port">;
+export type SessionsAreaContext = Pick<DaemonContext, "sessions" | "findSession" | "restoreRefusal" | "locate" | "titleOf" | "list" | "listVersions" | "sessionIds" | "catalogues" | "rememberEngine" | "rememberLastUsed" | "addProject" | "projects" | "allowed" | "inside" | "refused" | "isRemoving" | "deleting" | "uploads" | "uploadOwnerOf" | "firstSend" | "localFiles" | "localFilesCache" | "mirror" | "holds" | "unhold" | "queue" | "sendPrompt" | "runBash" | "autoContinue" | "turnMarks" | "compactArchive" | "briefDropped" | "briefFailed" | "updateDiscussion" | "endDiscussion" | "cancelDiscussionSend" | "discussionSendTaken" | "dropDiscussionItem" | "outcomeDropped" | "startOutcome" | "startBrief" | "dropQueuedBrief" | "asideOf" | "assistantDir" | "isAssistantDir" | "settings" | "saveSettings" | "orchestration" | "assistant" | "deleteSessionById" | "appSettings" | "broadcast" | "broadcastSettings" | "clock" | "perfMon" | "logEpoch" | "media" | "checkArtifact" | "readArtifactPiece" | "scratchpadRoot" | "within" | "transcripts" | "transcriptCwd" | "sessionCwd" | "projectsDir" | "port">;
 
 export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): Area<SessionsTypes> {
-  const { assistantDir, isAssistantDir, sessions, findSession, restoreRefusal, locate, titleOf, list, listVersions, sessionIds, catalogues, rememberEngine, rememberLastUsed, addProject, projects, allowed, inside, refused, isRemoving, deleting, uploads, firstSend, localFiles, localFilesCache, mirror, holds, unhold, queue, sendPrompt, runBash, autoContinue, turnMarks, compactArchive, briefDropped, briefFailed, updateDiscussion, endDiscussion, cancelDiscussionSend, discussionSendTaken, dropDiscussionItem, outcomeDropped, startOutcome, startBrief, dropQueuedBrief, asideOf, settings, saveSettings, orchestration, assistant, deleteSessionById, appSettings, broadcast, broadcastSettings, clock, perfMon, logEpoch, media, checkArtifact, readArtifactPiece, scratchpadRoot, within, transcripts, transcriptCwd, sessionCwd, projectsDir, port } = ctx;
+  const { assistantDir, isAssistantDir, sessions, findSession, restoreRefusal, locate, titleOf, list, listVersions, sessionIds, catalogues, rememberEngine, rememberLastUsed, addProject, projects, allowed, inside, refused, isRemoving, deleting, uploads, uploadOwnerOf, firstSend, localFiles, localFilesCache, mirror, holds, unhold, queue, sendPrompt, runBash, autoContinue, turnMarks, compactArchive, briefDropped, briefFailed, updateDiscussion, endDiscussion, cancelDiscussionSend, discussionSendTaken, dropDiscussionItem, outcomeDropped, startOutcome, startBrief, dropQueuedBrief, asideOf, settings, saveSettings, orchestration, assistant, deleteSessionById, appSettings, broadcast, broadcastSettings, clock, perfMon, logEpoch, media, checkArtifact, readArtifactPiece, scratchpadRoot, within, transcripts, transcriptCwd, sessionCwd, projectsDir, port } = ctx;
   const unsubscribes = new Map<string, () => void>();
   /** This connection's session feeds: events go to the socket while its buffer allows, else from the log later (feed.ts). */
   const feeds = createFeeds(conn.ws, (e) => conn.send(e));
@@ -103,7 +103,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     if (made && made.cwd === cwd && made.info().engine === catalogue.engine.name) return finish(made);
     let s: Session | undefined;
     try {
-      // The new-session tab's draft uploads are claimed only by an Engine that lets us choose the session id (OpenCode chooses its own).
+      // An Engine that lets us choose the session id takes the one of the draft's uploads.
       s = await catalogue.create(cwd, { model: msg.model, permissionMode: msg.permissionMode ?? (await catalogue.startMode(cwd, msg.model)), ...(msg.effort !== undefined && { effort: msg.effort }) }, { draft: msg.draft });
     } catch (err) {
       if (err instanceof EngineError) return r.fail(err.code, err.message);
@@ -112,6 +112,9 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     // A removal may have started during the awaits: no live session in a deleted directory.
     if (!s) return r.fail("worktree_removing", "This worktree is being removed");
     if (draft) remember(firstSend.byDraft, draft, s.id);
+    // An Engine that chooses the id itself did not take the folder of the files attached to this draft.
+    const attached = draft && uploads.claim(draft);
+    if (attached) saveSettings(() => settings.set(s!.id, { uploads: attached }));
     if (assistant) {
       // No await since the create: the next session.list already has the link. The folder keeps its own last-used choice (the Assistant draft starts on it), never the global Engine (it is no Project).
       if (!conn.fromHub) rememberLastUsed(LOCAL_SIDE, cwd, catalogue.engine.name, msg.model, msg.effort);
@@ -513,7 +516,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       if (typeof msg.sessionId !== "string" || !SESSION_DIR.test(msg.sessionId) || deleting.has(msg.sessionId) || !(await locate(msg.sessionId)))
         return r.fail("unknown_session", "no such session");
       // After /clear the heir's CLI still reads its parent's folder: the file goes where the CLI can read it.
-      owner = sessions.get(msg.sessionId)?.uploadOwner ?? msg.sessionId;
+      owner = uploadOwnerOf(msg.sessionId);
     } else if (msg.draft !== undefined) {
       owner = uploads.ownerOfDraft(msg.draft);
       if (!owner) return typeof msg.draft === "string" && uploads.draftClaimed(msg.draft) ? r.fail("draft_claimed", "draft already used; use a new draft or the sessionId") : r.fail("bad_upload", "draft must be 64 hex characters");
@@ -564,7 +567,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     if (typeof msg.sessionId !== "string" || !Array.isArray(msg.paths) || msg.paths.length > 200 || !msg.paths.every((p) => typeof p === "string" && p.length <= 4096)) return r.fail("bad_request", "sessionId and paths must be a session and at most 200 paths");
     const s = await find(r, msg.sessionId);
     if (!s) return;
-    const owner = sessions.get(s.id)?.uploadOwner ?? s.id;
+    const owner = uploadOwnerOf(s.id);
     if (!SESSION_DIR.test(owner)) return r.reply({ files: [], skipped: msg.paths.map((path) => ({ path, why: "outside" as const })) } satisfies UploadsExportResult);
     const { files, skipped } = uploads.exportFiles(owner, msg.paths, CONTINUE_EXPORT_FILES, MAX_UPLOAD_BYTES);
     return r.reply({ files: files.map((f) => ({ path: f.path, name: f.name, data: f.data.toString("base64") })), skipped } satisfies UploadsExportResult);

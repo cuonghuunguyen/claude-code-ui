@@ -226,6 +226,26 @@ describe("through the daemon", () => {
   const pushes = (inbox: unknown[]) => (inbox as any[]).filter((m) => m.type === "engine_usage");
   const shown = (inbox: unknown[]) => pushes(inbox).at(-1)?.usage?.windows[0]?.percent;
 
+  it("off: the numbers go from every page at once, a new page gets none, and nothing is read until Codex runs again", async () => {
+    const d = await boot({ codex: "switch", settings: { codex: { enabled: true } }, env: { FAKE_CODEX_ACCOUNT: CHATGPT, FAKE_CODEX_LIMITS: JSON.stringify([limits(30)]) } });
+    const flip = (enabled: boolean) => d.request({ type: "settings.set", patch: { codex: { enabled } } });
+    await d.session();
+    await until(() => shown(d.inbox) === 30);
+    expect(await flip(false)).toMatchObject({ type: "reply" });
+    await until(() => pushes(d.inbox).at(-1).usage === null);
+    const calls = d.log().length;
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 120_000);
+    const other = await d.connect();
+    await until(() => pushes(other.got).length > 0);
+    later.mockRestore();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(pushes(other.got).map((m) => m.usage)).toEqual([null]);
+    expect(d.log()).toHaveLength(calls);
+    await flip(true);
+    await d.session();
+    await until(() => shown(d.inbox) === 30);
+  });
+
   it("every page gets the limits of the login, a new page at its connect; a sign-out takes them away, a sign-in brings its own", async () => {
     const turn = script([{ notify: true, method: "account/rateLimits/updated", params: { rateLimits: { primary: { usedPercent: 33, windowDurationMins: null, resetsAt: null } } } }]);
     const d = await boot({ script: turn, env: { FAKE_CODEX_ACCOUNT: CHATGPT, FAKE_CODEX_LIMITS: JSON.stringify([limits(30), limits(46), limits(57)]), FAKE_CODEX_LOGINS: JSON.stringify([{ quiet: true }]) } });

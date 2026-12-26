@@ -93,12 +93,12 @@
         onLoadOlder: () => Promise.resolve(),
         onAside: notHere,
         onQuickCompact: undefined,
-        onMode: (mode) => (app.asides.unlock(id), app.send.configure({ type: "session.setPermissionMode", sessionId: id, mode })),
+        onMode: (mode) => void app.send.configure({ type: "session.setPermissionMode", sessionId: id, mode }).then((ok) => ok && app.asides.unlock(id)),
         onPrompt: (text, images) => (isClearCommand(text) ? notHere() : app.send.sendPrompt(id, text, images)),
       }}
     />
   {:else if app.conn.failedTabs.has(id)}
-    <p class="m-auto text-muted-foreground text-sm">{t("app.main.loading")}</p>
+    <p class="m-auto text-muted-foreground text-sm">{t(app.conn.engineOff(id) ? "app.main.codexOff" : "app.main.loading")}</p>
   {:else}
     <SessionSkeleton session={s} />
   {/if}

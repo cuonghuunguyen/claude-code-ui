@@ -55,7 +55,8 @@ export function checkRemoteWorker(w: unknown, mode: PermissionMode | undefined):
   return undefined;
 }
 const CODEX_DONT_ASK = "A Codex worker in dontAsk could only read. Pass mode: plan, default, acceptEdits or auto.";
-const CODEX_OFF = "Codex is off: it is experimental and needs CLAUDE_UI_EXPERIMENTAL_CODEX=1 at the start of claude-ui. Use claude or opencode.";
+const CODEX_OFF = "Codex is turned off in Settings › Engines, and only the user turns it on. Use claude or opencode.";
+const CODEX_LATE = "Codex was turned on after your tools were loaded. You can use it once your session is started again; until then use claude or opencode.";
 const EVENT_TYPES = ["denied", "turn_end", "error", "stalled", "unreachable", "back", "ended"] as const;
 /** A new turn whose CLI sent no message at all after this long: the prompt was lost. */
 const NO_START_MS = 120_000;
@@ -188,8 +189,12 @@ export type OrchestrationDeps = {
   models: () => ModelInfo[];
   /** The models of OpenCode's connected providers (`provider/model`); an OpenCode worker's model must be one of them. */
   openCodeModels?: () => Promise<ModelInfo[]>;
-  /** The models of Codex for sessions in `cwd`; absent while Codex is off (`CLAUDE_UI_EXPERIMENTAL_CODEX`): then no worker runs on it. */
+  /** The models of Codex for sessions in `cwd`; absent: this daemon has no Codex. */
   codexModels?: (cwd: string) => Promise<ModelInfo[]>;
+  /** Codex is turned off now: no worker starts on it and no text names it. */
+  codexOff?: () => boolean;
+  /** Why a session that is there cannot be opened or used now. */
+  refusal?: (id: string) => string | undefined;
   /** The note of a daemon that runs older code than is on disk (build-info.ts); worker_start and worker_list carry it as daemonNote. */
   buildNote?: () => string | undefined;
   /** Deletes a session as the web app's Remove does (session.delete); the error when it cannot. A worker whose transcript is gone is just unlisted. Never touches a worktree or branch. `stillWanted` false right before the delete: nothing is deleted (code `cancelled`). */
@@ -392,11 +397,12 @@ export function createOrchestration(deps: OrchestrationDeps) {
     return s?.engine === "opencode" && s.agent === "plan" ? "plan" : (s?.permissionMode ?? "default");
   };
   /** The engines a worker of this daemon can run on. */
-  const engines: readonly Engine[] = deps.codexModels ? [...WORKER_ENGINES, "codex"] : WORKER_ENGINES;
+  const codexOn = () => !!deps.codexModels && !deps.codexOff?.();
+  const engines = (): readonly Engine[] => (codexOn() ? [...WORKER_ENGINES, "codex"] : WORKER_ENGINES);
   /** The worker's Engine: `given`, else the coordinator's own. */
   const engineOf = (id: string, given: unknown): Engine => {
-    const e = (engines as readonly unknown[]).includes(given) ? (given as Engine) : deps.sessions.get(id)?.info().engine;
-    return e && engines.includes(e) ? e : "claude";
+    const e = (engines() as readonly unknown[]).includes(given) ? (given as Engine) : deps.sessions.get(id)?.info().engine;
+    return e && engines().includes(e) ? e : "claude";
   };
   /** A call to a Side as a tool error. */
   const guard = async <T>(f: () => Promise<T> | T): Promise<T> => {
@@ -588,7 +594,8 @@ export function createOrchestration(deps: OrchestrationDeps) {
   }
 
   /** A direct worker by name (the other tools), or a worker below by path `a/b` (worker_read). */
-  async function worker(coordinator: string, n: string): Promise<Handle> {
+  /** `act`: it is not only read, so a loaded worker whose Engine is off is refused too. */
+  async function worker(coordinator: string, n: string, act = false): Promise<Handle> {
     let w: { id: string; name: string; cwd?: string; port?: number; side?: string } | undefined;
     if (n.includes("/")) {
       let from = coordinator;
@@ -610,6 +617,8 @@ export function createOrchestration(deps: OrchestrationDeps) {
     const loaded = deps.sessions.get(w.id);
     refuseHeldElsewhere(w, n);
     const s = loaded ?? (await deps.find(w.id));
+    const why = s && !act ? undefined : deps.refusal?.(w.id);
+    if (why) throw new ToolError(`Worker ${n} cannot be opened: ${why}`, "refused");
     if (!s) throw new ToolError(`Worker ${n} (session ${w.id}) was not found: its transcript is gone or outside the allowed roots.`, "unknown_session");
     if (port !== undefined && w.port !== port) deps.links.set(w.id, { port }, ["port"]);
     return s;
@@ -942,7 +951,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
 
   /** worker_close and the web app's Close worker. */
   async function closeWorker(coordinator: string, n: string, silent = false, signal?: AbortSignal) {
-    const s = await worker(coordinator, n);
+    const s = await worker(coordinator, n, true);
     checkLive(signal);
     if (isRemote(s)) {
       // The Side runs the worker's own close (its workers, interrupt, CLI): same checks and error codes.
@@ -1134,13 +1143,13 @@ export function createOrchestration(deps: OrchestrationDeps) {
   }
 
   /** The coordinator's tools, bound to its session ID, or to a binding a /clear moves to the new session (handOver). */
-  const CODEX_TEXT = deps.codexModels ? " Codex workers take `model` from Codex's own list and no `agent` (put the role in the prompt) or `side`; in mode default the user is asked for every command, so pass acceptEdits or auto for work without questions." : "";
+  const codexText = () => codexOn() ? " Codex workers take `model` from Codex's own list and no `agent` (put the role in the prompt) or `side`; in mode default the user is asked for every command, so pass acceptEdits or auto for work without questions." : "";
   function tools(binding: string | { id: string }) {
     const cur = () => (typeof binding === "string" ? binding : binding.id);
     return [
       def(
         "worker_start",
-        `Start a worker: a new session that runs \`prompt\` as its first turn. \`engine\`: claude${deps.codexModels ? ", opencode or codex" : " or opencode"} (absent = your own engine); OpenCode workers take \`model\` as provider/model and \`agent\` as one of OpenCode's primary agents (\`build\`, \`plan\`, custom ones).${CODEX_TEXT} One target: \`worktree\` (existing worktree of an added project, folder name or path; add \`project\` if ambiguous), \`project\` (main checkout; name or path), \`project\` + \`branch\` (new branch and worktree) with optional \`base\` (default: origin's default branch), or \`cwd\` (directory in the allowed roots). \`agent\`: agent type (plugin agents as plugin:agent; OpenCode: a primary agent name); an explicit \`model\` wins. \`mode\`: absent = Settings worker mode, or your own mode when that is coordinator; else default, acceptEdits, plan, auto (without model support: default, see \`modeNote\`). \`keepOpen\`: keep the CLI after each turn. The user approves this call. worker_close keeps the worktree and branch.`,
+        `Start a worker: a new session that runs \`prompt\` as its first turn. \`engine\`: claude${codexOn() ? ", opencode or codex" : " or opencode"} (absent = your own engine); OpenCode workers take \`model\` as provider/model and \`agent\` as one of OpenCode's primary agents (\`build\`, \`plan\`, custom ones).${codexText()} One target: \`worktree\` (existing worktree of an added project, folder name or path; add \`project\` if ambiguous), \`project\` (main checkout; name or path), \`project\` + \`branch\` (new branch and worktree) with optional \`base\` (default: origin's default branch), or \`cwd\` (directory in the allowed roots). \`agent\`: agent type (plugin agents as plugin:agent; OpenCode: a primary agent name); an explicit \`model\` wins. \`mode\`: absent = Settings worker mode, or your own mode when that is coordinator; else default, acceptEdits, plan, auto (without model support: default, see \`modeNote\`). \`keepOpen\`: keep the CLI after each turn. The user approves this call. worker_close keeps the worktree and branch.`,
         {
           name,
           cwd: z.string().min(1).max(4096).optional(),
@@ -1155,7 +1164,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
           mode: z.enum(MODES).optional(),
           effort: z.enum(EFFORTS as [string, ...string[]]).optional(),
           keepOpen: z.boolean().optional(),
-          engine: z.enum(engines, { error: (i) => (i.input === "codex" ? CODEX_OFF : undefined) }).optional(),
+          engine: z.enum(engines(), { error: (i) => (i.input === "codex" ? (codexOn() ? CODEX_LATE : CODEX_OFF) : undefined) }).optional(),
           side: z.string().min(1).max(200).optional(),
         },
         async (a, { signal }) => {
@@ -1171,6 +1180,8 @@ export function createOrchestration(deps: OrchestrationDeps) {
           // The cheap checks first (no git, no CLI); repeated below after the awaits, where a parallel call may have taken the place.
           if (workers(coordinator).some((w) => w.name === a.name)) throw new ToolError(`A worker named ${a.name} exists already.`);
           checkLimits(coordinator);
+          // Turned off after these tools were loaded.
+          if (a.engine === "codex" && !codexOn()) throw new ToolError(CODEX_OFF);
           const engine = engineOf(coordinator, a.engine);
           const openCode = engine === "opencode";
           const codex = engine === "codex";
@@ -1267,7 +1278,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
         { name, text: text("text") },
         async (a, { signal }) => {
           let coordinator = cur();
-          const s = await worker(coordinator, a.name);
+          const s = await worker(coordinator, a.name, true);
           checkLive(signal);
           coordinator = cur(); // a /clear during the await moved the tree
           // No await from the cap check to the mark: parallel sends to closed workers see each other.
@@ -1469,7 +1480,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
         "Keep a worker's CLI open after its turns (true), or let it close when a turn ends settled (false).",
         { name, keepOpen: z.boolean() },
         async (a, { signal }) => {
-          const s = await worker(cur(), a.name);
+          const s = await worker(cur(), a.name, true);
           checkLive(signal);
           if (isRemote(s)) await guard(() => deps.remote!.workers.call(s.side, { type: "worker.keepOpen", sessionId: s.id, keepOpen: a.keepOpen }));
           deps.links.set(s.id, { keepOpen: a.keepOpen || undefined }, ["keepOpen"]);

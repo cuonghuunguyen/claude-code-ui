@@ -20,7 +20,7 @@
   const act = app.actions;
   const last = $derived(app.tabs.lastClosingGroup);
   const dirty = $derived(app.tabs.dirtyFileCount(last.ids));
-  const deletingTitle = $derived(act.deleting && (app.conn.list.find((s) => s.id === act.deleting)?.title ?? t("app.palette.untitled")));
+  const deletingTitle = $derived(act.deleting && (app.conn.list.find((s) => s.id === act.deleting)?.title || app.conn.titles[act.deleting] || t("app.palette.untitled")));
   const ps = $derived(act.projectSettings);
   // Cancel: back to the chip; closed: the tab that took over (it is in the Tab order), else New session.
   const finalFocus = () =>

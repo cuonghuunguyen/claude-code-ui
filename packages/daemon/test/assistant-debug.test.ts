@@ -21,7 +21,7 @@ function setup(o: { lines?: string[]; levels?: Record<string, "full" | "none">; 
     sessions: new Map(o.live === false ? [] : [["me", { claudeQuery: () => ({}) }]]),
     projects: { list: () => Object.keys(levels) },
     worktreesOf: async (p: string) => (p === "/work/closed" ? [{ name: "wt", path: "/wt/closed-wt", branch: "x" }] : []),
-    catalogues: { all: [{ entry: () => ({ engine: "claude" }), requests: undefined }, { entry: () => ({ engine: "opencode" }), requests: { "opencode.status": async (_m: unknown, reply: (r: unknown) => void) => reply({ state: "missing", message: `not found in ${HOME}/bin` }) } }] },
+    catalogues: { all: [{ entry: () => ({ engine: "claude" }), requests: undefined }, { entry: () => ({ engine: "codex" }), off: () => ({ code: "engine_off", message: "off" }) }, { entry: () => ({ engine: "opencode" }), requests: { "opencode.status": async (_m: unknown, reply: (r: unknown) => void) => reply({ state: "missing", message: `not found in ${HOME}/bin` }) } }] },
     sides: { list: () => [{ id: "local", label: "Mac", state: "ready" }, { id: "ssh:box", label: "buildbox.internal", state: "error", message: "ssh buildbox.internal failed" }] },
     config: { mcp: async () => ({ servers: [{ name: "s1", status: "connected" }] }) },
   } as unknown as AssistantDeps;

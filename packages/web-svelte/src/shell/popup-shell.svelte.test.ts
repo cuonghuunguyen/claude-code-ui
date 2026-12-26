@@ -68,6 +68,43 @@ describe("Popup window page", () => {
     for (const key of ["claude-ui.tabs", "claude-ui.pinned", "claude-ui.split", "claude-ui.docked", "claude-ui.closed"]) expect(localStorage.getItem(key), key).toBeNull();
   });
 
+  it("an Aside window of a Codex session says that Codex is off, sends nothing, and stays an Aside when Keep is refused", async () => {
+    const CX = "00000000-0000-7000-8000-000000000001";
+    const row = { ...item(CX, "Aside"), engine: "codex" as const };
+    const claude = { engine: "claude", capabilities: {}, permissionModes: ["default"] };
+    replies["session.subscribe"] = () => ({ logEpoch: "e1", session: row });
+    replies["session.list"] = { sessions: [item(A, "Alpha")], projects: ["/p/demo"], engines: [claude, { engine: "codex", capabilities: {}, permissionModes: ["default"] }] };
+    await open(popupUrl(CX, "aside", { aside: { owner: A, from: "m1", title: "why?" } }));
+    expect(q('[data-testid="external-turn"]')).toBeNull();
+    replies["session.list"] = { sessions: [item(A, "Alpha")], projects: ["/p/demo"], engines: [claude] };
+    replies["aside.keep"] = () => Promise.reject(Object.assign(new Error("Codex is turned off in Settings › Engines."), { code: "engine_off" }));
+    sessionsChanged({});
+    await settle();
+    expect(q('[data-testid="external-turn"]')?.textContent).toContain("Codex is off.");
+    const url = location.href;
+    [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Keep as session")!.click();
+    await settle();
+    // The region is fixed in the window; below the shell nobody sees it.
+    expect(q('[data-testid="toast-region"] [data-testid="toast"]')?.textContent).toContain("Codex is turned off in Settings › Engines.");
+    expect(location.href).toBe(url);
+    expect([...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Keep as session")).toBe(true);
+  });
+
+  it("an Aside window opened while Codex is off says so in its place, and shows the Aside when Codex is on", async () => {
+    const CX = "00000000-0000-7000-8000-000000000001";
+    const engines = (...names: string[]) => ({ sessions: [item(A, "Alpha")], projects: ["/p/demo"], engines: names.map((engine) => ({ engine, capabilities: {}, permissionModes: ["default"] })) });
+    replies["session.list"] = engines("claude");
+    replies["session.subscribe"] = () => Promise.reject(Object.assign(new Error("off"), { code: "engine_off" }));
+    await open(popupUrl(CX, "aside", { aside: { owner: A, from: "m1", title: "why?" } }));
+    expect(document.body.textContent).toContain("This is a Codex session, and Codex is off.");
+    replies["session.list"] = engines("claude", "codex");
+    replies["session.subscribe"] = () => ({ logEpoch: "e1", session: { ...item(CX, "Aside"), engine: "codex" } });
+    sessionsChanged({});
+    await settle();
+    expect(document.body.textContent).not.toContain("Codex is off.");
+    expect(q('textarea[aria-label="Prompt"]')).not.toBeNull();
+  });
+
   it("a session popup shows the session with its prompt box", async () => {
     await open(popupUrl(A, "main"));
     expect(q('[data-testid="popup-title"]')?.textContent).toBe("Alpha");
@@ -183,6 +220,21 @@ describe("Popup window page", () => {
     expect(sent).toContainEqual(expect.objectContaining({ type: "session.setPermissionMode", sessionId: ASIDE, mode: "acceptEdits" }));
     expect(q('[data-testid="popup-header"]')?.textContent).not.toContain("Read-only");
     expect(q('[data-testid="popup-header"]')?.textContent).toContain("Keep as session");
+  });
+
+  it("a refused mode in an Aside popup: the Read-only badge and the old mode stay, and the reason shows in the window", async () => {
+    const session = { ...item(ASIDE, "Aside"), permissionModes: ["default", "acceptEdits"] as const };
+    Object.assign(replies, { "session.subscribe": { logEpoch: "e1", session }, "session.setPermissionMode": () => Promise.reject(new Error("not now")) });
+    await open(popupUrl(ASIDE, "aside", { aside: { owner: A, from: "m1", title: "why?" } }));
+    const chip = q('[data-testid="mode-select"]')!.textContent;
+    q('[data-testid="mode-select"]')!.click();
+    await settle(50);
+    const row = [...document.querySelectorAll('[role^="menuitem"],[role="option"]')].find((e) => e.textContent?.includes("Edit automatically"))!;
+    for (const type of ["pointermove", "pointerup"]) row.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
+    await settle();
+    expect(q('[data-testid="toast-region"] [data-testid="toast"]')?.textContent).toContain("not now");
+    expect(q('[data-testid="mode-select"]')!.textContent).toBe(chip);
+    expect(q('[data-testid="popup-header"]')?.textContent).toContain("Read-only");
   });
 
   it("an Aside deleted elsewhere, as with its owner, closes its popup; a window that stays says so", async () => {
