@@ -61,6 +61,17 @@ claude-code-ui falls back to the previous version and says so. See [Updates](../
 
 It prints what is missing: Tailscale not installed or not logged in, MagicDNS or HTTPS certificates off, the machine not approved, or Funnel on. On Linux without root, run `sudo tailscale set --operator=$USER` once. On Windows with WSL, run `--tailscale` on Windows, not inside WSL.
 
+### Codex (experimental)
+
+See [Codex engine](../features/codex). It has never been tested with a real Codex account.
+
+- **No Codex binary, or too old:** install 0.179.0 or newer with `npm install -g @openai/codex@latest`, or set the path in **Settings › Engines › Codex (experimental)**.
+- **"Codex is not signed in":** sign in there. The prompt stays in the prompt box.
+- **Signed in with the Codex CLI, but claude-ui does not see it:** turn **Use Codex** off and on.
+- **"This session is open in another Codex":** close it in the other Codex, then send again.
+- **Codex cannot be turned off:** a Codex session still works or waits for your answer. Stop it first.
+- **An older session has no worker, terminal or fork tools:** start a new session.
+
 ## FAQ
 
 ### Do sessions stop when I close the browser?

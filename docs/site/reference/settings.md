@@ -186,6 +186,20 @@ For the [OpenCode engine](../features/opencode).
 | Auto mode decision log | On by default. Records each [auto mode](../features/permissions#tune-opencode-auto-mode) decision of an OpenCode session and your answers on its cards, for `/auto-mode-eval` and `/auto-mode-improve`. Stored only on this machine, in the `auto-mode-log` folder of the daemon's config folder. It can contain commands and file contents from your sessions. Off: nothing new is written, existing files stay. |
 | Decision log size limit (MB) | From 1 to 1000, default 20. Past the limit the log starts a new file and keeps the previous one. |
 
+### Codex (experimental)
+
+For the [Codex engine](../features/codex). It has never been tested with a real Codex account.
+
+| Setting | Does |
+| --- | --- |
+| **Use Codex** | Turns the engine on, at once. Off by default. Turned off, Codex sessions are hidden and nothing is deleted. |
+| Codex binary path | Where to find `codex` (0.179.0 or newer). Empty: `codex` on the PATH. |
+| **Account** | Shows the login of Codex, signs in and signs out ([Sign in](../features/codex#sign-in)). claude-ui keeps no key and no login. |
+
+The model of an [inline task](../features/inline-tasks) in a Codex session is **Codex model** under **Settings › Sessions › Features**; a project can override it.
+
+While Codex is on, it is also a **Commit message engine** in **Settings › Files & Git**, with its own row **Commit message Codex model** (empty: the default of Codex). See [Commit message engine](../features/git#commit-message-engine).
+
 ## Jira
 
 One Jira connection for the **Ticket** tab of [Create worktree](../features/projects#create-a-worktree). Branch template and Ticket filter sit in the collapsed **Advanced** block at the end.

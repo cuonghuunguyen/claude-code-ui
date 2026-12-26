@@ -14,6 +14,7 @@
 | Gì | Đi đâu | Vì sao |
 | --- | --- | --- |
 | Prompt và ngữ cảnh mã của bạn | Anthropic | Đó là cách Claude hoạt động, giống CLI `claude` |
+| Prompt và ngữ cảnh mã của phiên [Codex](../features/codex) (thử nghiệm) | OpenAI, hoặc nhà cung cấp model trong cấu hình Codex | Đó là cách Codex hoạt động, giống CLI `codex`. |
 | "Phiên bản mới nhất là gì?" | npm (`registry.npmjs.org`) | [Kiểm tra cập nhật](../features/updates). Không gửi thông tin nào về bạn. Tắt bằng `--no-update-check`. |
 | Thông báo đẩy | Dịch vụ đẩy của trình duyệt (Google, Apple, Mozilla) | Chỉ khi bạn bật thông báo đẩy. Mã hóa đầu cuối: dịch vụ đẩy không đọc được nội dung. |
 
@@ -34,5 +35,7 @@
 ## Đăng nhập {#login}
 
 claude-code-ui dùng đăng nhập theo gói đăng ký Claude của bạn (`claude login`), không dùng khóa API. Đây là công cụ cá nhân: một người dùng, trên máy của họ, với gói đăng ký của họ.
+
+[Engine Codex](../features/codex) (thử nghiệm) có đăng nhập riêng, bằng ChatGPT hoặc API key. Codex lưu nó trong `CODEX_HOME`; claude-ui không giữ key hay thông tin đăng nhập. Engine này chưa từng được kiểm tra với tài khoản Codex thật.
 
 Các quyết định thiết kế: [docs/adr](https://github.com/cuonghuunguyen/claude-code-ui/tree/main/docs/adr).

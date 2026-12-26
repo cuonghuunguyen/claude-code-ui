@@ -82,6 +82,10 @@ Khi Claude UI trên host và Claude UI của bạn không dùng chung được, 
 
 **Khởi động cùng Claude UI** mặc định tắt với máy chủ SSH. Bật trong Cài đặt › Môi trường để kết nối ở mỗi lần khởi động.
 
+## Codex trên side {#codex-on-a-side}
+
+Mỗi side chạy [Codex](codex) riêng (thử nghiệm), với đăng nhập và phiên riêng. claude-ui không sao chép đăng nhập sang đó. Công tắc Codex trên máy của bạn cũng áp dụng cho các side do claude-ui khởi động. Đăng nhập ở đó trong **Cài đặt › Engine › Codex (thử nghiệm)** (chọn side ở mục **Máy**) bằng mã hoặc API key.
+
 ## Cần biết {#good-to-know}
 
 - Dự án và phiên của mọi môi trường dùng chung một thanh bên. Huy hiệu cho biết môi trường (ví dụ `WSL`, `Docker` hoặc `SSH: demo-host`).

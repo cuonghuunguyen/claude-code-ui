@@ -25,6 +25,8 @@ Trong [Thay đổi](changes), chế độ **Chưa commit**, hộp commit nằm p
 
 **Cài đặt › Tệp & Git › Commit message** chọn engine viết nội dung commit: Claude (mặc định, model `haiku`) hoặc OpenCode (cần một model OpenCode). Một dự án có thể ghi đè engine và cả hai model trong Cài đặt dự án; cũng áp dụng cho Side và worktree. OpenCode viết trong một phiên tạm không có công cụ; phiên bị xóa sau đó. Nếu Claude chưa đăng nhập và đã đặt model OpenCode, OpenCode viết nội dung một lần và hộp hiện "Generated with OpenCode". Khi engine là OpenCode mà chưa có model, hộp commit hiện gợi ý kèm liên kết tới cài đặt.
 
+Engine cũng có thể là [Codex](codex) (thử nghiệm), khi Codex đang bật. Codex viết trong một luồng tạm không có công cụ, MCP server, skill hay `AGENTS.md`, và gửi diff tới OpenAI hoặc nhà cung cấp model trong cấu hình Codex. Khung commit khi đó ghi "Đã tạo bằng Codex". Khi Codex lỗi, không engine nào khác làm thay, và Codex cũng không làm thay engine khác. Không dùng được cho dự án trên [side](wsl-docker). Chức năng này chưa được kiểm tra với tài khoản Codex thật.
+
 ## Rollback thay đổi {#roll-back-changes}
 
 **Rollback** đưa tệp về commit gần nhất.

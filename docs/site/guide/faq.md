@@ -11,7 +11,7 @@ Short answers to the questions people ask most about claude-code-ui. For error m
 
 ### Is there a web UI or GUI for Claude Code?
 
-Yes. claude-code-ui is a free, open-source (MIT) web UI for Claude Code. Run `npm install -g claude-code-ui`, start `claude-ui`, open the link it prints, and you use Claude Code in your browser: sessions in tabs, permission prompts as buttons, file tree, diffs, a git graph and a terminal next to the chat. It runs on your own machine. It is unofficial and not affiliated with Anthropic.
+Yes. claude-code-ui is a free, open-source (MIT) web UI for Claude Code. Run `npm install -g claude-code-ui`, start `claude-ui`, open the link it prints, and you use Claude Code in your browser: sessions in tabs, permission prompts as buttons, file tree, diffs, a git graph and a terminal next to the chat. It runs on your own machine. A session can also run on [OpenCode](../features/opencode) or, experimentally, on [Codex](../features/codex) (never tested with a real Codex account). It is unofficial and not affiliated with Anthropic.
 
 ### What exactly is claude-code-ui?
 
@@ -69,7 +69,7 @@ Yes. It behaves like Claude Code: the same permission prompts and modes, models,
 
 ### Does my code go through a third-party server?
 
-No. There is no claude-code-ui server, account or telemetry. Your prompts go to Anthropic, the same as with the `claude` CLI. The only other call is a version check to npm, which you can turn off with `--no-update-check`. See [Privacy](../reference/privacy).
+No. There is no claude-code-ui server, account or telemetry. Your prompts go to Anthropic, the same as with the `claude` CLI; a session of another engine sends them to that engine's model provider (OpenAI for [Codex](../features/codex), experimental). The only other call is a version check to npm, which you can turn off with `--no-update-check`. See [Privacy](../reference/privacy).
 
 ### Is it safe to expose it on the network?
 

@@ -28,6 +28,12 @@ Sending a message yourself also cancels it. Several stopped sessions continue on
 
 An OpenCode session continues by itself after a provider usage or rate limit, when the limit resets (short rate limits are ignored). It tries at most 3 times; a message of yours or a turn that ends without a limit resets the count.
 
+## Codex plan usage {#codex-plan-usage}
+
+In a [Codex](codex) session or new-session tab (experimental), the ring shows the limits of the Codex login, not the Claude ones. It needs a ChatGPT login: there is no meter with an API key. There is no account switcher. Reading the limits never starts Codex and normally happens at most once a minute. This has never been checked with a real account.
+
+The meter of a Codex session on a [side](wsl-docker) shows the limits of that side's login.
+
 ## Context window
 
 - Click the ring next to the send button to see what fills the context: messages, system prompt, tools, MCP tools, memory files and skills.

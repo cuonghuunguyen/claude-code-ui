@@ -37,6 +37,10 @@ The **Assistant** is a built-in session that operates claude-ui for you: it look
 - The Assistant never answers a session's question, plan approval or permission request. Those requests show in the Assistant chat, in a strip **Waiting for you in watched sessions**, and you answer them there or in the session.
 - The Assistant header shows **Watching N**. Open it to see the watched sessions and click **Unwatch**, or **Unwatch all**. On a watched session the header chip **Watched** and the menu item **Stop Assistant watch** do the same.
 
+## Codex sessions {#codex}
+
+While [Codex](codex) (experimental) is on, the Assistant can start and steer Codex sessions, and its setup check says when Codex is missing, too old or signed out. The Assistant itself runs on Claude or OpenCode only.
+
 ## Good to know
 
 - The Assistant has its own folder in the [config folder](../reference/cli#files) and reads only your user-level Claude settings, skills, plugins and MCP servers, not a project's `CLAUDE.md`.

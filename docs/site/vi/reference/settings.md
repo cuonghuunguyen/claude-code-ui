@@ -185,6 +185,20 @@ Cho [engine OpenCode](../features/opencode).
 | Nhật ký quyết định chế độ tự động | Bật theo mặc định. Ghi mỗi quyết định của [chế độ tự động](../features/permissions#tune-opencode-auto-mode) trong phiên OpenCode và câu trả lời của bạn trên các thẻ của nó, cho `/auto-mode-eval` và `/auto-mode-improve`. Chỉ lưu trên máy này, trong thư mục `auto-mode-log` của thư mục cấu hình daemon. Có thể chứa lệnh và nội dung tệp từ các phiên của bạn. Tắt: không ghi thêm, các tệp cũ vẫn còn. |
 | Giới hạn dung lượng nhật ký (MB) | Từ 1 đến 1000, mặc định 20. Quá giới hạn, nhật ký mở tệp mới và giữ tệp trước đó. |
 
+### Codex (thử nghiệm) {#codex}
+
+Cho [engine Codex](../features/codex). Engine này chưa từng được kiểm tra với tài khoản Codex thật.
+
+| Cài đặt | Tác dụng |
+| --- | --- |
+| **Dùng Codex** | Bật engine ngay. Mặc định tắt. Khi tắt, các phiên Codex được ẩn và không có gì bị xóa. |
+| Đường dẫn `codex` | Nơi tìm `codex` (0.179.0 trở lên). Để trống: `codex` trong PATH. |
+| **Tài khoản** | Hiện đăng nhập của Codex, đăng nhập và đăng xuất ([Đăng nhập](../features/codex#sign-in)). claude-ui không giữ key hay thông tin đăng nhập. |
+
+Model của [inline task](../features/inline-tasks) trong phiên Codex là **Model Codex** ở **Cài đặt › Phiên › Tính năng**; dự án có thể đặt riêng.
+
+Khi Codex đang bật, nó cũng là một **Engine viết nội dung commit** trong **Cài đặt › Tệp & Git**, với dòng riêng **Model Codex viết nội dung commit** (để trống: model mặc định của Codex). Xem [Engine viết nội dung commit](../features/git#commit-message-engine).
+
 ## Jira {#jira}
 
 Một kết nối Jira cho tab **Ticket** của [Tạo worktree](../features/projects#create-a-worktree). Mẫu tên nhánh và Bộ lọc ticket nằm trong khối **Nâng cao** đang thu gọn ở cuối.

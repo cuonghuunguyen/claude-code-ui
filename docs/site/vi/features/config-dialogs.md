@@ -34,6 +34,14 @@ Liệt kê mọi lệnh và skill. Mỗi skill có một **trạng thái**:
 - Tab **Plugin**: các plugin đã cài và có sẵn. Cài đặt, bật hoặc tắt, **Cập nhật plugin**, **Gỡ cài đặt**.
 - Tab **Chợ plugin**: thêm hoặc gỡ danh mục plugin, hoặc làm mới một danh mục.
 
+## Phiên Codex {#codex-sessions}
+
+Trong phiên [Codex](codex) (thử nghiệm), `/mcp`, `/skills` và `/plugins` mở cùng các hộp thoại đó cho Codex.
+
+- **MCP server:** thêm (stdio hoặc HTTP), bật hoặc tắt, kết nối lại, đăng nhập, xóa. claude-ui chỉ ghi vào `config.toml` của user. Máy chủ trong `.codex/config.toml` của dự án được hiện nhưng không sửa được ở đây. Chỉ đăng nhập được bằng trình duyệt trên máy chạy Codex, và không có chức năng xóa đăng nhập. Mở hộp thoại sẽ khởi động các chương trình MCP của bạn, giống Codex.
+- **Skill:** bật hoặc tắt từng skill. Skill được đưa vào prompt dưới dạng `$name`.
+- **Plugin:** plugin đã cài (công tắc, gỡ), plugin có thể cài, marketplace từ GitHub, Git hoặc thư mục. Không có gì được cài hay cập nhật khi bạn chưa nhấn. Danh mục trực tuyến của tài khoản không được liệt kê. Không cập nhật được riêng một plugin: cập nhật một marketplace Git sẽ cập nhật các plugin đã cài của nó. Codex cũng tự cập nhật các marketplace Git của nó khi khởi động.
+
 ## Phạm vi {#scopes}
 
 Nơi một cài đặt được lưu:

@@ -57,7 +57,7 @@ One Engine session in one working directory, identified by its session ID. The E
 _Avoid_: chat, conversation, thread
 
 **Engine**:
-The agent runtime that runs a Session: Claude (Claude Agent SDK) or OpenCode. Chosen per Session when it is created, fixed afterwards, and shown as a tag on the Session in the sidebar. The UI is the same for every Engine; a control the Engine cannot support is hidden or disabled for its Sessions. Coordinators and Workers each pick their own Engine.
+The agent runtime that runs a Session: Claude (Claude Agent SDK), OpenCode or Codex (experimental). Chosen per Session when it is created, fixed afterwards, and shown as a tag on the Session in the sidebar. The UI is the same for every Engine; a control the Engine cannot support is hidden or disabled for its Sessions. Coordinators and Workers each pick their own Engine.
 _Avoid_: provider (OpenCode's word for a model vendor), backend, agent
 
 **Support table**:
@@ -68,6 +68,10 @@ The part of the Daemon that owns everything about one Engine's stored Sessions o
 
 **Area**:
 A group of client message types whose handlers live in one daemon module (`packages/daemon/src/area-*.ts`) and reach the Daemon's state only through the Daemon context. Every dispatched type belongs to exactly one Area. _Avoid_: handler group, controller
+
+**Codex login**:
+The account of one `CODEX_HOME` on one machine. claude-ui starts the sign-in and shows the state; Codex keeps the credentials.
+_Avoid_: Codex account switch, provider
 
 **OpenCode server**:
 The one `opencode serve` process a Daemon starts on the first OpenCode Session. It holds OpenCode Session history and provider credentials; the Daemon keeps neither.

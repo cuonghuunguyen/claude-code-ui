@@ -84,6 +84,10 @@ When the Claude UI on the host and yours cannot work together, the row names bot
 
 **Start with Claude UI** is off by default for an SSH host. Turn it on in Settings › Sides to connect at every start.
 
+## Codex on a side
+
+A side runs its own [Codex](codex) (experimental) with its own login and sessions. claude-ui copies no login to it. The Codex switch of your computer also applies to the sides that claude-ui started. Sign in there in **Settings › Engines › Codex (experimental)** (choose the side in **Where**) with a code or an API key.
+
 ## Good to know
 
 - Projects and sessions of all sides share one sidebar. A badge shows the side (for example `WSL`, `Docker` or `SSH: demo-host`).

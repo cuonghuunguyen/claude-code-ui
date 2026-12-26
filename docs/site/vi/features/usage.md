@@ -28,6 +28,12 @@ Tự gửi tin nhắn cũng hủy việc này. Nhiều phiên đã dừng sẽ t
 
 Phiên OpenCode tự tiếp tục sau khi dừng vì giới hạn mức dùng hoặc tốc độ của nhà cung cấp, khi giới hạn đặt lại (giới hạn tốc độ ngắn bị bỏ qua). Phiên thử tối đa 3 lần; tin nhắn của bạn hoặc một lượt kết thúc không do giới hạn sẽ đặt lại bộ đếm.
 
+## Mức dùng gói Codex {#codex-plan-usage}
+
+Trong phiên hoặc tab phiên mới [Codex](codex) (thử nghiệm), vòng này hiện giới hạn của đăng nhập Codex, không phải của Claude. Cần đăng nhập ChatGPT: dùng API key thì không có đồng hồ. Không có bộ chuyển tài khoản. Việc đọc giới hạn không bao giờ khởi động Codex và thường nhiều nhất một lần mỗi phút. Chức năng này chưa được kiểm tra với tài khoản thật.
+
+Đồng hồ của phiên Codex trên một [side](wsl-docker) hiện giới hạn của đăng nhập ở side đó.
+
 ## Cửa sổ ngữ cảnh {#context-window}
 
 - Bấm vào vòng tròn cạnh nút gửi để xem thứ gì làm đầy ngữ cảnh: tin nhắn, system prompt, công cụ, công cụ MCP, tệp bộ nhớ và skill.
