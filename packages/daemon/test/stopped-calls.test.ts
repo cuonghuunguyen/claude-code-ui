@@ -18,6 +18,8 @@ const connect = async (instance: any) => {
   return c;
 };
 
+const text = (r: any) => ({ ok: !r.isError, text: r.content[0].text as string });
+
 /** The daemon's waits by name: `at` runs when a tool reaches one, `effects` has what changed. */
 function daemon() {
   const effects: string[] = [];
@@ -28,8 +30,10 @@ function daemon() {
   let at: { wait: string; then: () => void } | undefined;
   const wait = async (name: string) => {
     if (at?.wait === name) at.then();
-    await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, slow.get(name) ?? 5));
   };
+  const slow = new Map<string, number>();
+  let rollback: (() => Promise<unknown>) | undefined;
   let failRemove: string | undefined;
   const session = (id: string, state = "idle") => {
     const s = {
@@ -72,6 +76,7 @@ function daemon() {
       try {
         await o.onCreated?.({ path: "/wt/b", branch: "b" } as any);
       } catch (e) {
+        await rollback?.();
         effects.splice(effects.indexOf("worktree"), 1);
         throw e;
       }
@@ -109,7 +114,6 @@ function daemon() {
   });
   const terminals = createDaemonMcp({ groups: [group], session: () => ({ cwd: "/repo" }) });
   const link = (id = "W") => links.set(id, { coordinatorId: "C", name: "w", cwd: "/repo", port: 1 });
-  const text = (r: any) => ({ ok: !r.isError, text: r.content[0].text as string });
   /** A direct call that is stopped when it reaches `stopAt`; its real result. */
   const stopped = async (name: string, args: Args, stopAt: string) => {
     const ctl = new AbortController();
@@ -121,7 +125,7 @@ function daemon() {
     expect(reached).toHaveBeenCalled();
     return r;
   };
-  return { effects, tried, sessions, links, session, link, orchestration, terminals, stopped, failRemove: (m: string) => (failRemove = m), when: (w: string, then: () => void) => (at = { wait: w, then }) };
+  return { onRollback: (f: typeof rollback) => (rollback = f), slow: (w: string, ms: number) => slow.set(w, ms), effects, tried, sessions, links, session, link, orchestration, terminals, stopped, failRemove: (m: string) => (failRemove = m), when: (w: string, then: () => void) => (at = { wait: w, then }) };
 }
 
 const start = { name: "n", prompt: "go", agent: "claude" };
@@ -189,11 +193,32 @@ describe("a tool call that is stopped while it works", () => {
     expect(d.effects).toEqual(["open T"]);
   });
 
-  it("worker_start names a session that it could not remove", async () => {
+  it("worker_start keeps the folder and branch of a session that it could not remove, and names all three", async () => {
     const d = daemon();
     d.failRemove("disk full");
-    expect(await d.stopped("worker_start", BRANCH, "create")).toEqual({ ok: false, text: "The call was stopped before it took effect. Not removed: session new (disk full)." });
-    expect(d.effects).toEqual([]);
+    expect(await d.stopped("worker_start", BRANCH, "create")).toEqual({ ok: false, text: "The call was stopped before it took effect. Not removed: session new (disk full), worktree /wt/b, branch b." });
+    expect(d.effects).toEqual(["worktree"]);
+    // It is still a worker of the coordinator: worker_remove reaches it.
+    expect(d.links.get("new")).toMatchObject({ coordinatorId: "C", name: "n" });
+    expect(await d.stopped("worker_start", { ...HERE, name: "n2" }, "create")).toEqual({ ok: false, text: "The call was stopped before it took effect. Not removed: session new (disk full)." });
+  });
+
+  it("a stopped worker_start frees its name once: a later call that has the name by then keeps it", async () => {
+    const d = daemon();
+    const call = async (branch: string, signal?: AbortSignal) => text((await d.orchestration.tools("C").find((t) => t.name === "worker_start")!.handler({ ...BRANCH, branch } as never, { signal })) as any);
+    const ctl = new AbortController();
+    const others: Promise<{ ok: boolean; text: string }>[] = [];
+    // The second call takes the name while git still rolls back the first one; the third comes when the first one has ended.
+    d.onRollback(() => {
+      d.onRollback(undefined);
+      others.push(call("b2"));
+      return new Promise((r) => setTimeout(r, 20));
+    });
+    d.when("sync", () => (d.when("", () => {}), d.slow("worktree", 60), ctl.abort()));
+    expect((await call("b1", ctl.signal)).ok).toBe(false);
+    others.push(call("b3"));
+    expect((await Promise.all(others)).map((r) => r.ok)).toEqual([true, false]);
+    expect(d.links.entries().filter(([, l]) => l.name === "n")).toHaveLength(1);
   });
 
   it("worker_start that gave the worker its prompt returns the worker", async () => {

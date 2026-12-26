@@ -219,6 +219,19 @@ describe("a Hub coordinator drives workers on a Side", () => {
     expect(execFileSync("git", ["branch", "--list", branch], { cwd: repo, encoding: "utf8" })).toBe("");
   });
 
+  it("a stopped worker_start keeps the Side's worktree with a file that somebody added, and names it with its branch", { tags: ["regression"], timeout: 40000 }, async () => {
+    const ctl = new AbortController();
+    const path = join(repo, ".claude", "worktrees", "late-dirty");
+    onHubSends = { type: "session.subscribe", then: () => (writeFileSync(join(path, "mine.txt"), "x"), ctl.abort()) };
+    const r = (await tools.find((t) => t.name === "worker_start")!.handler({ name: "late", project: repo, branch: "late-dirty", prompt: "late", side: LABEL } as never, { signal: ctl.signal })) as { content: { text: string }[]; isError?: boolean };
+    onHubSends = undefined;
+    expect(r.isError).toBe(true);
+    expect(r.content[0]!.text).toMatch(/^The call was stopped before it took effect\. Not removed on .*: worktree .*late-dirty \(Changed since it was checked: 1 files.*\), branch late-dirty\.$/);
+    expect(readFileSync(join(path, "mine.txt"), "utf8")).toBe("x");
+    expect(execFileSync("git", ["branch", "--list", "late-dirty"], { cwd: repo, encoding: "utf8" })).toContain("late-dirty");
+    expect((await run("worker_list", {})).workers).toEqual([]);
+  });
+
   it("a permission request of a worker goes to the user, not the coordinator: pushed, listed as waiting, answered from a browser through the Hub", async () => {
     hubPushes.length = 0;
     await run("worker_start", { name: "w3", project: repo, prompt: "perm", side: LABEL });
@@ -256,7 +269,7 @@ describe("a Hub coordinator drives workers on a Side", () => {
 });
 
 /** A Side driven by hand: its hello (with or without caps), its list, and what the Hub sent it. */
-function handSide(caps?: string[], epoch = "e", failOn?: string) {
+function handSide(caps?: string[], epoch = "e", failOn?: string, onGot?: (type: string) => void) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const got: { type: string }[] = [];
@@ -270,11 +283,12 @@ function handSide(caps?: string[], epoch = "e", failOn?: string) {
       if (f.o) stdout.write(JSON.stringify({ c: f.c, m: { type: "daemon_hello", daemonId: "d", logEpoch: epoch, ...(caps && { caps }) } }) + "\n");
       if (!f.m) continue;
       got.push(f.m);
+      onGot?.(f.m.type);
       if (f.m.type === failOn) {
         stdout.write(JSON.stringify({ c: f.c, m: { type: "error", reqId: f.m.reqId, code: "boom", message: "refused by the test Side" } }) + "\n");
         continue;
       }
-      const result = f.m.type === "session.create" ? { session: { id: "sid-fail", cwd: f.m.cwd } } : f.m.type === "session.list" ? { sessions: [], projects: ["/side/p"], recentProjects: [] } : f.m.type === "session.subscribe" ? { logEpoch: epoch, seq: 0, session: { state: "idle" } } : {};
+      const result = f.m.type === "session.create" ? { session: { id: "sid-fail", cwd: f.m.cwd } } : f.m.type === "worktree.create" ? { path: "/side/p/.claude/worktrees/b", branch: "b" } : f.m.type === "session.list" ? { sessions: [], projects: ["/side/p"], recentProjects: [] } : f.m.type === "session.subscribe" ? { logEpoch: epoch, seq: 0, session: { state: "idle" } } : {};
       stdout.write(JSON.stringify({ c: f.c, m: { type: "reply", reqId: f.m.reqId, result } }) + "\n");
     }
   });
@@ -416,6 +430,26 @@ describe("a remote worker_start that fails before its first prompt", () => {
     d.close();
     failHub.close();
   }, 30000);
+
+  it("a session that the Side does not delete keeps its worktree, branch and link, and all three are named", { tags: ["regression"], timeout: 30000 }, async () => {
+    const ctl = new AbortController();
+    const side = handSide(["remoteWorkers"], "e", "session.delete", (type) => type === "session.subscribe" && ctl.abort());
+    const keepHub = createSides({ targets: [wslSide("Keep")], spawn: () => side.proc, posixLocal: true });
+    const d = createDaemon({ webRoot, token, roots: [hubRoot], appSettings: hubSettings, query: workerQuery as never, projects: createProjects(), settingsFile: join(cfg, "keep-sessions.json"), history, listCache: false, modelListWaitMs: 0, sides: keepHub });
+    await keepHub.start("wsl:Keep");
+    const t = d.orchestration.tools(randomUUID());
+    const call = async (name: string, input: object, extra: object = {}) => (await t.find((x) => x.name === name)!.handler(input as never, extra)) as { content: { text: string }[]; isError?: boolean };
+    const label = wslSide("Keep").label;
+    const r = await call("worker_start", { name: "w", project: "/side/p", branch: "b", prompt: "hi", side: label }, { signal: ctl.signal });
+    expect(r).toMatchObject({ isError: true, content: [{ text: `The call was stopped before it took effect. Not removed on ${label}: session sid-fail (refused by the test Side), worktree /side/p/.claude/worktrees/b, branch b.` }] });
+    expect(side.got.map((m) => m.type)).toContain("session.delete");
+    expect(side.got.map((m) => m.type)).not.toContain("worktree.remove");
+    expect(side.got.map((m) => m.type)).not.toContain("session.prompt");
+    // worker_remove still reaches it.
+    expect(JSON.parse((await call("worker_list", {})).content[0]!.text).workers).toMatchObject([{ name: "w", sessionId: "sid-fail" }]);
+    d.close();
+    keepHub.close();
+  });
 });
 
 describe("a Side runtime that is not the one a worker was seen on", () => {

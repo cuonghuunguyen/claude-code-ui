@@ -314,11 +314,40 @@ describe("createWorktree / removeWorktree / worktreeStatus", () => {
   const warnSpy = () => vi.spyOn(console, "warn").mockImplementation(() => {});
   const warned = (spy: ReturnType<typeof warnSpy>) => spy.mock.calls.map((c) => String(c[0]));
 
+  it.each([
+    ["an untracked file", (p: string) => writeFileSync(join(p, "mine.txt"), "x"), "?? mine.txt"],
+    ["a changed file", (p: string) => writeFileSync(join(p, "a.txt"), "mine"), "a.txt"],
+    ["an edited copy of an ignored file", (p: string) => writeFileSync(join(p, ".env"), "SECRET=mine"), ".env"],
+    ["a new ignored file", (p: string) => writeFileSync(join(p, "x.log"), "x"), "x.log"],
+    ["a changed file in an ignored folder", (p: string) => writeFileSync(join(p, "cache", "deep", "x"), "mine"), "cache/"],
+    ["another branch checked out", (p: string) => out(p, "switch", "-q", "-c", `other-${Date.now()}`), ""],
+    ["a commit", (p: string) => out(p, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "mine"), ""],
+  ])("the rollback keeps a worktree with %s, and its branch", { tags: ["regression"] }, async (_what, change, file) => {
+    const { main, opts } = origin();
+    writeFileSync(join(main, "a.txt"), "a");
+    writeFileSync(join(main, ".gitignore"), ".env\n*.log\ncache/\n");
+    writeFileSync(join(main, ".worktreeinclude"), ".env\ncache/\n");
+    mkdirSync(join(main, "cache", "deep"), { recursive: true });
+    writeFileSync(join(main, "cache", "deep", "x"), "x");
+    out(main, "add", "a.txt", ".gitignore", ".worktreeinclude");
+    out(main, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "files");
+    writeFileSync(join(main, ".env"), "SECRET=1");
+    const path = join(main, ".claude", "worktrees", "w");
+    const fail = (then: (p: string) => void) => createWorktree(main, { ...opts, name: "w", branch: "w", base: "HEAD", onCreated: (x) => { then(x.path); throw new Error("boom"); } });
+    // As it was made, with its copied ignored file: it goes.
+    await expect(fail(() => {})).rejects.toThrow(/^boom$/);
+    expect(existsSync(path)).toBe(false);
+    expect(out(main, "branch", "--list", "w")).toBe("");
+    await expect(fail(change)).rejects.toThrow(/^boom Not removed: worktree .*w \(it has changes\), branch w\.$/);
+    expect(out(path, "status", "--porcelain", "--ignored")).toContain(file);
+    expect(out(main, "branch", "--list", "w")).toContain("w");
+  });
+
   it("names the worktree and branch that the rollback could not remove", { tags: ["regression"] }, async () => {
     const { main, opts } = origin();
     // Without its `.git` file git does not take the folder for a worktree.
     const broken = createWorktree(main, { ...opts, name: "stuck", branch: "stuck", onCreated: (x) => { rmSync(join(x.path, ".git")); throw new Error("boom"); } });
-    await expect(broken).rejects.toThrow(/^boom Not removed: worktree .*stuck, branch stuck\.$/);
+    await expect(broken).rejects.toThrow(/^boom Not removed: worktree .*stuck \(it has changes\), branch stuck\.$/);
   });
 
   it("copies the gitignored files .worktreeinclude lists, before onCreated, and never a tracked or unignored file", async () => {

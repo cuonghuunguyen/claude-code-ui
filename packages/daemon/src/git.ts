@@ -735,7 +735,7 @@ export type CreateWorktreeOptions = {
   allowed: (path: string) => boolean;
   /** Claude config dir, for user settings `worktree.*`. */
   claudeDir: string;
-  /** Runs under the repository lock once the worktree is ready (GH-79 part 5: the worker's session and link). A returned promise is awaited. When it throws or rejects, the new worktree and its branch are removed (what could not be is named in the error) and the error is rethrown. */
+  /** Runs under the repository lock once the worktree is ready (GH-79 part 5: the worker's session and link). A returned promise is awaited. When it throws or rejects, the new worktree and its branch are removed when nobody changed anything there (what stays is named in the error) and the error is rethrown. */
   onCreated?: (r: { path: string; branch: string }) => unknown;
 };
 
@@ -823,6 +823,23 @@ async function createIn(cwd: string, o: CreateWorktreeOptions): Promise<{ path: 
   });
 }
 
+/** What a worktree holds beyond its commit, with that commit and its branch: equal twice means that nobody worked there. Undefined: git cannot say. */
+async function contentOf(path: string, allowed: (p: string) => boolean): Promise<string | undefined> {
+  try {
+    // The new worktree is a repository folder of its own for the pins.
+    await topIn(path, allowed);
+    const [head, status] = await Promise.all([run(path, ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"]), run(path, ["status", "--porcelain=v1", "--branch", "--no-ahead-behind", "-z", "--no-renames", "--untracked-files=all", "--ignored=traditional"])]);
+    // Listed files by size and time too: a copied ignored file can be edited.
+    const files = status.split("\0").filter(Boolean).map((line) => {
+      const f = lstatSync(join(path, line.slice(3)), { throwIfNoEntry: false });
+      return `${line} ${f?.size} ${f?.mtimeMs}`;
+    });
+    return [head, ...files].join("\n");
+  } catch {
+    return undefined;
+  }
+}
+
 /** After `git worktree add`: `symlinkDirectories`, the `.worktreeinclude` copies, the info/exclude line, the caller's step (rolled back when it throws). */
 async function finishCreate(main: string, path: string, branch: string, settings: ReturnType<typeof worktreeSettings>, o: CreateWorktreeOptions, ours: boolean): Promise<{ path: string; branch: string }> {
     // `worktree.symlinkDirectories`: each entry relative, inside the repository, existing; anything else is skipped with a warning.
@@ -855,17 +872,30 @@ async function finishCreate(main: string, path: string, branch: string, settings
     } catch (e) {
       console.warn(`worktree: could not update info/exclude: ${(e as Error).message}`);
     }
-    if (o.onCreated)
+    if (o.onCreated) {
+      const made = await contentOf(path, o.allowed);
       try {
         await o.onCreated({ path, branch });
       } catch (e) {
         const left: string[] = [];
-        await run(main, ["worktree", "remove", "--force", "--", path]).catch((x) => (left.push(`worktree ${path}`), console.warn(`worktree: rollback of ${path} failed: ${x.message}`)));
-        if (ours) await run(main, ["branch", "-D", "--", branch]).catch((x) => (left.push(`branch ${branch}`), console.warn(`worktree: rollback of branch ${branch} failed: ${x.message}`)));
+        const undo = async (what: string, ...args: string[]) => {
+          try {
+            await run(main, args);
+          } catch (x) {
+            left.push(what);
+            console.warn(`worktree: rollback of ${what} failed: ${(x as Error).message}`);
+          }
+        };
+        // Only what is still as this call made it: a file or commit that somebody added since then stays, with its folder and branch.
+        if (made !== undefined && made === (await contentOf(path, o.allowed))) await undo(`worktree ${path}`, "worktree", "remove", "--force", "--", path);
+        else left.push(`worktree ${path} (it has changes)`);
+        if (ours && left.length) left.push(`branch ${branch}`);
+        else if (ours) await undo(`branch ${branch}`, "branch", "-D", "--", branch);
         await run(main, ["worktree", "prune"]).catch(() => {});
         if (left.length && e instanceof Error) e.message += ` Not removed: ${left.join(", ")}.`;
         throw e;
       }
+    }
     return { path, branch };
 }
 

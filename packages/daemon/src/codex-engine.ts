@@ -1,6 +1,6 @@
 // The Codex Engine (docs/spec.md "Codex engine"): experimental. A session is a thread of the daemon's app-server.
 import { randomUUID } from "node:crypto";
-import { capabilitiesFromSupport, EFFORTS, permissionModesFor, type Effort, type EffortLevel, type Part, type PermissionMode, type Question, type SupportTable, type TokenUsage } from "@claude-ui/protocol";
+import { capabilitiesFromSupport, EFFORTS, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, permissionModesFor, type Effort, type EffortLevel, type Part, type PermissionMode, type Question, type SupportTable, type TokenUsage } from "@claude-ui/protocol";
 import { gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { DeniedRetryError } from "./denied-retry.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
@@ -73,6 +73,9 @@ type Turn = {
   limit?: true;
   stopTimer?: NodeJS.Timeout;
 };
+
+/** The daemon's own prompts to a coordinator: after a Stop they start no turn. */
+const isNotice = (m: Message) => [ORCHESTRATION_NOTICE, ORCHESTRATION_KEEPWARM].some((p) => m.text.startsWith(p));
 
 /** What is kept of a turn that ended here. */
 type Past = Pick<Turn, "mode" | "stopped">;
@@ -187,7 +190,7 @@ class CodexSession implements EngineSession, ThreadHandler {
   bashCwdPinned = () => false;
 
   prompt(text: string, images: string[] = []): string {
-    if (!this.turn && !this.finishing && (this.session.currentState() !== "idle" || this.session.pendingCount())) throw new Error("Answer the open request of the subagent first");
+    if (!this.turn && ((!this.finishing && this.session.currentState() !== "idle") || this.session.pendingCount())) throw new Error("Answer the open request of the subagent first");
     const id = randomUUID();
     this.mapper.own.add(id);
     this.session.emit({ type: "user_text", id, text, images, at: Date.now() });
@@ -231,6 +234,13 @@ class CodexSession implements EngineSession, ThreadHandler {
       this.wait(m);
       this.pump();
     }
+  }
+
+  /** A Stop: what the user sent keeps its place, a notice does not start a turn any more. */
+  private takeNotices(): Message[] {
+    const notices = this.waiting.filter(isNotice);
+    this.waiting = this.waiting.filter((m) => !isNotice(m));
+    return notices;
   }
 
   private unread(m: Message) {
@@ -623,7 +633,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     const unread = [...this.joining.values()];
     this.joining.clear();
     if (turn.failed) return [...unread, ...this.waiting.splice(0)];
-    if (turn.stopped) return [...(turn.message && !turn.sent ? [turn.message] : []), ...unread];
+    if (turn.stopped) return [...(turn.message && !turn.sent ? [turn.message] : []), ...unread, ...this.takeNotices()];
     this.wait(...unread);
     return [];
   }
@@ -819,6 +829,8 @@ class CodexSession implements EngineSession, ThreadHandler {
       if (!isStricter(this.mode, turn.mode)) for (const m of this.waiting.splice(0)) this.joining.set(m.id, m);
       turn.stopped = true;
     }
+    // Before the cards go: the last one lets the next message start.
+    if (!turn) for (const m of this.takeNotices()) this.unread(m);
     const calls = this.tools.endAll();
     // First: a request answered after the turn ended is not sent. A child's can wait while no turn runs.
     this.session.interruptPending();

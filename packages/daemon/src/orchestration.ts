@@ -355,7 +355,11 @@ export function createOrchestration(deps: OrchestrationDeps) {
   /** Workers between a cap check and their first prompt (worker_start, worker_send of a closed worker): they count toward the cap. */
   const starting = new Set<string>();
   /** worker_start calls between their checks and their link (a worktree is being created): they count toward the cap and hold the name. */
-  const reserved = new Set<string>();
+  const reserved = new Map<string, object>();
+  /** By owner, not by name: another call can have the name by now, and a /clear renames the key (handOver). */
+  const release = (owner: object) => {
+    for (const [key, o] of reserved) if (o === owner) reserved.delete(key);
+  };
   /** Coordinators whose live query was started with the server (mcpServers()). */
   const served = new Set<string>();
   /** The session each live server is bound to, by session ID: a /clear hands the query to a new session and rebinds it (handOver). */
@@ -442,7 +446,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
   /** Workers with a running CLI process (or about to start one) plus worker_start calls in flight; with `root`, only that root coordinator's tree. */
   const running = (root?: string) =>
     deps.links.entries().filter(([id, l]) => l.coordinatorId && (starting.has(id) || handle(id)?.live()) && (!root || rootOf(id) === root)).length +
-    [...reserved].filter((k) => !root || rootOf(k.slice(0, k.indexOf("\0"))) === root).length;
+    [...reserved.keys()].filter((k) => !root || rootOf(k.slice(0, k.indexOf("\0"))) === root).length;
   /** Worker names from the depth-1 ancestor down to `id`. */
   const chainOf = (id: string) => {
     const names: string[] = [];
@@ -456,7 +460,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
   };
   /** Live direct workers of `c` (starting, or a CLI runs) plus worker_start calls of `c` in flight. */
   const liveChildren = (c: string) =>
-    workers(c).filter((w) => starting.has(w.id) || handle(w.id)?.live()).length + [...reserved].filter((k) => k.startsWith(`${c}\0`)).length;
+    workers(c).filter((w) => starting.has(w.id) || handle(w.id)?.live()).length + [...reserved.keys()].filter((k) => k.startsWith(`${c}\0`)).length;
   const checkDepth = (c: string) => {
     const max = lim().maxDepth;
     const d = depthOf(c);
@@ -990,7 +994,8 @@ export function createOrchestration(deps: OrchestrationDeps) {
     a: { name: string; prompt: string; effort?: string; keepOpen?: boolean };
     side: { id: string; label: string };
     t: Resolved;
-    key: string;
+    /** Of the name's reservation. */
+    owner: object;
     engine: Engine;
     agent: string | undefined;
     model: string | undefined;
@@ -999,7 +1004,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
     cur: () => string;
     signal?: AbortSignal;
   }) {
-    const { a, side, t, key, engine, agent, model, mode, note, cur, signal } = o;
+    const { a, side, t, owner, engine, agent, model, mode, note, cur, signal } = o;
     const calls = deps.remote!.workers;
     let worktree: WorktreeCreateResult | undefined;
     let created: string | undefined;
@@ -1031,8 +1036,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
       deps.links.set(created, { coordinatorId: cur(), name: a.name, cwd: folder, side: side.id, ...(agent && { agent }), ...(a.keepOpen && { keepOpen: true as const }) });
       const w = await guard(() => calls.start(side.id, made.session.id, folder));
       starting.add(w.id);
-      reserved.delete(key);
-      reserved.delete(`${cur()}\0${a.name}`);
+      release(owner);
       deps.changed?.();
       try {
         checkLive(signal);
@@ -1048,32 +1052,45 @@ export function createOrchestration(deps: OrchestrationDeps) {
       const where = t.kind === "new" ? { project: t.project, worktree: basename(folder) } : { ...(t.entry && { project: t.entry.project }), ...(t.entry && !t.entry.main && { worktree: t.entry.worktree }) };
       return { name: a.name, sessionId: w.id, side: side.label, engine, cwd: folder, ...where, ...(worktree && { branch: worktree.branch }), ...(agent && { agent }), mode, ...(a.keepOpen && { keepOpen: true }), ...(note && { modeNote: note }), ...(daemonNote && { daemonNote }) };
     } catch (e) {
-      if (!prompting) await undoRemote(side.id, created, t.kind === "new" && worktree ? { repo: t.projectPath, path: worktree.path } : undefined, e);
+      if (!prompting) await undoRemote(side.id, created, t.kind === "new" && worktree ? { repo: t.projectPath, path: worktree.path, branch: worktree.branch } : undefined, e);
       throw e;
     } finally {
-      reserved.delete(key);
-      reserved.delete(`${cur()}\0${a.name}`);
+      release(owner);
     }
   }
-  /** A remote worker_start failed before its first prompt: no session, link or worktree of it stays. A leftover that cannot be removed is named in the error. */
-  async function undoRemote(side: string, id: string | undefined, worktree: { repo: string; path: string } | undefined, cause: unknown) {
+  /**
+   * A remote worker_start failed before its first prompt: its session and link go, then its worktree when it is as it was made. What stays is
+   * named in the error; a session that stays keeps its link and its folder.
+   */
+  async function undoRemote(side: string, id: string | undefined, worktree: { repo: string; path: string; branch: string } | undefined, cause: unknown) {
     const calls = deps.remote!.workers;
     const left: string[] = [];
+    const folder = (why = "") => worktree && left.push(`worktree ${worktree.path}${why}`, `branch ${worktree.branch}`);
+    let kept: string | undefined;
     if (id) {
-      try {
-        if (linkOf(id)) deps.links.delete([id]);
-      } catch {}
-      calls.forget(id);
-      await calls.call(side, { type: "session.delete", sessionId: id }).catch((e: Error) => left.push(`session ${id} (${e.message})`));
+      const w = calls.get(id);
+      kept = w && used(w) ? USED : await calls.call(side, { type: "session.delete", sessionId: id }).then(() => undefined, (e: Error) => e.message);
+      if (kept) left.push(`session ${id} (${kept})`);
+      if (!kept || !w) {
+        try {
+          if (linkOf(id)) deps.links.delete([id]);
+        } catch {}
+        calls.forget(id);
+      }
     }
-    if (worktree) await calls.call(side, { type: "worktree.remove", cwd: worktree.repo, path: worktree.path, deleteBranch: true }).catch((e: Error) => left.push(`worktree ${worktree.path} (${e.message})`));
+    if (kept) folder();
+    // The Side counts again right before it removes: any file or commit in it, an ignored one too, keeps it.
+    else if (worktree) await calls.call(side, { type: "worktree.remove", cwd: worktree.repo, path: worktree.path, deleteBranch: true, expect: { uncommitted: 0, ahead: 0, ignored: 0 } }).catch((e: Error) => folder(` (${e.message})`));
     if (left.length && cause instanceof DaemonToolError) cause.message += ` Not removed on ${sideLabel(side)}: ${left.join(", ")}.`;
   }
 
-  /** A worker_start was stopped before the worker had its prompt: its session goes, or the error names it. */
-  async function undoStopped(s: Session): Promise<never> {
-    const err = await deps.remove(s.id).catch((e: Error) => e);
-    throw new ToolError(STOPPED_CALL + (err ? ` Not removed: session ${s.id} (${err.message}).` : ""));
+  const USED = "it was used meanwhile";
+  /** Somebody else sent it a prompt: the user can, as soon as the session is listed. */
+  const used = (s: Handle) => [...replay(s).values()].some((p) => p.type === "user_text");
+  /** A worker_start was stopped before the worker had its prompt: its session goes. The reason when it stays. */
+  async function undoStopped(s: Session): Promise<string | undefined> {
+    const err = await deps.remove(s.id, () => !used(s)).catch((e: Error) => e);
+    return err && ("code" in err && err.code === "cancelled" ? USED : err.message);
   }
 
   /** The coordinator's tools, bound to its session ID, or to a binding a /clear moves to the new session (handOver). */
@@ -1139,13 +1156,16 @@ export function createOrchestration(deps: OrchestrationDeps) {
             throw new ToolError(`A worker above the coordinator's mode needs the user's worker_start card; remove the allow rule or start it in ${cm}.`);
           checkLive(signal);
           // No await from the checks to the reservation (or, for cwd, to the link): parallel calls see this worker.
-          reserved.add(key);
-          if (side) return startRemote({ a, side, t, key, engine, agent, model, mode, note, cur, signal });
+          const owner = {};
+          reserved.set(key, owner);
+          if (side) return startRemote({ a, side, t, owner, engine, agent, model, mode, note, cur, signal });
           let s: Session | undefined;
           let branch: string | undefined;
           let cwd: string | undefined;
           let failure: string | undefined;
-          // The worker with its first prompt: a new worktree goes again when this throws, so a call stopped before the prompt leaves nothing.
+          /** Stopped, but the session stays: why. */
+          let kept: string | undefined;
+          // The worker with its first prompt: a new worktree goes again when this throws, so a call stopped before the prompt leaves nothing. A session that stays keeps its folder.
           const link = async (dir: string) => {
             checkLive(signal);
             s = await deps.create(dir, { model, permissionMode: mode, effort: a.effort as SessionSettings["effort"] | undefined }, engine);
@@ -1161,14 +1181,13 @@ export function createOrchestration(deps: OrchestrationDeps) {
               throw e;
             }
             starting.add(s.id);
-            reserved.delete(key);
-            reserved.delete(`${cur()}\0${a.name}`);
+            release(owner);
             cwd = dir;
             const before = s.activity().progress;
             try {
               failure = matchAutoModeCommand(a.prompt) ? AGENT_COMMAND_REFUSAL : await promptLocal(s, a.prompt, signal);
             } catch (e) {
-              if (signal?.aborted) await undoStopped(s);
+              if (signal?.aborted && !(kept = await undoStopped(s))) throw e;
               failure = (e as Error).message;
             } finally {
               starting.delete(s.id);
@@ -1182,10 +1201,9 @@ export function createOrchestration(deps: OrchestrationDeps) {
             if (e instanceof WorktreeError) throw new ToolError(`Worktree not created: ${e.message}`);
             throw e;
           } finally {
-            // A /clear while the worktree was being created renamed the reservation (handOver).
-            reserved.delete(key);
-            reserved.delete(`${cur()}\0${a.name}`);
+            release(owner);
           }
+          if (kept) throw new ToolError(`${STOPPED_CALL} Not removed: session ${s!.id} (${kept})${branch ? `, worktree ${cwd}, branch ${branch}` : ""}.`);
           if (failure) throw new ToolError(`Worker ${a.name} was created but its first prompt failed: ${failure}`);
           const daemonNote = deps.buildNote?.();
           const where = t.kind === "new" ? { project: t.project, worktree: basename(cwd!) } : { ...(t.entry && { project: t.entry.project }), ...(t.entry && !t.entry.main && { worktree: t.entry.worktree }) };
@@ -1519,12 +1537,15 @@ export function createOrchestration(deps: OrchestrationDeps) {
         renoticed.delete(id);
       }
       for (const w of waiters) if (w.coordinator === from) w.coordinator = to;
-      for (const set of [carded, reserved])
-        for (const key of [...set]) {
-          if (!key.startsWith(`${from}\0`)) continue;
-          set.delete(key);
-          set.add(`${to}\0${key.slice(from.length + 1)}`);
-        }
+      const renamed = (key: string) => (key.startsWith(`${from}\0`) ? `${to}\0${key.slice(from.length + 1)}` : undefined);
+      for (const key of [...carded]) {
+        const next = renamed(key);
+        if (next && carded.delete(key)) carded.add(next);
+      }
+      for (const [key, owner] of [...reserved]) {
+        const next = renamed(key);
+        if (next && reserved.delete(key)) reserved.set(next, owner);
+      }
       const moved = queues.get(to);
       if (moved?.length) notify(to, moved.at(-1)!);
       const l = linkOf(from);

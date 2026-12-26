@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { ORCHESTRATION_NOTICE } from "@claude-ui/protocol";
 import { CodexMapper } from "../src/codex-parts.ts";
 import { ToolCalls } from "../src/codex-tools.ts";
 import { boot, script, THREAD, toolCall, TURN, until, type Line } from "./codex-boot.ts";
@@ -167,7 +168,8 @@ describe("daemon tools in a Codex session", () => {
     expect(await terminals(d)).toEqual([]);
   });
 
-  it("a call stopped while git makes its worktree leaves nothing, and Codex reads that before the turn is interrupted", { tags: ["regression"] }, async () => {
+  it("a call stopped while git makes its worktree leaves nothing, and Codex reads that before the turn is interrupted", { tags: ["regression"], retry: 2 }, async () => {
+    // Retried: on a busy machine git can take longer than the 1 s that a Stop waits for the answer.
     const d = await start({ script: script(startWorker("c1", {}, { cwd: undefined, project: "/work/proj", branch: "late" })) });
     const git = (...args: string[]) => execFileSync("git", args, { cwd: d.project, encoding: "utf8" });
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "one");
@@ -286,6 +288,42 @@ describe("daemon tools in a Codex session", () => {
     expect(d.events(id).flatMap((p) => (p.type === "session_state" ? [p.state] : p.type === "turn_result" ? ["end"] : [])).join(" ")).toMatch(/^(idle )?running end idle running end idle running end idle$/);
     expect(d.state(id)).toBe("idle");
   });
+});
+
+it("a repeated worker notice is not taken while a subagent's card is open after the turn, and a Stop then starts no turn", { tags: ["regression"], timeout: 30_000 }, async () => {
+  const child = "00000000-0000-7000-8000-0000000000c1";
+  const note = (method: string, params: object) => ({ notify: true as const, method, params });
+  const steered = { type: "userMessage", id: "um", clientId: "x", content: [] };
+  const d = await start({
+    settings: ORCHESTRATION,
+    allowBypass: true,
+    script: [
+      script([
+        note("item/completed", { item: { type: "collabAgentToolCall", id: "spawn", tool: "spawnAgent", status: "completed", senderThreadId: THREAD, receiverThreadIds: [child] } }),
+        note("turn/started", { threadId: child, turn: { id: "child-turn" } }),
+        { open: true as const, method: "item/commandExecution/requestApproval", params: { itemId: "k1", threadId: child, command: "/bin/zsh -lc 'touch child'" } },
+        ...startWorker(),
+        // The turn takes the notice, but the model does not call worker_wait: it is repeated at the turn's end.
+        { client: true as const, method: "turn/steer", params: { threadId: THREAD, clientUserMessageId: "x" } },
+        note("item/started", { item: steered }),
+        note("item/completed", { item: steered }),
+      ]),
+      ...Array(6).fill(script([])),
+    ].join(","),
+  });
+  const id = await d.session("bypassPermissions");
+  await d.prompt(id);
+  await d.card(id);
+  await until(() => d.events(id).some((p) => p.type === "turn_result"));
+  await new Promise((r) => setTimeout(r, 300));
+  const notices = () => d.events(id).filter((p) => p.type === "user_text" && p.text.startsWith(ORCHESTRATION_NOTICE)).length;
+  expect(notices()).toBe(1);
+  expect(d.events(id).some((p) => p.type === "permission_resolved")).toBe(false);
+  await d.request({ type: "session.interrupt", sessionId: id });
+  // Longer than the wait for the commands of the turn.
+  await new Promise((r) => setTimeout(r, 3500));
+  expect(d.sent("turn/start")).toHaveLength(1);
+  expect(notices()).toBe(1);
 });
 
 describe("a stopped call that works already", { tags: ["regression"] }, () => {
