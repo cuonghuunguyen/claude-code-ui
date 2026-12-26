@@ -2963,6 +2963,11 @@ export function createDaemon(opts: {
         media: sideMedia,
         page: sidePage,
         mediaTimeoutMs: opts.sideCallTimeoutMs,
+        codexOn: () => !!opts.codex && (!opts.codex.switch || appSettings.get().codex.enabled),
+        sideName: (id) => {
+          const names = appSettings.get().labels.sides;
+          return (Object.hasOwn(names, id) && names[id]!.name) || undefined;
+        },
         onCreated: (side, msg, engine) => typeof msg.cwd === "string" && rememberLastUsed(side, msg.cwd, engine, msg.model, msg.effort),
       });
     // A handler that throws fails its request: a rejected promise nobody awaits would end the process (Node's default).

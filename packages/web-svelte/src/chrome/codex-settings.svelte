@@ -39,11 +39,32 @@
   const names = labels();
   const ready = $derived(sidesKnown ? sides.filter((s) => s.id !== LOCAL_SIDE && s.state === "ready") : []);
   const offers = (s: SideInfo) => !!sideEngines[s.id]?.some((e) => e.engine === "codex");
-  const places = $derived([...(on ? [sides.find((s) => s.id === LOCAL_SIDE) ?? { id: LOCAL_SIDE, label: t("settings.sides.local") }] : []), ...ready.filter(offers)].map((s) => ({ value: s.id, label: sideTitle(s as SideInfo, names.current.sides) })));
-  const without = $derived(on ? ready.filter((s) => sideEngines[s.id] && !offers(s)).map((s) => sideTitle(s, names.current.sides)) : []);
-  // The machine of the shown project first; later only the user moves it, or a machine that is gone.
-  let picked = $state(untrack(() => (places.some((p) => p.value === side) ? side : LOCAL_SIDE)));
+  const here = $derived(sides.find((s) => s.id === LOCAL_SIDE) ?? { id: LOCAL_SIDE, label: t("settings.sides.local") });
+  /** Two machines can have the same name of the user: then their own labels tell them apart. */
+  const title = (s: Pick<SideInfo, "id" | "label">) => {
+    const name = sideTitle(s as SideInfo, names.current.sides);
+    return name !== s.label && [here, ...sides].some((o) => o.id !== s.id && sideTitle(o as SideInfo, names.current.sides) === name) ? `${name} (${s.label})` : name;
+  };
+  const open = $derived([...(on ? [here] : []), ...ready.filter(offers)].map((s) => ({ value: s.id, label: title(s) })));
+  const without = $derived(on ? ready.filter((s) => sideEngines[s.id] && !offers(s)).map(title) : []);
+  // The machine of the shown project first; later only the user moves it. A Side that drops stays: what the user types next is meant for it, not for the machine that would take its place.
+  let picked = $state(untrack(() => (open.some((p) => p.value === side) ? side : (open[0]?.value ?? LOCAL_SIDE))));
+  let pickedLabel = untrack(() => open.find((p) => p.value === picked)?.label);
+  const gone = $derived.by(() => {
+    if (picked === LOCAL_SIDE || open.some((p) => p.value === picked)) return undefined;
+    const s = sides.find((x) => x.id === picked);
+    // Connected and without Codex now: `without` says so, or Codex is off everywhere.
+    const connected = s?.state === "ready";
+    if (connected && sideEngines[picked] && !open.length) return undefined;
+    return { value: picked, label: s ? title(s) : (pickedLabel ?? picked), connected };
+  });
+  const places = $derived(gone ? [...open, gone] : open);
   const place = $derived(places.find((p) => p.value === picked) ?? places[0]);
+  $effect(() => {
+    if (!place) return;
+    picked = place.value;
+    pickedLabel = place.label;
+  });
   // Why the switch did not move.
   let refused = $state<string>();
   const toggle = (enabled: boolean) => {
@@ -120,8 +141,14 @@
         {/if}
       </label>
     {/if}
+    {#if gone && !gone.connected}
+      <p class="border-t py-2 text-sm [overflow-wrap:anywhere]" role="status" data-testid="settings-codex-away">{t("settings.codex.where.away", { name: gone.label })}</p>
+    {/if}
     {#key place.value}
-      <CodexMachine side={place.value} name={place.label} path={place.value === LOCAL_SIDE ? codex.path : ""} account={accounts[place.value]} {request} />
+      <!-- Hidden, not removed, while the Side is away: the code of a sign-in that waits there is nowhere else. -->
+      <div hidden={!!gone}>
+        <CodexMachine side={place.value} name={place.label} path={place.value === LOCAL_SIDE ? codex.path : ""} account={accounts[place.value]} away={!!gone} {request} />
+      </div>
     {/key}
   {/if}
 </section>

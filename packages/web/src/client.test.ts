@@ -73,7 +73,7 @@ describe("connect", () => {
     await until(() => wss.clients.size === 1);
     for (const s of wss.clients)
       s.on("message", (d) => {
-        s.send(JSON.stringify({ type: "codex.account", side: "docker:a", account: { state: "signedOut" }, login: { id: "l1", ok: false, error: "expired" } }));
+        s.send(JSON.stringify({ type: "side.codex.account", side: "docker:a", account: { state: "signedOut" }, login: { id: "l1", ok: false, error: "expired" } }));
         s.send(JSON.stringify({ type: "reply", reqId: JSON.parse(String(d)).reqId, result: { account: { state: "stopped" } } }));
       });
     expect(await c.request({ type: "codex.account" })).toEqual({ account: { state: "stopped" } });
@@ -437,7 +437,7 @@ describe("batched apply of received messages (GH-760)", { tags: ["regression"] }
     const log: string[] = [];
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     const usage = { plan: "pro", windows: [], status: "allowed" };
-    const d = await daemon((s) => [{ type: "plan_usage", usage }, { type: "account_usage", key: "a1", usage }, { type: "account_usage", key: "cli", usage: null }, { type: "engine_usage", engine: "codex", usage }, { type: "engine_usage", engine: "codex", usage: null, side: "docker:a" }].forEach((m) => s.send(JSON.stringify(m))));
+    const d = await daemon((s) => [{ type: "plan_usage", usage }, { type: "account_usage", key: "a1", usage }, { type: "account_usage", key: "cli", usage: null }, { type: "engine_usage", engine: "codex", usage }, { type: "side.engine_usage", engine: "codex", usage: null, side: "docker:a" }].forEach((m) => s.send(JSON.stringify(m))));
     const c = connect({ url: d.url, token: "t", wakeEvents: noWake, onEvents: () => {}, onPlanUsage: () => log.push("plan"), onAccountUsage: (k, u) => log.push(`${k}:${u ? "usage" : "null"}`), onEngineUsage: (e, u, side) => log.push(`${e}:${u ? "usage" : "null"}${side ? `@${side}` : ""}`) });
     await until(() => log.length === 5);
     expect(log).toEqual(["plan", "a1:usage", "cli:null", "codex:usage", "codex:null@docker:a"]);

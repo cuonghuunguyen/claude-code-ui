@@ -41,6 +41,7 @@ export default {
   "settings.codex.where.label": "Where",
   "settings.codex.where.hint": "Each machine uses the codex on its own PATH and has its own Codex login. claude-ui copies no login.",
   "settings.codex.where.without": "Without Codex: {names}. The Claude UI there is older, or Codex is turned off in its own settings.",
+  "settings.codex.where.away": "{name} is not connected. Its Codex shows again when it is back.",
   "settings.codex.missingSide": "Codex is not installed on {name}, or not on its PATH.",
   "settings.codex.account.title": "Account",
   "settings.codex.account.loading": "Reading the account…",

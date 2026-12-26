@@ -15,9 +15,11 @@
     /** The binary path of this computer: another one is another program. */
     path: string;
     account?: CodexAccountResult;
+    /** The machine does not answer now: nothing is asked of it. */
+    away?: boolean;
     request: <T>(m: Request) => Promise<T>;
   };
-  let { side, name, path, account, request }: Props = $props();
+  let { side, name, path, account, away = false, request }: Props = $props();
 
   // Fixed: a late answer or click never goes to another machine.
   const at = untrack(() => side);
@@ -36,7 +38,7 @@
   const program = $derived(path);
   $effect(() => {
     void program;
-    void check();
+    if (!away) void check();
   });
   const NAME = ENGINE_NAME.codex;
   // `old` and `failed`: the daemon's message names the versions and the way out.
@@ -49,7 +51,9 @@
           : status.state === "missing"
             ? here
               ? t("settings.engine.missing")
-              : t("settings.codex.missingSide", { name })
+              : status.path
+                ? (status.message ?? t("settings.codex.missingSide", { name }))
+                : t("settings.codex.missingSide", { name })
             : (status.message ?? t("settings.engine.failed", { engine: NAME }))),
   );
 </script>

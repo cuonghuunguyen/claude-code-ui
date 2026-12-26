@@ -1,11 +1,13 @@
 // @module-tag user-visible contract
 // Codex on a Side (docs/spec.md "Codex engine", "Sides"): the Side runs its own Codex with its own login; a real Hub and a real Side, each with its own fake.
 import { EventEmitter } from "node:events";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { createSides, runSide, wslSide, type SideProcess } from "../src/sides.ts";
+import { codexPluginLimits } from "../src/codex-plugins.ts";
 import { boot, script, until } from "./codex-boot.ts";
 
 const SIDE = "wsl:Ubuntu";
@@ -21,7 +23,7 @@ function attach(side: Daemon): SideProcess {
 /** A Hub and the Side it started, both with Codex off. */
 async function pair(env: Record<string, string> = {}, more: { script?: string } = {}) {
   const side = await boot({ codex: "switch", wsl: true, env, ...more });
-  const sides = createSides({ targets: [wslSide("Ubuntu")], spawn: () => attach(side), onPush: () => {}, save: () => {}, posixLocal: true });
+  const sides = createSides({ targets: [wslSide("Ubuntu")], spawn: () => attach(side), onPush: () => {}, save: () => {}, posixLocal: true, codexRetryMs: 300 });
   const hub = await boot({ codex: "switch", sides, env: { FAKE_CODEX_CODE: "HUBS-0000" } });
   expect(await hub.request({ type: "side.start", side: SIDE })).toMatchObject({ type: "reply" });
   await hub.request({ type: "project.open", cwd: side.project, side: SIDE });
@@ -73,12 +75,12 @@ describe.skipIf(process.platform === "win32")("Codex on a Side", () => {
       expect(await hub.request({ type: "codex.login", method: "browser", side: SIDE }), "no page that calls back to this machine").toMatchObject({ type: "error", code: "codex_login_remote" });
       const login = (await hub.request({ type: "codex.login", method: "device", side: SIDE })).result;
       expect(login).toMatchObject({ url: "https://auth.example.com/side-canary", code: CODE });
-      const pushes = (got: unknown[]) => (got as any[]).filter((m) => m.type === "codex.account");
-      const signedIn = { type: "codex.account", side: SIDE, account: { state: "chatgpt", email: "alice@example.com", plan: "plus" }, login: { id: login.loginId, ok: true } };
+      const pushes = (got: unknown[]) => (got as any[]).filter((m) => /^(side\.)?codex\.account$/.test(m.type));
+      const signedIn = { type: "side.codex.account", side: SIDE, account: { state: "chatgpt", email: "alice@example.com", plan: "plus" }, login: { id: login.loginId, ok: true } };
       await until(() => pushes(other.got).some((m) => m.login?.ok));
       expect(pushes(other.got), "every page learns the end").toContainEqual(signedIn);
-      await until(() => (other.got as any[]).some((m) => m.type === "engine_usage" && m.usage));
-      expect((other.got as any[]).filter((m) => m.type === "engine_usage" && m.usage), "the limits name the Side").toEqual([expect.objectContaining({ side: SIDE, engine: "codex", usage: expect.objectContaining({ plan: "plus" }) })]);
+      await until(() => (other.got as any[]).some((m) => /engine_usage$/.test(m.type) && m.usage));
+      expect((other.got as any[]).filter((m) => /engine_usage$/.test(m.type) && m.usage), "the limits name the Side").toEqual([expect.objectContaining({ type: "side.engine_usage", side: SIDE, engine: "codex", usage: expect.objectContaining({ plan: "plus" }) })]);
       expect((await hub.request({ type: "codex.account" })).result, "the Hub's own login").toEqual({ account: { state: "stopped" } });
       expect((await hub.request({ type: "codex.account", side: SIDE })).result.account).toMatchObject({ state: "chatgpt" });
 
@@ -118,6 +120,32 @@ describe.skipIf(process.platform === "win32")("Codex on a Side", () => {
       expect((await hub.list()).sessions.map((s) => s.id)).toContain(id);
     } finally {
       sides.close();
+    }
+  });
+
+  it("a plugin download on the Side is not cut by the Hub's Codex off; the Side goes off when it is done", async () => {
+    const root = mkdtempSync(join(tmpdir(), "cxp-"));
+    const file = join(root, "plugins.json");
+    writeFileSync(file, "{}");
+    const { side, sides, hub, turn } = await pair({ FAKE_CODEX_PLUGINS: file });
+    const { slowMs } = codexPluginLimits;
+    codexPluginLimits.slowMs = 1500;
+    try {
+      await turn(true);
+      const added = hub.request({ type: "marketplace.add", cwd: side.project, engine: "codex", source: "https://slow.example.com/x.git" });
+      await until(() => side.sent("marketplace/add").length === 1);
+      expect(await hub.request({ type: "settings.set", patch: { codex: { enabled: false }, chat: { visualize: false } } })).toMatchObject({ type: "reply" });
+      await until(() => !side.appSettings.get().chat.visualize);
+      expect(side.appSettings.get().codex.enabled).toBe(true);
+      // The Side's user changes a setting meanwhile: the Hub sends only the switch again.
+      side.appSettings.set({ chat: { visualize: true } });
+      expect(await added, "it ended by its own limit").toMatchObject({ type: "error", code: "codex_failed" });
+      await until(() => !side.appSettings.get().codex.enabled);
+      expect(side.appSettings.get().chat.visualize).toBe(true);
+    } finally {
+      codexPluginLimits.slowMs = slowMs;
+      sides.close();
+      rmSync(root, { recursive: true });
     }
   });
 });

@@ -8,6 +8,7 @@ import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import type { ClientMessage, ServerMessage } from "@claude-ui/protocol";
 import { createRouter, createSides, dockerSide, type SideProcess } from "../src/sides.ts";
+import { codexErrorOf } from "../src/side-codex.ts";
 import { createListVersions } from "../src/list-versions.ts";
 import { DEFAULTS } from "../src/settings.ts";
 
@@ -922,54 +923,85 @@ describe("hub session list versions (GH-767)", () => {
 
 describe("Codex of a side", () => {
   /** A Hub of a Side that was started by it: `settings` = the Side's own, `refuse` = its answer to the first patch with a switch. */
-  async function synced(settings: object, codex: object, refuse?: string, daemon?: object) {
+  async function synced(settings: object, codex: { path: string; enabled: boolean }, refuse?: string, forced = false) {
     const patches: any[] = [];
-    let refused = false;
+    let left = refuse ? 3 : 0;
     const a = fakeSide((m) => {
       if (m.type === "settings.get") return { settings };
       if (m.type !== "settings.set") return m.type === "session.list" ? EMPTY : null;
       patches.push(m.patch);
-      if (!refuse || refused || !m.patch.codex) return null;
-      refused = true;
+      if (!left || !m.patch.codex) return null;
+      left--;
       a.out({ type: "error", reqId: m.reqId, code: refuse, message: "A Codex session is running. Stop it first." });
       return undefined;
     });
     const hub = { ...DEFAULTS, sessions: { ...DEFAULTS.sessions, engine: "codex" }, codex };
-    const t = await setup(a, undefined, undefined, { router: { resyncMs: 40, localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: { settings: hub, daemon } }) } });
-    vi.spyOn(t.sides, "attachStarted").mockReturnValue(true);
+    const page = { codexOn: () => forced || codex.enabled, localCall: async (m: ClientMessage) => ({ type: "reply", reqId: m.reqId, result: { settings: hub } }) as ServerMessage };
+    const t = await setup(a, undefined, undefined, { sides: { codexRetryMs: 80 }, router: page });
+    const started = vi.spyOn(t.sides, "attachStarted").mockReturnValue(true);
+    /** Another page of the Hub: it syncs when it opens. */
+    const open = () => createRouter({ sides: t.sides, send: () => {}, local: async () => {}, isLocalSession: async () => false, ...page });
     await t.req({ type: "settings.set", patch: {} });
-    return { patches, t };
+    return { patches, t, started, open };
   }
   const known = { app: { name: "", icon: "" }, labels: { projects: {}, sides: {} } };
 
   it("the switch of the Hub reaches a Side that has one, never the path; an older Side gets nothing of Codex", async () => {
     const { patches } = await synced({ ...known, codex: { path: "/side/codex", enabled: false } }, { path: "/hub/codex", enabled: true });
     expect(patches).toEqual([expect.objectContaining({ codex: { enabled: true }, sessions: expect.objectContaining({ engine: "codex" }) })]);
-    const forced = await synced({ ...known, codex: { path: "", enabled: false } }, { path: "", enabled: false }, undefined, { codexForced: true });
+    const forced = await synced({ ...known, codex: { path: "", enabled: false } }, { path: "", enabled: false }, undefined, true);
     expect(forced.patches[0].codex, "on by the Hub's environment").toEqual({ enabled: true });
     const old = await synced(known, { path: "/hub/codex", enabled: true });
     expect(JSON.stringify(old.patches)).not.toContain("codex");
     expect(old.patches).toHaveLength(1);
   });
 
-  it("a Side where a Codex session runs takes the other settings at once and turns Codex off later", async () => {
-    const { patches, t } = await synced({ ...known, codex: { path: "", enabled: true } }, { path: "", enabled: false }, "codex_busy");
+  it("a Side where Codex is busy takes the other settings at once; later only the switch goes again, once per Side for all pages, until it is taken", async () => {
+    const { patches, t, open } = await synced({ ...known, codex: { path: "", enabled: true } }, { path: "", enabled: false }, "codex_busy");
     expect(patches.map((p) => p.codex)).toEqual([{ enabled: false }, undefined]);
     expect(patches[1].orchestration).toEqual(DEFAULTS.orchestration);
-    await vi.waitFor(() => expect(patches.map((p) => p.codex)).toEqual([{ enabled: false }, undefined, { enabled: false }]));
+    const second = open();
+    await t.settle();
+    expect(patches).toHaveLength(4);
+    second.close();
     t.router.close();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(patches.slice(4), "refused once more, then taken").toEqual([{ codex: { enabled: false } }, { codex: { enabled: false } }]);
+    t.sides.close();
+  });
+
+  it("a Side that its user started in the meantime does not get the switch", async () => {
+    const { patches, t, started } = await synced({ ...known, codex: { path: "", enabled: true } }, { path: "", enabled: false }, "codex_busy");
+    started.mockReturnValue(false);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(patches).toHaveLength(2);
+    t.sides.close();
   });
 
   it.each([
     ["codex_missing", 'Codex is not installed or not on PATH. Install it with "npm install -g @openai/codex", or set its path in Settings › Engines.', 'Docker: a: Codex is not installed or not on PATH. Install it with "npm install -g @openai/codex" there.'],
     ["models_failed", "Only the Windows Codex was found (C:/x); it cannot run for this WSL distro. Install Codex inside the distro with \"npm\", or set its Linux path in Settings › Engines.", 'Docker: a: Only the Windows Codex was found (C:/x); it cannot run for this WSL distro. Install Codex inside the distro with "npm" there.'],
     ["codex_signed_out", "Codex is not signed in. Sign in in Settings › Engines › Codex.", "Docker: a: Codex is not signed in. Sign in in Settings › Engines › Codex."],
+    ["codex_missing", "No Codex binary at /x/codex. Correct the path in Settings › Engines.", "Docker: a: No Codex binary at /x/codex. Correct the path in the settings of the Claude UI there."],
     ["bad_cwd", "No such folder", "No such folder"],
-  ])("an error names the machine whose Codex it is about: %s", async (code, message, shown) => {
+    ["no text", undefined, undefined],
+  ])("an error names the machine whose Codex it is about; one without a text still answers: %s", async (code, message, shown) => {
     const a = fakeSide((m) => (m.type === "session.create" ? void a.out({ type: "error", reqId: m.reqId, code, message }) : null));
     const t = await setup(a);
-    expect(await t.req({ type: "session.create", cwd: "/a", side: "docker:a" })).toEqual([expect.objectContaining({ code, message: shown })]);
+    const got = (await t.req({ type: "session.create", cwd: "/a", side: "docker:a" })) as { code?: string; message?: string }[];
+    expect(got.map((m) => [m.code, m.message])).toEqual([[code, shown]]);
   });
+});
+
+it("a long error of a Side does not hold up the Hub", () => {
+  const start = performance.now();
+  for (const code of ["codex_failed", "x"]) {
+    const m = codexErrorOf({ type: "error", code, message: `${"Codex ".repeat(100_000)}› Engines` } as never, () => "Docker: a") as { message: string };
+    if (code === "codex_failed") expect(m.message.length).toBeLessThan(2100);
+  }
+  // Text as long as the limit still ends like the hint.
+  codexErrorOf({ type: "error", code: "x", message: `${"Codex ".repeat(300)}, or set its path in Settings › Engines` } as never, () => "Docker: a");
+  expect(performance.now() - start).toBeLessThan(500);
 });
 
 describe("GH-771: daemon_hello and snapshot refs through the hub", () => {
@@ -991,13 +1023,39 @@ describe("GH-771: daemon_hello and snapshot refs through the hub", () => {
     a.out({ type: "engine_usage", engine: "codex", usage: null });
     a.out(later);
     // Of a Side of that Side: not its own.
-    a.out({ type: "engine_usage", engine: "codex", usage: null, side: "docker:b" });
-    a.out({ type: "codex.account", account: { state: "signedOut" }, side: "docker:b" });
+    a.out({ type: "side.engine_usage", engine: "codex", usage: null, side: "docker:b" });
+    a.out({ type: "side.codex.account", account: { state: "signedOut" }, side: "docker:b" });
     await t.settle();
-    expect(t.sent.filter((m) => m.type === "plan_usage" || m.type === "account_usage" || m.type === "engine_usage" || m.type === "codex.account")).toEqual([
-      { type: "engine_usage", side: "docker:a", engine: "codex", usage: null },
-      { type: "codex.account", side: "docker:a", account: { state: "stopped" }, login: { id: "l1", ok: false, error: "expired" } },
+    expect(t.sent.filter((m) => m.type === "plan_usage" || m.type === "account_usage" || /engine_usage|codex.account/.test(m.type))).toEqual([
+      { type: "side.engine_usage", side: "docker:a", engine: "codex", usage: null },
+      { type: "side.codex.account", side: "docker:a", account: { state: "stopped" }, login: { id: "l1", ok: false, error: "expired" } },
     ]);
+  });
+
+  it("what a Side says about its Codex reaches a page only as checked, short fields", async () => {
+    const long = "x".repeat(5000);
+    const url = "https://auth.example.com/x";
+    const a = fakeSide((m) => (m.type === "codex.account" ? { account: { state: "chatgpt", plan: 5, url }, url } : m.type === "codex.status" ? { state: "missing", path: "/x/codex", message: "No Codex binary at /x/codex. Correct the path in Settings › Engines.", url } : m.type === "codex.logout" ? null : m.type === "session.list" ? EMPTY : null));
+    const t = await setup(a, undefined, undefined, { router: { sideName: () => "Build box" } });
+    const window = { kind: "session", label: long, percent: 5, resetsAt: "soon", severity: 1, active: 1, url };
+    for (const usage of [{ windows: 1, status: "allowed" }, { windows: [], status: "x" }, "x", undefined]) a.out({ type: "engine_usage", engine: "codex", usage });
+    a.out({ type: "engine_usage", engine: "claude", usage: null });
+    a.out({ type: "engine_usage", engine: "codex", usage: { plan: {}, windows: [window, window, null, { kind: "x" }], status: "allowed", url } });
+    a.out({ type: "codex.account", account: { state: "chatgpt", email: {}, plan: long, url }, login: { id: "l1", ok: "yes", error: long } });
+    a.out({ type: "codex.account", account: { state: "x" }, login: 1 });
+    await t.settle();
+    const cut = `${"x".repeat(200)}…`;
+    expect(t.sent.filter((m) => m.type === "side.engine_usage" || m.type === "side.codex.account")).toEqual([
+      { type: "side.engine_usage", side: "docker:a", engine: "codex", usage: { plan: null, windows: [{ kind: "session", label: cut, percent: 5, resetsAt: null, severity: "", active: false }], status: "allowed" } },
+      { type: "side.codex.account", side: "docker:a", account: { state: "chatgpt", plan: cut }, login: { id: "l1", error: `${"x".repeat(2000)}…` } },
+      { type: "side.codex.account", side: "docker:a" },
+    ]);
+    expect(await t.req({ type: "codex.account", side: "docker:a" })).toMatchObject([{ type: "reply", result: { account: { state: "chatgpt" } } }]);
+    expect(JSON.stringify(await t.req({ type: "codex.status", side: "docker:a" }))).toContain('"message":"No Codex binary at /x/codex. Correct the path in the settings of the Claude UI there."');
+    expect(JSON.stringify(t.sent)).not.toContain(url);
+    a.out({ type: "error", code: "codex_failed", message: "Codex stopped" } as never);
+    await t.settle();
+    expect(t.sent.at(-1), "the user's own name of the Side").toMatchObject({ message: "Build box: Codex stopped" });
   });
 
   it("session.subscribe known reaches the owning side unchanged; a reply with refs passes and is relayed whole", async () => {

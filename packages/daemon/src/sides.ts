@@ -25,6 +25,7 @@ import type { Push } from "./push.ts";
 import { logPrefix, MAX_SIDE_LINE_CHARS, parseSideFrame, schemaOverlap, SIDE_SCHEMA, type Schema } from "./side-frame.ts";
 import { routeOf, type Route } from "./side-routes.ts";
 import { sideSettings } from "./settings.ts";
+import { accountResultOf, codexErrorOf, codexReplyOf, usageOf } from "./side-codex.ts";
 import { marksOk } from "./back-marks.ts";
 import { discussionsOk } from "./discussions.ts";
 /** Server messages that stream before the reply of their request (`reqId`): a Side's are relayed until the reply or error. */
@@ -635,6 +636,8 @@ export function createSides(opts: {
   exitMessage?: (id: string, code: number | null, stderr: string) => string | undefined;
   /** The Docker engine state found by the last discover() (`session.list` reply `docker`); undefined: unknown yet or no docker command. */
   dockerState?: () => DockerState | undefined;
+  /** Wait before the Codex switch goes again to a Side that could not take it (default 30 s). */
+  codexRetryMs?: number;
   /** Minimum ms between two discover() runs (default 5000; tests 0). */
   discoverMs?: number;
   onPush?: (p: PushPayload) => void;
@@ -668,6 +671,8 @@ export function createSides(opts: {
   const sides = new Map<string, Side>(opts.targets.map((t) => [t.id, { ...t, state: "off", conns: new Map(), gits: new Map() }]));
   const localDirs = (opts.localDirs ?? (opts.posixLocal ? [homedir()] : [])).map((p) => posix.normalize(p).replace(/(.)\/+$/, "$1")).filter(canonical);
   const routers = new Set<Router>();
+  /** Sides that still have to take the Codex switch. */
+  const retries = new Map<string, NodeJS.Timeout>();
   const changeListeners = new Set<() => void>();
   const changed = () => changeListeners.forEach((l) => l());
   const runningListeners = new Set<() => void>();
@@ -1359,6 +1364,20 @@ export function createSides(opts: {
         if (signal?.aborted) abort();
       });
     },
+    /**
+     * Codex stayed on at Side `id` when the Hub turned it off (`codex_busy`): the switch alone goes again, with the Hub's value of that moment, until the Side takes it.
+     * One timer per Side, whatever pages are open. It ends when the Side stops or its user starts it: the next sync decides.
+     */
+    retryCodex(id: string, on: () => boolean) {
+      if (retries.has(id)) return;
+      const next = () => retries.set(id, setTimeout(() => void again(), opts.codexRetryMs ?? 30_000).unref());
+      const again = async () => {
+        const r = this.attachStarted(id) ? await this.call(id, { type: "settings.set", patch: { codex: { enabled: on() } }, reqId: "" } as ClientMessage, 10_000) : undefined;
+        if (retries.has(id) && r?.type === "error" && (r.code === "codex_busy" || r.code === "side_timeout")) next();
+        else retries.delete(id);
+      };
+      next();
+    },
     learn,
     requestSide,
     noteRequest,
@@ -1406,6 +1425,8 @@ export function createSides(opts: {
       clearInterval(poll);
       timers.forEach((t) => clearTimeout(t));
       timers.clear();
+      retries.forEach((t) => clearTimeout(t));
+      retries.clear();
       sides.forEach((s) => s.proc?.kill());
     },
   };
@@ -1413,13 +1434,6 @@ export function createSides(opts: {
 
 export type Sides = ReturnType<typeof createSides>;
 type Router = { attach(id: string): void; detach(id: string): void };
-
-const RESYNC_MS = 30_000;
-/** A Codex error of a Side, for a user who reads it at the Hub: it names the machine. The path setting is the Hub's own. */
-export function codexErrorOf(m: Extract<ServerMessage, { type: "error" }>, label: string): ServerMessage {
-  const message = m.message.replace(/^(.*Codex .*), or set its (?:Linux )?path in Settings › Engines\.$/, "$1 there.");
-  return message !== m.message || m.code === "engine_off" || m.code.startsWith("codex_") ? { ...m, message: `${label}: ${message}` } : m;
-}
 
 /** The local daemon's answer to one message: its reply or error. */
 type LocalCall = (msg: ClientMessage) => Promise<ServerMessage>;
@@ -1455,8 +1469,10 @@ export function createRouter(opts: {
   mediaTimeoutMs?: number;
   /** Longest wait for a side's list in the lookup of an unlisted session ID (default LOOKUP_TIMEOUT_MS); no answer: the side lists nothing. */
   lookupTimeoutMs?: number;
-  /** Wait before the settings go again to a Side where a Codex session kept Codex on (default RESYNC_MS). */
-  resyncMs?: number;
+  /** Codex is on at this Hub (default: off). */
+  codexOn?: () => boolean;
+  /** The user's own name of a Side (Settings `labels.sides`). */
+  sideName?: (id: string) => string | undefined;
   media?: (id: string, msg: Extract<ClientMessage, { type: "fs.media" }>, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
   /** artifact.preview of a side's session: the hub forwards it, issues its own URL for the side's page and streams the bytes (server.ts sidePage); `call` asks that side. Absent: refused with side_unsupported. */
   page?: (id: string, msg: ClientMessage, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
@@ -1479,8 +1495,6 @@ export function createRouter(opts: {
   /** Sessions this connection subscribed on a Side (session ID -> side): their feed ends with the Side's pipe, so a new attach names them (GH-1342). */
   const followed = new Map<string, string>();
   const { noteRequest, requestSide, forgetRequest } = sides;
-  /** The next try for a Side that could not take all settings yet. */
-  const resync = new Map<string, NodeJS.Timeout>();
   /**
    * A side owns a session ID only when it was told so by a reply to a request it was sent (or by its own /clear heir): never an
    * ID the local daemon has or another side owns. Returns whether `id` now belongs to `side`.
@@ -1506,6 +1520,10 @@ export function createRouter(opts: {
     // A snapshot answered to `known` holds {ref} entries (GH-771): not parts, nothing to note.
     for (const p of parts) if (!(p && typeof p === "object" && "ref" in p)) noteRequest(id, p as never);
     return true;
+  };
+  const codexReply = (m: Extract<ServerMessage, { type: "reply" }>, kind: string): ServerMessage => {
+    const result = codexReplyOf(kind, m.result);
+    return result === undefined ? { type: "error", reqId: m.reqId, code: "side_failed", message: "The Claude UI there gave an answer that this one cannot read." } : { ...m, result };
   };
   const sideConflict = (reqId: string): ServerMessage => ({ type: "error", reqId, code: "side_conflict", message: "more than one side has this session" });
   const conflict = (m: ServerMessage & { reqId?: string }): ServerMessage => ({ type: "error", reqId: m.reqId, code: "side_conflict", message: "the side named a session it does not own" });
@@ -1537,7 +1555,7 @@ export function createRouter(opts: {
         const engine = (m.result as { session?: { engine?: unknown } } | null)?.session?.engine ?? create.engine ?? DEFAULT_ENGINE;
         if ((ENGINES as readonly unknown[]).includes(engine)) opts.onCreated!(id, create, engine as Engine);
       }
-      return send(m.type === "error" ? codexErrorOf(m, sides.list().find((s) => s.id === id)?.label ?? id) : m);
+      return send(m.type === "error" ? codexErrorOf(m, () => opts.sideName?.(id) ?? sides.list().find((s) => s.id === id)?.label ?? id) : m.type === "reply" && kind.startsWith("codex.") ? codexReply(m, kind) : m);
     }
     if (m.type === "event") {
       const owner = sides.sessionSide.get(m.sessionId);
@@ -1549,9 +1567,14 @@ export function createRouter(opts: {
     }
     // Plan usage is the local accounts'; a side's would overwrite it.
     if (m.type === "plan_usage" || m.type === "account_usage") return;
-    // The login of an Engine and its limits are of one machine: named, field by field. One that already names a Side is of a Side of that Hub.
-    if (m.type === "engine_usage") return m.side === undefined ? send({ type: m.type, side: id, engine: m.engine, usage: m.usage }) : undefined;
-    if (m.type === "codex.account") return m.side === undefined ? send({ type: m.type, side: id, ...(m.account && { account: m.account }), ...(m.login && { login: { id: m.login.id, ...(m.login.ok !== undefined && { ok: m.login.ok }), ...(m.login.error !== undefined && { error: m.login.error }) } }) }) : undefined;
+    // The login of an Engine and its limits are of one machine. Under other types: a page that knows no `side` would show them as the Hub's.
+    if (m.type === "engine_usage") {
+      const usage = usageOf(m.usage);
+      return m.engine === "codex" && usage !== undefined ? send({ type: "side.engine_usage", side: id, engine: m.engine, usage }) : undefined;
+    }
+    if (m.type === "codex.account") return send({ type: "side.codex.account", side: id, ...accountResultOf(m) });
+    // Of a Side of that Side.
+    if (m.type === "side.engine_usage" || m.type === "side.codex.account") return;
     // The browser's connection has the Hub's identity and epoch (GH-771); a side's hello would replace it.
     if (m.type === "daemon_hello") return;
     // The Side's whole settings never reach the browser (they would replace the Hub's): its Back marks and Discussions join the Hub's view.
@@ -1586,7 +1609,6 @@ export function createRouter(opts: {
     detach(id) {
       if (!conns.delete(id)) return;
       forwarded.delete(id);
-      clearTimeout(resync.get(id));
       for (const key of creates.keys()) if (key.startsWith(`${id}\0`)) creates.delete(key);
       // A call the side can no longer answer ends with side_not_ready (a GET /media waiting for a piece ends).
       for (const [reqId, pend] of pending) if (pend.id === id) pend.settle({ type: "error", reqId, code: "side_not_ready", message: `${id} stopped` });
@@ -1628,23 +1650,23 @@ export function createRouter(opts: {
 
   /** The hub's app settings (but its launcher options, its Claude account and other Sides' project overrides) on a Hub it started: a coordinator there gets the same orchestration settings. */
   async function syncSettings(id: string, result?: SettingsResult) {
-    clearTimeout(resync.get(id));
     if (!result?.settings) {
       const r = await opts.localCall({ type: "settings.get", reqId: "" } as ClientMessage);
       if (r.type !== "reply") return;
       result = r.result as SettingsResult;
     }
-    const { settings, daemon } = result;
+    const { settings } = result;
+    const codexOn = opts.codexOn ?? (() => false);
     // The Side's own settings: its `labels.sides` map is merged (a patch replaces the map) and a Hub value an older sync wrote there is cleaned up once.
     const cur = await sideCall(id, { type: "settings.get", reqId: "" } as ClientMessage, 10_000);
     const own = cur?.type === "reply" ? (cur.result as SettingsResult | null)?.settings : undefined;
-    const patch = sideSettings(settings, id, own?.labels && own.app ? own : undefined, !!daemon?.codexForced || !!settings.codex?.enabled);
+    const patch = sideSettings(settings, id, own?.labels && own.app ? own : undefined, codexOn());
     const r = await sideCall(id, { type: "settings.set", patch, reqId: "" } as ClientMessage);
-    // A Codex session runs there, so Codex cannot go off yet: the rest goes now, the switch once the session has ended.
+    // A Codex session or a plugin download runs there, so Codex cannot go off yet: the rest goes now, the switch once that has ended.
     if (r.type === "error" && r.code === "codex_busy") {
       const { codex: _codex, ...rest } = patch;
       await sideCall(id, { type: "settings.set", patch: rest, reqId: "" } as ClientMessage);
-      if (conns.has(id)) resync.set(id, setTimeout(() => void syncSettings(id), opts.resyncMs ?? RESYNC_MS).unref());
+      sides.retryCodex(id, codexOn);
     }
     // A Side of an older version refuses the whole patch for the unknown section: send the rest.
     if (r.type === "error" && /unknown setting projects/.test(r.message)) {
@@ -1915,7 +1937,6 @@ export function createRouter(opts: {
     handle,
     close() {
       sides.removeRouter(router);
-      resync.forEach((t) => clearTimeout(t));
       // Calls waiting for a side end now (not after their timeout).
       for (const [reqId, pend] of pending) pend.settle({ type: "error", reqId, code: "side_not_ready", message: "connection closed" });
       conns.forEach((c) => c.close());

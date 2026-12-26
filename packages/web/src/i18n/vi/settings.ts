@@ -43,6 +43,7 @@ export default {
   "settings.codex.where.label": "Máy",
   "settings.codex.where.hint": "Mỗi máy dùng chương trình codex trong PATH của nó và có đăng nhập Codex riêng. claude-ui không sao chép đăng nhập.",
   "settings.codex.where.without": "Không có Codex: {names}. Claude UI ở đó cũ hơn, hoặc Codex đã tắt trong cài đặt riêng của nó.",
+  "settings.codex.where.away": "{name} chưa kết nối. Codex của nó hiện lại khi máy kết nối lại.",
   "settings.codex.missingSide": "Codex chưa được cài trên {name}, hoặc không có trong PATH của nó.",
   "settings.codex.account.title": "Tài khoản",
   "settings.codex.account.loading": "Đang đọc tài khoản…",

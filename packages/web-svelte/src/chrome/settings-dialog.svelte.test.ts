@@ -3,6 +3,7 @@ import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Settings, SideInfo } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
+import { setLabels } from "@web/labels.ts";
 import SettingsDialog from "./settings-dialog.svelte";
 import { openSelect, pickItem } from "./settings-test-utils.svelte";
 
@@ -233,6 +234,51 @@ describe("Settings dialog", () => {
       pick("engines");
       await vi.waitFor(() => expect(q("settings-codex-status")?.textContent).toBe("Codex is not installed on docker a, or not on its PATH."));
       expect(q("settings-codex-account")).toBeNull();
+    });
+
+    it("a Side that drops during a sign-in stays chosen, without controls; its code is back with it, and nothing goes to this computer", async () => {
+      const { q, pick, calls, props } = await render({
+        codex: { path: "", enabled: true }, sides: [side("local"), side("docker:a")], sideEngines, project: { cwd: "/p", name: "p", side: "docker:a" },
+        answer: (m) => (m.type === "codex.login" ? { loginId: "l1", url: "https://auth.example.com/x", code: "SIDE-7431" } : m.type === "codex.account" && m.side ? { account: { state: "signedOut" }, login: { id: "l1" } } : machine(m)),
+      });
+      pick("engines");
+      await vi.waitFor(() => expect(q("settings-codex-login")).not.toBeNull());
+      q("settings-codex-login")!.click();
+      await vi.waitFor(() => expect(q("settings-codex-code")?.textContent).toContain("SIDE-7431"));
+      props.sides = [side("local"), side("docker:a", "reconnecting")] as never;
+      props.sideEngines = {} as never;
+      flushSync();
+      expect(q("settings-codex-where")!.textContent).toContain("docker a");
+      expect(q("settings-codex-away")!.textContent).toContain("docker a is not connected");
+      expect(q("settings-codex-code")!.closest("[hidden]")).not.toBeNull();
+      expect(q("settings-codex-path"), "of this computer").toBeNull();
+      // Also when the list has lost the Side.
+      props.sides = [side("local")] as never;
+      flushSync();
+      expect(q("settings-codex-away")!.textContent).toContain("docker a is not connected");
+      props.sides = [side("local"), side("docker:a")] as never;
+      props.sideEngines = sideEngines as never;
+      flushSync();
+      expect(q("settings-codex-away")).toBeNull();
+      expect(q("settings-codex-code")!.closest("[hidden]")).toBeNull();
+      expect(q("settings-codex-code")!.textContent).toContain("SIDE-7431");
+      expect(calls.filter((c) => c.type.startsWith("codex.") && !c.side)).toEqual([]);
+    });
+
+    it("two Sides with one name show their own labels too; a wrong path of the Side itself is named", async () => {
+      setLabels({ projects: {}, sides: { "docker:a": { name: "box" }, "ssh:b": { name: "box" } } });
+      try {
+        const { q, pick } = await render({
+          codex: { path: "", enabled: true }, sides: [side("local"), side("docker:a"), side("ssh:b")], sideEngines: { ...sideEngines, "ssh:b": sideEngines["docker:a"] }, project: { cwd: "/p", name: "p", side: "docker:a" },
+          answer: (m) => (m.type === "codex.status" ? { state: "missing", path: "/x/codex", message: "No Codex binary at /x/codex." } : undefined),
+        });
+        pick("engines");
+        await vi.waitFor(() => expect(q("settings-codex-status")?.textContent).toBe("No Codex binary at /x/codex."));
+        await openSelect(q("settings-codex-where")!);
+        expect(["docker:a", "ssh:b", "local"].map((id) => q(`settings-codex-where-${id}`)!.textContent!.trim())).toEqual(["box (docker a)", "box (ssh b)", "Linux"]);
+      } finally {
+        setLabels({ projects: {}, sides: {} });
+      }
     });
 
     it("an older daemon, which would take a request for a Side as its own, gets none", async () => {

@@ -772,8 +772,10 @@ export type ServerMessage =
   | { type: "plan_usage"; usage: PlanUsage | null }
   /** Plan usage of one Claude account (GH-900): `key` = `""` Default, `"cli"` (CLI login) or a token account id. One per account in use, on connect and on each change; `plan_usage` stays the global account's. */
   | { type: "account_usage"; key: string; usage: PlanUsage | null }
-  /** Plan usage of the login of an Engine with one login of its own (Codex), on connect and on each change. `usage` null: none known, or no plan limits. Never a Claude account's. `side`: set by the Hub, the Side whose login it is; absent: the daemon's own. */
-  | { type: "engine_usage"; engine: Engine; usage: PlanUsage | null; side?: string }
+  /** Plan usage of the login of an Engine with one login of its own (Codex), on connect and on each change. `usage` null: none known, or no plan limits. Never a Claude account's. */
+  | { type: "engine_usage"; engine: Engine; usage: PlanUsage | null }
+  /** `engine_usage` of a Side, from the Hub. A type of its own: a page that does not know it would show the limits as the Hub's. */
+  | { type: "side.engine_usage"; side: string; engine: Engine; usage: PlanUsage | null }
   /** Output of an attached terminal. */
   | { type: "terminal.output"; terminalId: string; data: string }
   /** The terminal's shell exited (or it was closed); sent to every attached connection. The terminal is gone. */
@@ -782,8 +784,10 @@ export type ServerMessage =
   | { type: "terminal.opened"; cwd: string; terminal: TerminalInfo }
   /** To every connection when OpenCode read a changed provider set (after a login or logout): its model list is stale. */
   | { type: "opencode.providersChanged" }
-  /** To every connection when the login of Codex changed, Codex ended, or a sign-in through a page ended. Never the address or the code of a sign-in. `side`: as in `engine_usage`. */
-  | ({ type: "codex.account"; side?: string } & CodexAccountResult)
+  /** To every connection when the login of Codex changed, Codex ended, or a sign-in through a page ended. Never the address or the code of a sign-in. */
+  | ({ type: "codex.account" } & CodexAccountResult)
+  /** `codex.account` of a Side, from the Hub (see `side.engine_usage`). */
+  | ({ type: "side.codex.account"; side: string } & CodexAccountResult)
   /** To every connection of this daemon after `settings.set`. */
   | { type: "settings_changed"; settings: Settings; jiraToken?: boolean; jiraTokens?: string[]; claudeAccounts?: ClaudeAccountInfo[] }
   /** On connect: this daemon runs older code than is on disk (a source checkout changed after the start, or a newer install waits for a restart). `note` says which. */

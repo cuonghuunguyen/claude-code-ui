@@ -165,11 +165,13 @@ export function connect(opts: {
     if (m.type === "sessions.changed") return opts.onSessionsChanged?.(m), false;
     if (m.type === "plan_usage") return opts.onPlanUsage?.(m.usage), false;
     if (m.type === "account_usage") return opts.onAccountUsage?.(m.key, m.usage), false;
-    if (m.type === "engine_usage") return opts.onEngineUsage?.(m.engine, m.usage, m.side), false;
+    if (m.type === "engine_usage") return opts.onEngineUsage?.(m.engine, m.usage), false;
+    if (m.type === "side.engine_usage") return opts.onEngineUsage?.(m.engine, m.usage, m.side), false;
     if (m.type === "config.changed") return opts.onConfigChanged?.(m), false;
     if (m.type === "settings_changed") return opts.onSettingsChanged?.(m), false;
     if (m.type === "opencode.providersChanged") return opts.onProvidersChanged?.("opencode"), false;
-    if (m.type === "codex.account") return opts.onCodexAccount?.({ account: m.account, login: m.login }, m.side), false;
+    if (m.type === "codex.account") return opts.onCodexAccount?.({ account: m.account, login: m.login }), false;
+    if (m.type === "side.codex.account") return opts.onCodexAccount?.({ account: m.account, login: m.login }, m.side), false;
     if (m.type === "update_available" || m.type === "update_state") return opts.onUpdate?.(m), false;
     if (m.type === "daemon_stale") return opts.onStale?.(m.note), false;
     if (m.type === "daemon_slept") return opts.onSlept?.(m), false;
