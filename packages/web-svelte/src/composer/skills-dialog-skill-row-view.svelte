@@ -4,7 +4,7 @@
   import { locale as localeRune } from "@/lib/runes/i18n.svelte";
   import StateControl from "./skills-dialog-state-control.svelte";
 
-  type Props = { row: Row; saving?: string; engineStates: boolean; onRun: (c: SlashCommand) => void; onChange: (s: SkillRow) => void };
+  type Props = { row: Row; saving: boolean; engineStates: boolean; onRun: (c: SlashCommand) => void; onChange: (s: SkillRow) => void };
   let { row, saving, engineStates, onRun, onChange }: Props = $props();
   const loc = localeRune(); // skillMeta reads the language without a rune
   const cls = "min-h-11 min-w-0 flex-1 rounded-md px-3 py-1 text-left md:min-h-10";

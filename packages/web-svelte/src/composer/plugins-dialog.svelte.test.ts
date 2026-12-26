@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import { mount, unmount } from "svelte";
+import { flushSync, mount, unmount } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ConfigCapabilities, PluginsListResult } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
@@ -34,7 +34,7 @@ const nows = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, "");
 const trim = (s: string | null | undefined) => (s ?? "").trim();
 
 type Handler = (msg: Request) => unknown;
-async function render(handlers: Record<string, Handler> = {}, props: { reloadFailed?: boolean; sessionId?: string; engine?: "opencode"; config?: ConfigCapabilities } = { sessionId: "s1" }) {
+async function render(handlers: Record<string, Handler> = {}, props: { reloadFailed?: boolean; sessionId?: string; engine?: "opencode"; config?: ConfigCapabilities; onNotice?: (text: string) => void } = { sessionId: "s1" }) {
   const calls: Request[] = [];
   const request = vi.fn(async (msg: Request) => {
     calls.push(msg);
@@ -58,6 +58,7 @@ async function render(handlers: Record<string, Handler> = {}, props: { reloadFai
       reloadFailed: props.reloadFailed,
       request: request as never,
       onRestarted,
+      onNotice: props.onNotice,
       get open() {
         return state.open;
       },
@@ -67,7 +68,7 @@ async function render(handlers: Record<string, Handler> = {}, props: { reloadFai
   await settle();
   const text = () => q("plugins-dialog")?.textContent ?? "";
   const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => trim(b.textContent) === label || b.getAttribute("aria-label") === label);
-  return { calls, text, button, onClose, onRestarted };
+  return { calls, text, button, onClose, onRestarted, close: () => void (state.open = false) };
 }
 
 it("shows tabs with counts and installed rows with dot, id, description, MCP chips, switch and the actions the rule allows", async () => {
@@ -98,24 +99,83 @@ it("toggles and uninstalls, then refreshes the list", async () => {
   expect(d.calls.filter((c) => c.type === "plugins.list").length).toBe(lists + 1);
 });
 
-it("the switch is disabled with a pending label while its request runs; a double click sends one request", async () => {
-  let release!: () => void;
-  const gate = new Promise<void>((r) => (release = r));
-  const d = await render({ "plugins.setEnabled": async () => (await gate, OK) });
+/** A daemon that holds each setEnabled reply until the test answers it; the list shows the saved values. */
+function held() {
+  const enabled = new Map(LIST.installed.map((p) => [p.id, p.enabled]));
+  const saves: { id: string; enabled: boolean; ok: () => Promise<void>; fail: (message: string) => Promise<void> }[] = [];
+  const handlers: Record<string, Handler> = {
+    "plugins.list": () => ({ ...structuredClone(LIST), installed: LIST.installed.map((p) => ({ ...p, enabled: enabled.get(p.id)! })) }),
+    "plugins.setEnabled": (m) => {
+      const { pluginId, enabled: on } = m as { pluginId: string; enabled: boolean };
+      return new Promise((resolve, reject) =>
+        saves.push({
+          id: pluginId,
+          enabled: on,
+          ok: async () => (enabled.set(pluginId, on), resolve(OK), await settle()),
+          fail: async (message) => (reject(new Error(message)), await settle()),
+        }),
+      );
+    },
+  };
+  return { saves, handlers, sent: () => saves.map((s) => s.enabled) };
+}
+const checked = () => all("plugin-switch").map((s) => s.getAttribute("aria-checked"));
+
+it("the switch changes at the click and other rows stay usable; an older list answer does not move it back", async () => {
+  const h = held();
+  const d = await render(h.handlers);
+  await click(all("plugin-switch")[0]);
   const sw = all("plugin-switch")[0]!;
-  sw.click();
-  sw.click();
+  expect(checked()).toEqual(["false", "false"]);
+  expect(sw.getAttribute("aria-disabled")).not.toBe("true");
+  expect(sw.getAttribute("aria-label")).toBe("Enable ponytail@ponytail");
+  await click(all("plugin-switch")[1]);
+  expect(checked()).toEqual(["false", "true"]);
+  // The second row's save ends first: its list read still has the first row's old value.
+  const lists = d.calls.filter((c) => c.type === "plugins.list").length;
+  await h.saves[1]!.ok();
+  expect(d.calls.filter((c) => c.type === "plugins.list").length).toBeGreaterThan(lists);
+  expect(checked()).toEqual(["false", "true"]);
+  await h.saves[0]!.ok();
+  expect(checked()).toEqual(["false", "true"]);
+});
+
+it("clicks during a save keep the last value: off-on-off sends one request, off-on sends two in order", async () => {
+  const h = held();
+  await render(h.handlers);
+  for (let i = 0; i < 3; i++) await click(all("plugin-switch")[0]);
+  await h.saves[0]!.ok();
+  expect(h.sent()).toEqual([false]);
+  for (let i = 0; i < 2; i++) await click(all("plugin-switch")[0]);
+  expect(h.sent()).toEqual([false, true]);
+  await h.saves[1]!.ok();
+  expect(h.sent()).toEqual([false, true, false]);
+  expect(checked()[0]).toBe("false");
+});
+
+it("a failed save puts the switch back with the reason under its row", async () => {
+  const h = held();
+  await render(h.handlers);
+  await click(all("plugin-switch")[0]);
+  await h.saves[0]!.fail("settings.json is not valid JSON");
+  expect(checked()).toEqual(["true", "false"]);
+  const [pony, notes] = all("plugin-installed");
+  expect(trim(pony!.querySelector('[data-testid="switch-note"]')?.textContent)).toBe("ponytail@ponytail was not changed: settings.json is not valid JSON");
+  expect(notes!.querySelector('[data-testid="switch-note"]')).toBeNull();
+});
+
+it("a dialog closed during a save still sends the last value, and a failure is told as a notice", async () => {
+  const h = held();
+  const onNotice = vi.fn();
+  const d = await render(h.handlers, { sessionId: "s1", onNotice });
+  await click(all("plugin-switch")[0]);
+  await click(all("plugin-switch")[0]);
+  d.close();
   await settle();
-  expect(d.calls.filter((c) => c.type === "plugins.setEnabled")).toHaveLength(1);
-  expect(sw.getAttribute("aria-label")).toBe("Disabling…");
-  expect(sw.getAttribute("aria-disabled")).toBe("true");
-  expect(trim(q("plugin-pending")!.textContent)).toBe("Disabling…");
-  // Another plugin stays usable while the first one runs.
-  await click(all("plugin-switch")[1]!);
-  expect(d.calls.filter((c) => c.type === "plugins.setEnabled")).toHaveLength(2);
-  release();
-  await settle();
-  expect(all("plugin-switch")[0]!.getAttribute("aria-label")).toBe("Enable ponytail@ponytail");
+  await h.saves[0]!.ok();
+  expect(h.sent()).toEqual([false, true]);
+  await h.saves[1]!.fail("boom");
+  expect(onNotice).toHaveBeenCalledExactlyOnceWith("ponytail@ponytail was not changed: boom");
 });
 
 it("Uninstall is disabled with a pending label while its request runs; a double click sends one request", async () => {
@@ -384,4 +444,59 @@ it("with OpenCode flags the dialog has no marketplaces tab, no switch, and an in
   await click(d.button("Add plugin"));
   expect(q("banner-error")).not.toBeNull();
   expect(input.value).toBe("dup");
+});
+
+it("two saves whose replies are lost: the note goes once a list shows the change", async () => {
+  const h = held();
+  const list = h.handlers["plugins.list"]!;
+  const lists: (() => void)[] = [];
+  let hold = false;
+  await render({ ...h.handlers, "plugins.list": (m) => (hold ? new Promise((r) => lists.push(() => r(list(m)))) : list(m)) });
+  await click(all("plugin-switch")[0]);
+  await click(all("plugin-switch")[1]);
+  hold = true;
+  // Saved on disk, reply lost: the list shows the wanted values afterwards.
+  await h.saves[0]!.fail("Connection lost");
+  await h.saves[1]!.fail("Connection lost");
+  h.saves[0]!.ok(); h.saves[1]!.ok();
+  for (const l of lists) { l(); await settle(); }
+  expect(checked()).toEqual(["false", "true"]);
+  expect(all("switch-note").map((n) => trim(n.textContent))).toEqual([]);
+});
+
+it("one plugin in two scopes: one save at a time, because the request names no scope", async () => {
+  const h = held();
+  const list = h.handlers["plugins.list"]!;
+  await render({ ...h.handlers, "plugins.list": (m) => { const l = list(m) as any; return { ...l, installed: [l.installed[0], { ...l.installed[0], scope: "local" }] }; } });
+  await click(all("plugin-switch")[0]);
+  await click(all("plugin-switch")[1]);
+  expect(h.saves.length).toBe(1);
+  const other = all("plugin-installed")[1]!;
+  for (const label of ["Update plugin", "Uninstall ponytail@ponytail"]) expect(other.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.disabled).toBe(true);
+});
+
+// The app builds one props object for the lazy dialog: a `config.changed` replaces every prop at once, with the same values.
+it("a config change keeps the open dialog: no reload from scratch, the note and the focus stay", async () => {
+  let bag = $state.raw({ changed: 0 });
+  const request = vi.fn(async (msg: Request) => {
+    if (msg.type === "plugins.list") return structuredClone(LIST);
+    if (msg.type === "mcp.list") return { servers: [] };
+    if (msg.type === "plugins.setEnabled") throw new Error("boom");
+    return {};
+  });
+  app = mount(PluginsDialog, {
+    target: document.body,
+    props: { onRestarted: vi.fn(), request: request as never, onClose: vi.fn(), get open() { return !!bag; }, get cwd() { return bag && "/p"; }, get sessionId() { return bag && "s1"; }, get changed() { return bag.changed; } },
+  });
+  await settle();
+  all("plugin-switch")[0]!.focus();
+  await click(all("plugin-switch")[0]);
+  expect(q("switch-note")!.textContent).toContain("boom");
+  const focused = document.activeElement;
+  bag = { changed: 1 };
+  flushSync();
+  expect(all("plugin-installed").length).toBeGreaterThan(0);
+  await settle();
+  expect(q("switch-note")!.textContent).toContain("boom");
+  expect(document.activeElement).toBe(focused);
 });

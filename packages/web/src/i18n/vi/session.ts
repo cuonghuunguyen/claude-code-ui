@@ -31,6 +31,7 @@ export default {
   "session.coldCache.remember": "Không hỏi lại",
   // config-dialog.tsx
   "session.configDialog.close": "Đóng hộp thoại",
+  "session.configDialog.switchFailed": "Chưa đổi được {name}: {error}",
   // markdown-toolbar.tsx
   "session.markdownToolbar.label": "Định dạng",
   "session.markdownToolbar.bold": "Đậm",
@@ -390,8 +391,6 @@ export default {
   "session.pluginsDialog.none": "Chưa có plugin. Hãy thêm chợ plugin để tìm.",
   "session.pluginsDialog.search": "Tìm plugin…",
   "session.pluginsDialog.installed": "Đã cài đặt",
-  "session.pluginsDialog.enabling": "Đang bật…",
-  "session.pluginsDialog.disabling": "Đang tắt…",
   "session.pluginsDialog.uninstalling": "Đang gỡ cài đặt…",
   "session.pluginsDialog.enable": "Bật {name}",
   "session.pluginsDialog.updatingShort": "Đang cập nhật…",
@@ -466,7 +465,6 @@ export default {
   "session.skillsDialog.lockedLabel": "{label}: {state}, đã khóa. {reason}",
   "session.skillsDialog.locked": "{state} · đã khóa",
   "session.skillsDialog.stateTitle": "{hint}. Nhấn để đổi.",
-  "session.skillsDialog.saving": "Đang lưu…",
   "session.skillsDialog.savedLater": "Đã lưu trong opencode.json. OpenCode dùng nó khi các phiên của thư mục này rảnh.",
   // signal.ts
   "session.signal.toolCalls": { other: "{count} lệnh gọi công cụ" },

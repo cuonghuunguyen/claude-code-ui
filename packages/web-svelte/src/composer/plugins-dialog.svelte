@@ -26,9 +26,11 @@
   import { chipOf, failureDialog, filterAvailable, formatInstalls, INSTALL_SCOPES, marketplaceLink, marketplaceOf, marketplaceText, trustWarning, updateNotice, type FailureAction } from "@web/plugins.ts";
   import Banner from "@/components/app/config-dialog-banner.svelte";
   import ConfigDialog from "@/components/app/config-dialog.svelte";
+  import RowNoteLine from "@/components/app/config-dialog-row-note.svelte";
   import Switch from "@/components/app/switch.svelte";
   import { Button } from "@/components/ui/button";
   import { locale as localeRune, t } from "@/lib/runes/i18n.svelte";
+  import { createSwitchSaves, mayHaveSaved, type SaveResult } from "@/lib/runes/switch-saves.svelte.ts";
   import IconButton from "./plugins-dialog-icon-button.svelte";
   import Official from "./plugins-dialog-official.svelte";
   import Section from "./plugins-dialog-section.svelte";
@@ -54,8 +56,10 @@
     request: <T>(msg: Request) => Promise<T>;
     onRestarted: (sessionIds: string[]) => void;
     onClose: () => void;
+    /** A switch failed to save after the dialog closed. */
+    onNotice?: (text: string) => void;
   };
-  let { open, cwd, engine, config, sessionId, changed = 0, reloadFailed, request, onRestarted, onClose }: Props = $props();
+  let { open, cwd, engine, config, sessionId, changed = 0, reloadFailed, request, onRestarted, onClose, onNotice }: Props = $props();
 
   const CHIP: Record<string, string> = { connected: "bg-success", failed: "bg-destructive", "needs-auth": "bg-warning", pending: "bg-info" };
 
@@ -85,6 +89,10 @@
   let spec = $state("");
   let typing = $state(false);
   const eng = $derived(engine && { engine });
+  const saves = createSwitchSaves<boolean, PluginWriteResult>();
+  const rowId = (p: InstalledPlugin) => `${p.id}:${p.scope}`;
+  /** A save of another project or Engine never marks a row here. */
+  const keyOf = (p: InstalledPlugin) => `${engine ?? ""}\0${cwd}\0${rowId(p)}`;
   const gaps = $derived(config?.gaps ?? {});
 
   let sent = 0;
@@ -97,6 +105,7 @@
       const r = await request<PluginsListResult>({ type: "plugins.list", cwd, ...eng });
       if (n !== sent) return;
       installed = r.installed;
+      for (const p of r.installed) saves.seen(keyOf(p), p.enabled);
       available = r.available;
       marketplaces = r.marketplaces;
       loadError = undefined;
@@ -114,9 +123,11 @@
     refreshing = false;
   };
 
+  // The app rebuilds the whole props object on any change (lazy-dialog.svelte): effects watch these, which change only with their value.
+  const scope = $derived(open ? JSON.stringify([cwd, sessionId, engine]) : undefined);
+  const rev = $derived(changed);
   $effect(() => {
-    if (!open) return;
-    void [cwd, sessionId];
+    if (!scope) return;
     untrack(() => {
       tab = "plugins";
       loading = true;
@@ -130,12 +141,13 @@
       failure = undefined;
       failedReload = undefined;
       confirmRemove = undefined;
+      saves.clearNotes();
       void load();
     });
   });
   // The folder was reloaded (config.changed): the saved-for-later text no longer holds.
   $effect(() => {
-    const c = changed;
+    const c = rev;
     untrack(() => {
       if (!open || !c) return;
       if (notice === t("session.pluginsDialog.savedLater")) notice = undefined;
@@ -183,13 +195,12 @@
       installing = undefined;
     }
   };
-  // The switch and Uninstall of a plugin wait for their own request, so a double click sends one.
+  // Uninstall of a plugin waits for its own request, so a double click sends one.
   const busy = new Set<string>();
-  type Pending = { id: string; what: "enabling" | "disabling" | "uninstalling" };
+  type Pending = { id: string; what: "uninstalling" };
   let pending = $state.raw<Pending[]>([]);
   const pendingOf = (id: string) => pending.find((x) => x.id === id)?.what;
   const loc = localeRune(); // the @web/plugins.ts helpers read the language without a rune: the template re-runs them on a change
-  const PENDING_TEXT = $derived({ enabling: t("session.pluginsDialog.enabling"), disabling: t("session.pluginsDialog.disabling"), uninstalling: t("session.pluginsDialog.uninstalling") });
   const pend = async (id: string, what: Pending["what"], msg: Request) => {
     if (busy.has(id)) return;
     busy.add(id);
@@ -201,7 +212,27 @@
       pending = pending.filter((x) => x.id !== id);
     }
   };
-  const setEnabled = (id: string, enabled: boolean) => pend(id, enabled ? "enabling" : "disabling", { type: "plugins.setEnabled", cwd, ...eng, pluginId: id, enabled });
+  /** The switch changes at the click; the save runs behind it. */
+  function setEnabled(p: InstalledPlugin, enabled: boolean) {
+    clear();
+    const msg = { type: "plugins.setEnabled", cwd, ...eng, pluginId: p.id, enabled } as const;
+    const key = keyOf(p);
+    void saves.set(key, { value: enabled, save: () => request<PluginWriteResult>(msg), done: (value, r) => saved(p, key, value, r) });
+  }
+  function saved(p: InstalledPlugin, key: string, enabled: boolean, r: SaveResult<PluginWriteResult>) {
+    const text = r.ok ? "" : t("session.configDialog.switchFailed", { name: p.id, error: r.error.message });
+    if (!open || key !== keyOf(p)) return void (r.ok || onNotice?.(text));
+    if (r.ok) {
+      afterReload(r.reply.reload);
+      if (r.reply.applied === false) notice = t("session.pluginsDialog.savedLater");
+      installed = installed.map((x) => (rowId(x) === rowId(p) ? { ...x, enabled } : x));
+      // `load()` drops the answer of an older list request.
+      return void load();
+    }
+    // `load()` drops the note if the save had arrived all the same (the connection dropped before the reply).
+    saves.note(key, { kind: "error", text, wanted: mayHaveSaved(r.error) ? enabled : undefined });
+    void load();
+  }
   const uninstall = (p: InstalledPlugin) => pend(p.id, "uninstalling", { type: "plugins.uninstall", cwd, ...eng, pluginId: p.id, scope: p.scope });
 
   async function update(p: InstalledPlugin) {
@@ -298,6 +329,12 @@
 
   /** An Engine with its own dialog removes only the rows of the scope its Uninstall writes (the project's plugin list). */
   const removable = (p: InstalledPlugin) => !config || (config.pluginRemoveScopes ?? ["project"]).some((x) => x === p.scope);
+  const view = $derived(
+    installed.map((p) => {
+      const enabled = saves.wanted.get(keyOf(p));
+      return enabled === undefined ? p : { ...p, enabled };
+    }),
+  );
   const shown = $derived(filterAvailable(available, search));
   // Install and update clone from git and can take minutes: the dialog says what it waits for and holds the other writes.
   const working = $derived(!!(installing || updating || typing));
@@ -379,9 +416,14 @@
     {/if}
     {#if installed.length > 0}
       <Section title={t("session.pluginsDialog.installed")}>
-        {#each installed as p (`${p.id}:${p.scope}`)}
+        {#each view as p (rowId(p))}
           {@const pend = pendingOf(p.id)}
-          <li class="flex min-h-11 items-start gap-3 rounded-md px-3 py-2 hover:bg-secondary/50" data-testid="plugin-installed">
+          {@const saving = saves.wanted.has(keyOf(p))}
+          {@const note = saves.notes.get(keyOf(p))}
+          <!-- A save names no scope: the other row of the same plugin waits for it. -->
+          {@const otherSaving = !saving && view.some((x) => x.id === p.id && saves.wanted.has(keyOf(x)))}
+          <li class="rounded-md hover:bg-secondary/50" data-testid="plugin-installed">
+            <div class="flex min-h-11 items-start gap-3 px-3 py-2">
             <div class="flex min-w-0 flex-1 flex-col gap-1">
               <div class="flex min-w-0 items-center gap-2 font-medium text-[13px]">
                 {#if !gaps.pluginStatus}<span aria-hidden="true" class={cn("size-2 shrink-0 rounded-full", p.enabled ? "bg-success" : "bg-faint/50")} data-testid="plugin-dot"></span>{/if}
@@ -404,14 +446,14 @@
             <div class="flex shrink-0 items-center gap-1">
               {#if pend}
                 <span role="status" class="text-muted-foreground text-xs" data-testid="plugin-pending">
-                  {PENDING_TEXT[pend]}
+                  {t("session.pluginsDialog.uninstalling")}
                 </span>
               {/if}
               {#if !gaps.pluginSwitch}
-                <Switch on={p.enabled} label={pend && pend !== "uninstalling" ? PENDING_TEXT[pend] : t("session.pluginsDialog.enable", { name: p.id })} held={working || !!pend} onToggle={(on) => void setEnabled(p.id, on)} />
+                <Switch on={p.enabled} label={t("session.pluginsDialog.enable", { name: p.id })} held={working || !!pend || otherSaving} {saving} onToggle={(on) => setEnabled(p, on)} />
               {/if}
               {#if p.updatable}
-                <IconButton label={updating === p.id ? t("session.pluginsDialog.updatingShort") : t("session.pluginsDialog.update")} title={updating === p.id ? t("session.pluginsDialog.updatingShort") : t("session.pluginsDialog.updateTitle")} disabled={working} onClick={() => void update(p)}>
+                <IconButton label={updating === p.id ? t("session.pluginsDialog.updatingShort") : t("session.pluginsDialog.update")} title={updating === p.id ? t("session.pluginsDialog.updatingShort") : t("session.pluginsDialog.updateTitle")} disabled={working || saving || otherSaving} onClick={() => void update(p)}>
                   <RefreshCwIcon class={cn(updating === p.id && "motion-safe:animate-spin")} />
                 </IconButton>
               {/if}
@@ -419,13 +461,15 @@
                 <IconButton
                   label={pend === "uninstalling" ? t("session.pluginsDialog.uninstalling") : t("session.pluginsDialog.uninstallLabel", { name: p.id })}
                   title={pend === "uninstalling" ? t("session.pluginsDialog.uninstalling") : t("session.pluginsDialog.uninstall")}
-                  disabled={working || !!pend}
+                  disabled={working || !!pend || saving || otherSaving}
                   onClick={() => (config && p.scope === "user" ? (confirmUninstall = p) : void uninstall(p))}
                 >
                   <Trash2Icon />
                 </IconButton>
               {/if}
             </div>
+            </div>
+            {#if note}<RowNoteLine {note} />{/if}
           </li>
         {/each}
       </Section>

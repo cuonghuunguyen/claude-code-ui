@@ -58,10 +58,17 @@ export function actionsFor(s: McpServerInfo, waiting = false, caps?: ConfigCapab
       return waiting ? [] : [...auth, "reconnect", "disable"];
     case "disabled":
       return ["enable"];
+    // Connecting can take long: the server can be switched off meanwhile.
+    case "pending":
+      return waiting ? [] : ["disable"];
     default:
       return [];
   }
 }
+
+/** The row as its switch says: off = Disabled; on changes only a disabled row, whose connection is not known yet. */
+export const switched = (s: McpServerInfo, on: boolean): McpServerInfo =>
+  !on ? { ...s, status: "disabled", error: undefined, tools: undefined } : s.status === "disabled" ? { ...s, status: "pending", error: undefined } : s;
 
 /** Remove only for servers saved in a scope `claude mcp remove` writes (not claude.ai, managed, enterprise, plugin or dynamic ones). */
 export const canRemove = (s: McpServerInfo, caps?: ConfigCapabilities): s is McpServerInfo & { scope: ConfigScope } =>
