@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
 import { clearDrafts } from "@web/drafts.ts";
-import { emit, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, setStatus, settle, tabIds } from "./app-test-utils.svelte.ts";
+import { emit, reconnect, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, setStatus, settle, tabIds } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
@@ -95,6 +95,18 @@ describe("connect and open", () => {
     await settle();
     expect(q(`[data-tab-id="${ID}"]`)).toBeNull();
     expect(page.el.textContent).not.toContain("no longer exists");
+  });
+
+  it("the unsent text of a session the daemon no longer knows moves to the new-session box", { tags: ["regression"] }, async () => {
+    await mountPage();
+    await typeInto(promptBox(), "keep me");
+    replies["session.subscribe"] = () => Promise.reject(Object.assign(new Error("no session"), { code: "unknown_session" }));
+    replies["session.list"] = { sessions: [], projects: ["/p/demo"] };
+    reconnect();
+    await settle();
+    expect(q(`[data-tab-id="${ID}"]`)).toBeNull();
+    expect(page.el.textContent).toContain("no longer exists");
+    await vi.waitFor(() => expect(q<HTMLTextAreaElement>('[data-testid="new-session-tab"] textarea')?.value).toBe("keep me"));
   });
 
   it("the phone tab switcher is a popup that picks the tab", async () => {

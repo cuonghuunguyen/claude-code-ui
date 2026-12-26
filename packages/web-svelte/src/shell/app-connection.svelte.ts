@@ -1,6 +1,8 @@
 // Connection slice: the socket, the session list, the settings projection, the follows (App.tsx 359-410, 432-436, 448-449, 459, 536-569, 587-610, 625-645, 862-998, 1053-1071, 1146-1161, 1557, 1618-1740, 2091-2101, 2231-2242).
 import { ALL_CAPABILITIES, DEFAULT_ENGINE, LOCAL_SIDE, engineCapabilities, type ListResult, type ModelsResult, type SessionInfo, type SessionListItem, type SettingsResult, type SubscribeResult, type UpdateCheckResult, type FsReadResult, type FsMediaResult, type PlanUsage, type CodexAccountResult, type RecentProject, type Worktree, type Engine, type PermissionMode } from "@claude-ui/protocol";
-import { clearDrafts } from "@web/drafts.ts";
+import { clearDrafts, loadDraft, NEW_TAB_DRAFT, saveDraft } from "@web/drafts.ts";
+import { announceDraft, flushDrafts } from "@web/use-draft.ts";
+import { t } from "@/lib/runes/i18n.svelte";
 import { clearSaved } from "@web/editor-persist.ts";
 import { forgetArtifactSelection } from "@web/artifact-selection.ts";
 import { hashId, without } from "@web/app-shell.ts";
@@ -126,7 +128,15 @@ export function createConn(app: App): ConnSlice {
     refreshList: () => refreshList(),
     replied: (id, r) => followReplied(id, r),
     dropped: (id) => followDropped(id),
-    gone: (id) => forget(id),
+    gone: (id) => {
+      const shown = app.ws.store.get().active === id;
+      const cwd = app.ws.sessionOf(id)?.cwd;
+      const kept = rescueDraft(id);
+      forget(id);
+      if (!kept || !shown || app.popup) return;
+      app.send.newSession(cwd);
+      error = t("app.main.sessionGone");
+    },
     failed: (ids, message) => followFailed(ids, message),
     error: (message) => (error = message),
   });
@@ -236,6 +246,18 @@ export function createConn(app: App): ConnSlice {
   function followDropped(id: string) {
     infos = without(infos, id);
     if (failedTabs.has(id)) failedTabs = new Set([...failedTabs].filter((x) => x !== id));
+  }
+
+  /** The unsent text of a session the daemon no longer has (a restart drops one without a turn) goes to the new-session box. */
+  function rescueDraft(id: string): boolean {
+    flushDrafts();
+    const text = loadDraft(id);
+    if (!text) return false;
+    const other = loadDraft(NEW_TAB_DRAFT);
+    saveDraft(NEW_TAB_DRAFT, other && other !== text ? `${other}\n\n${text}` : text);
+    saveDraft(id, "");
+    announceDraft(NEW_TAB_DRAFT);
+    return true;
   }
 
   /** `deleted`: removed on purpose (this or another tab), so no "no longer exists" error. */
