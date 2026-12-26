@@ -1,5 +1,6 @@
 // The Plugins dialog of a Codex session (docs/spec.md "Config dialogs: plugins"). A plugin can bring MCP servers, hooks and other programs: nothing is installed or updated
 // before a click. `plugin/list` is not harmless: it also copies the changed plugins of local marketplace folders into Codex (measured), so opening the dialog asks `plugin/installed`.
+import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, resolve } from "node:path";
@@ -22,8 +23,8 @@ export const CODEX_PLUGIN_CONFIG = {
   gaps: { pluginUpdate: NO_UPDATE, pluginRemoveScope: "It is turned on in a configuration file that claude-ui does not change, for example in .codex/config.toml of the project." },
 } satisfies Partial<ConfigCapabilities>;
 
-/** The longest a clone or a download may take; the process that does it is then killed. */
-const SLOW_MS = 5 * 60_000;
+/** The longest a clone or a download may take; the process that does it is then killed. An object so that a test can shorten it. */
+export const codexPluginLimits = { slowMs: 5 * 60_000 };
 const SOURCE_MAX = 2000;
 const WRITTEN: PluginWriteResult = { reload: { reloaded: 0, failed: [], errorCount: 0 } };
 
@@ -44,6 +45,12 @@ export function placeOf(source: unknown): string {
   // `git@host:path`, `owner/repo`. Another form is not shown: its parts are not known.
   return /^(?:[\w.-]+@)?[\w.-]+(?::[\w./~-]+|\/[\w./-]+)$/.test(source) ? source : "an address that is not shown";
 }
+
+/** Only what can be seen: no control characters except line breaks, no direction overrides, no characters without width. */
+const visible = (text: string) => text.replace(/\r\n?|[\p{Zl}\p{Zp}]/gu, "\n").replaceAll("\t", " ").replace(/[^\P{Cc}\n]|\p{Cf}/gu, "");
+/** Longer ones lose their middle: the user must be able to read the row. */
+const SHOWN_MAX = 200;
+const cut = (text: string) => (text.length > SHOWN_MAX ? `${text.slice(0, SHOWN_MAX - 60)}…${text.slice(-59)}` : text);
 
 const real = (path: string) => {
   try {
@@ -72,7 +79,14 @@ export type CodexPluginsDeps = {
 };
 
 export function createCodexPlugins({ server, call, configured, write, changed, hide, firstLine }: CodexPluginsDeps): EngineConfig["plugins"] {
-  const clean = (text: unknown) => firstLine(server.redact.text(String(text)));
+  const clean = (text: unknown) => firstLine(server.redact.text(visible(String(text))));
+  /** A path or address of a marketplace on one line. */
+  const shown = (text: unknown) => cut(server.redact.text(visible(String(text)).replace(/\n+/g, " ")));
+  /** A part of a source, for example its ref. In quotes when it could pass for more than one part. */
+  const part = (text: unknown) => {
+    const s = shown(text);
+    return /^[\w./@+~^:-]*$/.test(s) ? s : `"${s.replaceAll('"', "'")}"`;
+  };
 
   const userHome = () => server.env().HOME || homedir();
   /** Codex keeps the clone of a Git marketplace in `.tmp/marketplaces/<name>` of it. */
@@ -83,39 +97,43 @@ export function createCodexPlugins({ server, call, configured, write, changed, h
   function marketOf(name: string, path: string | null | undefined, now: Configured): Market {
     const c = Object.hasOwn(now.marketplaces, name) ? now.marketplaces[name]! : undefined;
     const mine = !!c && !!path && isIn(c.source_type === "git" ? join(home(), ".tmp", "marketplaces", name) : String(c.source), path);
-    if (mine) return { configured: c, place: [placeOf(c.source), c.ref && `(${c.ref})`].filter(Boolean).join(" ") };
-    return { place: path ?? "the online catalogue of Codex" };
+    if (mine) return { configured: c, place: [shown(placeOf(c.source)), c.ref && `(${part(c.ref)})`].filter(Boolean).join(" ") };
+    return { place: path ? shown(path) : "the online catalogue of Codex" };
   }
 
   /** Where the files of a plugin come from. */
   function sourceOf(s: Json | undefined, path: string, market: Market): Pick<AvailablePlugin, "sourceUrl" | "source"> {
     const at = (url: unknown, ...rest: unknown[]) => {
       const place = placeOf(url);
-      const more = rest.filter(Boolean).join(", ");
-      return isHttp(place) ? { sourceUrl: place, ...(more && { source: more }) } : { source: [place, more].filter(Boolean).join(", ") };
+      const text = shown(place);
+      const more = rest.filter(Boolean).map(part).join(", ");
+      // A cut address would lead elsewhere: no link.
+      return isHttp(place) && text === place ? { sourceUrl: place, ...(more && { source: more }) } : { source: [text, more].filter(Boolean).join(", ") };
     };
-    if (s?.type === "git") return at(s.url, s.path, s.refName ?? s.sha);
-    if (s?.type === "npm") return { source: ["npm:", s.package, s.version, s.registry && `(${placeOf(s.registry)})`].filter(Boolean).join(" ") };
+    if (s?.type === "git") return at(s.url, s.path, s.refName, s.sha);
+    if (s?.type === "npm") return { source: ["npm:", part(s.package), s.version && part(s.version), s.registry && `(${shown(placeOf(s.registry))})`].filter(Boolean).join(" ") };
     if (s?.type !== "local") return { source: "unknown" };
     // A clone in the folder of Codex says nothing: its address does.
     const root = path.replace(/[\\/](?:\.agents[\\/]plugins|\.claude-plugin)[\\/][^\\/]+$/, "");
     if (market.configured?.source_type === "git" && isIn(root, s.path)) return at(market.configured.source, relative(real(root), real(s.path)), market.configured.ref);
-    return { source: String(s.path) };
+    return { source: shown(s.path) };
   }
 
   function offer(p: Json, name: string, path: string, market: Market): AvailablePlugin {
-    const source = sourceOf(p.source, path, market);
+    const s = p.source ?? {};
+    // All of it, because the row leaves out credentials and the middle of long texts.
+    const all = [s.type, s.url, s.path, s.refName, s.sha, s.package, s.version, s.registry, market.configured?.source, market.configured?.ref].map((v) => v ?? null);
     const about = p.interface?.shortDescription ?? p.interface?.longDescription;
     return {
       pluginId: p.id,
-      name: p.name,
+      name: cut(p.name),
       ...(about && { description: clean(about) }),
       marketplaceName: name,
       official: false,
       installCount: 0,
-      ...source,
+      ...sourceOf(p.source, path, market),
       marketplaceSource: market.place,
-      handle: JSON.stringify([path, market.place, source.sourceUrl ?? "", source.source ?? ""]),
+      handle: JSON.stringify([path, createHash("sha256").update(JSON.stringify(all)).digest("hex")]),
     };
   }
 
@@ -139,9 +157,11 @@ export function createCodexPlugins({ server, call, configured, write, changed, h
     // Only what is on this computer: the online catalogue needs an account and the network.
     const all = available ? await call("plugin/list", { cwds: [cwd], marketplaceKinds: ["local"] }) : undefined;
     const markets = (all?.marketplaces ?? here.markets) as Json[];
+    const files = new Set<string>();
     for (const m of markets) {
-      if (!m.path || marketOf(m.name, m.path, now).configured || marketplaces.some((x) => x.path === m.path)) continue;
-      marketplaces.push({ name: m.name, source: "file", path: m.path, official: false, removeGap: FOUND, updatable: false });
+      if (!m.path || marketOf(m.name, m.path, now).configured || files.has(m.path)) continue;
+      files.add(m.path);
+      marketplaces.push({ name: m.name, source: "file", path: shown(m.path), official: false, removeGap: FOUND, updatable: false });
     }
     // Codex sends them in another order each time.
     marketplaces.sort((a, b) => a.name.localeCompare(b.name));
@@ -160,25 +180,37 @@ export function createCodexPlugins({ server, call, configured, write, changed, h
       const market = marketOf(m.name, m.path, now);
       for (const p of m.plugins ?? []) if (m.path && !known.has(p.id) && !offers.has(p.id) && p.installPolicy !== "NOT_AVAILABLE" && p.availability !== "DISABLED_BY_ADMIN") offers.set(p.id, offer(p, m.name, m.path, market));
     }
-    const errors = ((all?.marketplaceLoadErrors ?? here.errors) as Json[]).map((e) => ({ path: String(e.marketplacePath), message: clean(e.message) }));
+    const errors = ((all?.marketplaceLoadErrors ?? here.errors) as Json[]).map((e) => ({ path: shown(e.marketplacePath), message: clean(e.message) }));
     return { installed, available: [...offers.values()].sort((a, b) => a.pluginId.localeCompare(b.pluginId)), marketplaces, ...(errors.length && { errors }) };
   }
-  const marketOfConfig = (m: Json) => (m.source_type === "git" ? { source: "git", url: placeOf(m.source) } : { source: "directory", path: placeOf(m.source) });
+  const marketOfConfig = (m: Json) => (m.source_type === "git" ? { source: "git", url: shown(placeOf(m.source)) } : { source: "directory", path: shown(placeOf(m.source)) });
 
   /** What Git or npm says is the reason, not the command that Codex names first. */
   function said(err: unknown, urls: unknown[]): unknown {
     if (!(err instanceof CodexError || err instanceof EngineError)) return err;
     const own = urls.flatMap((url) => secretsOf({ url }).own);
-    const text = hide(server.redact.text(err.message), { own });
+    const text = visible(hide(server.redact.text(err.message), { own }));
     return fail(err.code, firstLine(/^(?:fatal|error|npm error): ?.+$/im.exec(text)?.[0] ?? text));
+  }
+  const BUSY = "Codex still works on another plugin or marketplace. Try again when that is done.";
+  /** The marketplaces of the requests that run: one removed meanwhile would leave its plugin installed. */
+  const held = new Set<string>();
+  async function hold<T>(name: string, run: () => Promise<T>): Promise<T> {
+    if (held.has(name)) throw fail("config_busy", BUSY);
+    held.add(name);
+    try {
+      return await run();
+    } finally {
+      held.delete(name);
+    }
   }
   let busy = false;
   /** A request that waits for the network: not in the process of the sessions. */
   async function slow<T = Json>(method: string, params: object, urls: unknown[]): Promise<T> {
-    if (busy) throw fail("config_busy", "Codex still works on another plugin or marketplace. Try again when that is done.");
+    if (busy) throw fail("config_busy", BUSY);
     busy = true;
     try {
-      return await server.alone<T>(method, params, SLOW_MS);
+      return await server.alone<T>(method, params, codexPluginLimits.slowMs);
     } catch (err) {
       throw said(err, urls);
     } finally {
@@ -212,7 +244,7 @@ export function createCodexPlugins({ server, call, configured, write, changed, h
     if (p?.id !== id) throw fail("not_found", `Codex has no plugin ${id}.`);
     // The user agreed to the source on the page.
     if (offer(p, marketplaceOf(id), path, marketOf(marketplaceOf(id), path, now)).handle !== handle) throw fail("config_changed", `The source of ${id} changed since you saw it. Look at it again before you install it.`);
-    const r = await change(() => (p.source?.type === "local" ? call("plugin/install", target, SLOW_MS) : slow("plugin/install", target, [p.source?.url, p.source?.registry])));
+    const r = await change(() => (p.source?.type === "local" ? call("plugin/install", target, codexPluginLimits.slowMs) : slow("plugin/install", target, [p.source?.url, p.source?.registry])));
     return { ...WRITTEN, ...(r?.appsNeedingAuth?.length && { notice: "Installed. Some apps of this plugin need a sign-in in Codex." }) };
   }
 
@@ -250,7 +282,7 @@ export function createCodexPlugins({ server, call, configured, write, changed, h
     const source = !isFolder(s) ? s : /^~/.test(s) ? join(userHome(), s.slice(1)) : resolve(cwd, s);
     const drop = secretsOf({ url: source }).everywhere.map((v) => server.redact.add(v));
     try {
-      const r = await change(() => (isFolder(s) ? call("marketplace/add", { source }, SLOW_MS).catch((err) => Promise.reject(said(err, []))) : slow("marketplace/add", { source }, [source])));
+      const r = await change(() => (isFolder(s) ? call("marketplace/add", { source }, codexPluginLimits.slowMs).catch((err) => Promise.reject(said(err, []))) : slow("marketplace/add", { source }, [source])));
       return r?.alreadyAdded ? { notice: `${r.marketplaceName} was added before.` } : {};
     } finally {
       for (const d of drop) d();
@@ -266,13 +298,16 @@ export function createCodexPlugins({ server, call, configured, write, changed, h
     const now = await configured(cwd);
     entryOf(now, name);
     const { byId } = now.pluginsOff ? { byId: new Map<string, { market: Json }>() } : await installedNow(cwd);
-    // Codex keeps running a plugin whose marketplace is gone, and no longer lists it: the plugins go first. Not those of another marketplace of this name.
-    const own = Object.keys(now.ownPlugins).filter((id) => marketplaceOf(id) === name && (!byId.has(id) || marketOf(name, byId.get(id)!.market.path, now).configured));
+    // Codex keeps running a plugin whose marketplace is gone, and no longer lists it: the plugins go first. Only those that Codex lists for this marketplace: one that it does not list
+    // can be of a marketplace of the same name in another project. It stays in the list, where the user can uninstall it.
+    const named = Object.keys(now.ownPlugins).filter((id) => marketplaceOf(id) === name);
+    const own = named.filter((id) => byId.has(id) && marketOf(name, byId.get(id)!.market.path, now).configured);
+    const kept = named.filter((id) => !own.includes(id));
     await change(async () => {
       for (const pluginId of own) await call("plugin/uninstall", { pluginId });
       await call("marketplace/remove", { marketplaceName: name });
     });
-    return WRITTEN;
+    return { ...WRITTEN, ...(kept.length && { notice: `${name} was removed. Still installed: ${kept.join(", ")}. Codex does not list them for this marketplace, so they may be of another one with this name. You can uninstall them in the Plugins tab.` }) };
   }
 
   async function updateMarketplace(cwd: string, name: string): Promise<MarketplaceWriteResult> {
@@ -298,7 +333,7 @@ export function createCodexPlugins({ server, call, configured, write, changed, h
       case "marketplace.list":
         return { marketplaces: (await list(cwd, false)).marketplaces };
       case "plugins.install":
-        return install(cwd, msg.pluginId, msg.scope, msg.handle);
+        return hold(marketplaceOf(msg.pluginId), () => install(cwd, msg.pluginId, msg.scope, msg.handle));
       case "plugins.uninstall":
         return uninstall(cwd, msg.pluginId, msg.scope);
       case "plugins.setEnabled":
@@ -306,9 +341,9 @@ export function createCodexPlugins({ server, call, configured, write, changed, h
       case "marketplace.add":
         return addMarketplace(cwd, msg.source);
       case "marketplace.remove":
-        return removeMarketplace(cwd, msg.name);
+        return hold(msg.name, () => removeMarketplace(cwd, msg.name));
       case "marketplace.update":
-        return updateMarketplace(cwd, msg.name);
+        return hold(msg.name, () => updateMarketplace(cwd, msg.name));
       default:
         throw fail("config_unsupported", NO_UPDATE);
     }

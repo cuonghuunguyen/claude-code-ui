@@ -3,8 +3,9 @@
 // {configured: {name: {source_type, source, ref}}, plugins: {id: {enabled}} (the user file), project: {id: {enabled}} (the file of the project), off: true (`features.plugins = false`),
 // disk: [{name, path, own: true (found without the configuration), plugins: [{name, source, about, policy, availability}]}], errors: [{marketplacePath, message}], installed: [id],
 // addable: {source: name}, refuse: {method: error}, apps: true (an install names an app), upgrade: {name: error or "same"} (upgradeOnce: true: only the next one), cli: [state changes right before a write], copied: how often
-// `plugin/list` took over the changed plugins of local folders}. A source with "slow" is never answered.
-import { readFileSync, writeFileSync } from "node:fs";
+// `plugin/list` took over the changed plugins of local folders}. A source with "slow" is never answered: a child process runs like the Git of the real one ({child: pid} in the log), and the server does not end before it.
+import { spawn } from "node:child_process";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
 export function createPlugins({ env, send }) {
   const file = env.FAKE_CODEX_PLUGINS;
@@ -12,6 +13,12 @@ export function createPlugins({ env, send }) {
   const save = (s) => file && writeFileSync(file, JSON.stringify(s));
   const written = (s) => save({ ...s, version: s.version + 1 });
 
+  const hang = () => {
+    const { pid } = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    process.stdin.removeAllListeners("end");
+    if (env.FAKE_CODEX_LOG) appendFileSync(env.FAKE_CODEX_LOG, `${JSON.stringify({ child: pid })}\n`);
+    return true;
+  };
   const summary = (s, m, p) => {
     const id = `${p.name}@${m.name}`;
     const installed = s.installed.includes(id);
@@ -46,7 +53,7 @@ export function createPlugins({ env, send }) {
           if (!p) return fail(`plugin \`${params.pluginName}\` was not found in marketplace \`${m?.name}\``);
           const row = summary(s, m, p);
           if (method === "plugin/read") return reply({ plugin: { marketplaceName: m.name, marketplacePath: m.path, summary: row, description: null, skills: [], hooks: [], apps: [], mcpServers: [] } });
-          if (/slow/.test(JSON.stringify(row.source))) return true;
+          if (/slow/.test(JSON.stringify(row.source))) return hang();
           written({ ...s, installed: [...s.installed, row.id], plugins: { ...s.plugins, [row.id]: { enabled: true } } });
           return reply({ authPolicy: "ON_INSTALL", appsNeedingAuth: s.apps ? [{ id: "mail", name: "Mail" }] : [] });
         }
@@ -57,7 +64,7 @@ export function createPlugins({ env, send }) {
           return reply({});
         }
         case "marketplace/add": {
-          if (/slow/.test(params.source)) return true;
+          if (/slow/.test(params.source)) return hang();
           const name = s.addable[params.source];
           if (!name) return fail("invalid marketplace source format; expected owner/repo, a git URL, or a local marketplace path");
           const alreadyAdded = !!s.configured[name];

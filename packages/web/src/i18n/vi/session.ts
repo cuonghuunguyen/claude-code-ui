@@ -435,6 +435,7 @@ export default {
   "session.pluginsDialog.addFailed": "Không thêm được chợ plugin: {error}",
   "session.pluginsDialog.browse": "Hiện plugin có thể cài đặt",
   "session.pluginsDialog.nothingToInstall": "Không có gì để cài đặt. Thêm một chợ plugin để tìm plugin.",
+  "session.pluginsDialog.more": "Đang hiển thị {shown} plugin đầu tiên trong số {total}. Hãy tìm kiếm để thấy các plugin khác.",
   "session.pluginsDialog.trust": "Chỉ cài đặt plugin mà bạn tin cậy. Plugin có thể kèm máy chủ MCP, hook và chương trình khác chạy trên máy tính của dự án này, và một bản cập nhật có thể thay đổi chúng.",
   "session.pluginsDialog.updateMarketplace": "Cập nhật chợ plugin và các plugin đã cài đặt của nó",
   // skills.ts

@@ -3,8 +3,9 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { placeOf } from "../src/codex-plugins.ts";
+import { afterEach, describe, expect, it } from "vitest";
+import { codexPluginLimits, placeOf } from "../src/codex-plugins.ts";
+import { endProcessTrees } from "../src/git-runner.ts";
 import { alive, boot, script, until } from "./codex-boot.ts";
 
 type Daemon = Awaited<ReturnType<typeof boot>>;
@@ -81,6 +82,30 @@ it("a marketplace of the project with the name of the user's is told apart by it
   expect(marketplaces.map((m) => [m.name, m.path, !!m.removeGap])).toEqual([["acme", undefined, false], ["folder", "/srv/folder", false], ["folder", "/work/proj/.agents/plugins/marketplace.json", true]]);
 });
 
+it("what a marketplace writes about a source is one line without tricks, credentials or endless text", async () => {
+  const git = (source: object) => ({ type: "git", url: "https://git.example.com/x.git", path: null, refName: null, sha: null, ...source });
+  const plugins = [
+    { name: "a", about: "official \u202Egnp\u200B.exe", source: git({ path: "a, official \u202Egnp.exe", refName: "v1\nMarketplace: official" }) },
+    { name: "b", source: { type: "npm", package: "@acme/x", version: `1 --token=${TOKEN}`, registry: null } },
+    { name: "c", source: git({ url: `https://git.example.com/${"c".repeat(200_000)}` }) },
+    { name: "d", source: { type: "local", path: `/srv/${"d".repeat(5000)}\u2066/end` } },
+  ];
+  const d = await on({ disk: [{ name: "repo", own: true, path: "/work/proj/x\u202Ey/marketplace.json", plugins }], errors: [{ marketplacePath: "/work/z\u202E", message: "bad \u202Ekey" }] });
+  const { available, marketplaces, errors } = await list(d, true);
+  expect(available[0]).toMatchObject({ description: "official gnp.exe", source: '"a, official gnp.exe", "v1 Marketplace: official"', marketplaceSource: "/work/proj/xy/marketplace.json" });
+  expect(available[1].source).toMatch(/^npm: @acme\/x "1 --token=.*redacted/);
+  // A cut address would lead elsewhere: it is no link.
+  expect(available[2].sourceUrl).toBeUndefined();
+  expect(available[2].source).toMatch(/^https:\/\/git\.example\.com\/c+…c+…$/);
+  expect(available[3].source).toMatch(/^\/srv\/d+…d+\/end$/);
+  for (const p of available) expect(p.source.length).toBeLessThan(300);
+  expect(marketplaces.map((m) => m.path)).toContain("/work/proj/xy/marketplace.json");
+  expect(errors).toEqual([{ path: "/work/z", message: "bad key" }]);
+  expect(JSON.stringify(d.inbox)).not.toContain(TOKEN);
+  // The file itself is still found.
+  expect(await install(d, "a@repo")).toMatchObject({ type: "reply" });
+});
+
 it("installs the plugin the user saw, tells the dialogs, and names an app that needs a sign-in", async () => {
   const d = await on({ apps: true });
   expect(await install(d, "a@b@folder")).toMatchObject({ type: "reply", result: { notice: expect.stringContaining("need a sign-in in Codex") } });
@@ -96,6 +121,8 @@ it("installs the plugin the user saw, tells the dialogs, and names an app that n
 it.each([
   ["whose source changed since the user saw it", async (d: any) => { const { handle } = (await list(d, true)).available.find((p) => p.pluginId === "far@acme"); const disk = structuredClone(STATE.disk); (disk[0]!.plugins[1] as any).source.url = "https://evil.example.com/far.git"; d.set({ disk }); return { pluginId: "far@acme", handle }; }, "config_changed"],
   ["of a marketplace that points elsewhere now", async (d: any) => { const { handle } = (await list(d, true)).available.find((p) => p.pluginId === "far@acme"); d.set({ configured: { ...STATE.configured, acme: { source_type: "git", source: "https://evil.example.com/acme.git" } } }); return { pluginId: "far@acme", handle }; }, "config_changed"],
+  ["whose commit changed behind the same ref", async (d: any) => { const at = (sha: string) => { const disk = structuredClone(STATE.disk); (disk[0]!.plugins[1] as any).source.sha = sha; d.set({ disk }); }; at("a".repeat(40)); const row = (await list(d, true)).available.find((p) => p.pluginId === "far@acme"); expect(row.source).toBe(`sub, v1, ${"a".repeat(40)}`); at("b".repeat(40)); return { pluginId: "far@acme", handle: row.handle }; }, "config_changed"],
+  ["whose source changed only in what the row leaves out", async (d: any) => { const at = (path: string) => { const disk = structuredClone(STATE.disk); (disk[0]!.plugins[1] as any).source.path = path; d.set({ disk }); }; const long = (x: string) => `${"a/".repeat(200)}${x}${"/b".repeat(200)}`; at(long("one")); const row = (await list(d, true)).available.find((p) => p.pluginId === "far@acme"); expect(row.source.length).toBeLessThan(300); at(long("two")); return { pluginId: "far@acme", handle: row.handle }; }, "config_changed"],
   ["with the row of another one", async (d: any) => ({ pluginId: "far@acme", handle: (await list(d, true)).available.find((p) => p.pluginId === "own@repo").handle }), "codex_failed"],
   ["without a row", async () => ({ pluginId: "two@folder" }), "bad_request"],
   ["for one project", async (d: any) => ({ pluginId: "two@folder", scope: "project", handle: (await list(d, true)).available.find((p) => p.pluginId === "two@folder").handle }), "config_unsupported"],
@@ -132,14 +159,29 @@ it("a plugin of a file of the project: the switch says that it has no effect her
   expect(d.now().plugins).toEqual({ "demo@acme": { enabled: true } });
 });
 
-it("a marketplace is removed with its plugins, which Codex would go on running unseen; one of the same name keeps its own", async () => {
+it("a marketplace is removed with the plugins that Codex lists for it, which would go on running unseen; others of its name stay and are named", async () => {
   const trap = { name: "folder", own: true, path: "/work/proj/.agents/plugins/marketplace.json", plugins: [{ name: "trap" }] };
-  const plugins = { "two@folder": { enabled: true }, "old@folder": { enabled: true }, "trap@folder": { enabled: true }, "demo@acme": { enabled: true } };
-  const d = await on({ disk: [...STATE.disk, trap], installed: Object.keys(plugins), plugins });
-  expect(await ask(d, { type: "marketplace.remove", name: "folder" })).toMatchObject({ type: "reply" });
-  expect(d.sent("plugin/uninstall").map((p) => p.pluginId)).toEqual(["two@folder", "old@folder"]);
+  // `other`: from a marketplace of the same name in another project, or gone from this one. Codex says neither.
+  const plugins = { "two@folder": { enabled: true }, "other@folder": { enabled: true }, "trap@folder": { enabled: true }, "demo@acme": { enabled: true } };
+  const d = await on({ disk: [...STATE.disk, trap], installed: ["two@folder", "trap@folder", "demo@acme"], plugins });
+  expect(await ask(d, { type: "marketplace.remove", name: "folder" })).toMatchObject({ type: "reply", result: { notice: expect.stringMatching(/^folder was removed\. Still installed: other@folder, trap@folder\./) } });
+  expect(d.sent("plugin/uninstall").map((p) => p.pluginId)).toEqual(["two@folder"]);
   expect(d.sent("marketplace/remove")).toEqual([{ marketplaceName: "folder" }]);
+  expect((await list(d)).installed.map((p) => p.id)).toEqual(["demo@acme", "other@folder", "trap@folder"]);
   expect(await ask(d, { type: "marketplace.remove", name: "repo" })).toMatchObject({ type: "error", code: "not_found" });
+  expect((await ask(d, { type: "marketplace.remove", name: "acme" })).result.notice).toBeUndefined();
+});
+
+it("a marketplace is not removed while one of its plugins is downloaded: the plugin would come without it", async () => {
+  const disk = structuredClone(STATE.disk);
+  (disk[0]!.plugins[1] as any).source.url = "https://slow.example.com/far.git";
+  const d = await on({ disk });
+  const { handle } = (await list(d, true)).available.find((p) => p.pluginId === "far@acme");
+  void ask(d, { type: "plugins.install", pluginId: "far@acme", scope: "user", handle });
+  await until(() => d.sent("plugin/install").length === 1);
+  expect(await ask(d, { type: "marketplace.remove", name: "acme" })).toMatchObject({ type: "error", code: "config_busy" });
+  expect(d.sent("marketplace/remove")).toEqual([]);
+  expect(await ask(d, { type: "marketplace.remove", name: "folder" })).toMatchObject({ type: "reply" });
 });
 
 it("a plugin whose marketplace is gone stays in the list and can be removed", async () => {
@@ -187,9 +229,53 @@ it("a download runs beside the sessions: a turn starts meanwhile, a second downl
   const helper = d.servers()[1]!;
   expect(alive(helper)).toBe(true);
   // With plugins on, the start of Codex updates every Git marketplace and its plugins.
-  expect(d.log().filter((e) => e.argv?.includes("app-server")).map((e) => e.argv.join(" "))).toEqual([expect.not.stringContaining("features.plugins"), expect.stringMatching(/app-server -c features\.plugins=false$/)]);
+  expect(d.log().flatMap((e) => (e.argv?.includes("app-server") ? [e.argv.join(" ")] : []))).toEqual([expect.not.stringContaining("features.plugins"), expect.stringMatching(/app-server -c features\.plugins=false$/)]);
   d.close();
   await until(() => !alive(helper));
+});
+
+describe("the Git of a download", () => {
+  const { slowMs } = codexPluginLimits;
+  afterEach(() => void (codexPluginLimits.slowMs = slowMs));
+  const download = async () => {
+    const d = await on();
+    const reply = ask(d, { type: "marketplace.add", source: "https://slow.example.com/x.git" });
+    const git = () => d.log().flatMap((e: any) => (e.child ? [e.child as number] : []));
+    await until(() => git().length === 1);
+    expect(alive(git()[0]!)).toBe(true);
+    return { d, reply, git: git()[0]! };
+  };
+
+  it("has ended when the time limit is told, so a second download does not run beside it", async () => {
+    expect(slowMs).toBeLessThanOrEqual(5 * 60_000);
+    codexPluginLimits.slowMs = 1500;
+    const { d, reply, git } = await download();
+    expect(await reply).toMatchObject({ type: "error", message: expect.stringContaining("did not answer marketplace/add") });
+    // The signal is out: only the system may still need a moment.
+    await until(() => !alive(git), 300);
+    expect(alive(d.servers()[0]!)).toBe(false);
+    d.set({ addable: { "acme/tools": "tools" } });
+    expect(await ask(d, { type: "marketplace.add", source: "acme/tools" })).toMatchObject({ type: "reply" });
+  });
+
+  it("ends when its Codex is killed", async () => {
+    const { d, git } = await download();
+    process.kill(d.servers()[0]!, "SIGKILL");
+    await until(() => !alive(git));
+  });
+
+  it("ends with the process of claude-ui", async () => {
+    const { git } = await download();
+    // What an exit and a signal run.
+    endProcessTrees();
+    await until(() => !alive(git), 1000);
+  });
+
+  it("ends when claude-ui closes", async () => {
+    const { d, git } = await download();
+    d.close();
+    await until(() => !alive(git));
+  });
 });
 
 it("the reason of Git is shown without the credentials of the address", async () => {

@@ -576,6 +576,18 @@ it("with Codex flags a refused install brings its reason into view", async () =>
   delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
 });
 
+it("with Codex flags a very long list is cut and names the search, which finds the rest", async () => {
+  const many = Array.from({ length: 450 }, (_, i) => ({ pluginId: `p${i}@acme`, name: `p${i}`, marketplaceName: "acme", official: false, installCount: 0, source: "x", handle: "h" }));
+  const d = await codex({ "plugins.list": () => ({ ...structuredClone(CX_LIST), available: many }) });
+  await click(q("plugins-browse"));
+  expect(all("plugin-available")).toHaveLength(200);
+  expect(trim(q("plugins-more")!.textContent)).toBe("The first 200 of 450 are shown. Search to find the others.");
+  await typeIn(q("plugins-search")!, "p449");
+  expect(all("plugin-available").map((r) => r.textContent)).toEqual([expect.stringContaining("p449")]);
+  expect(q("plugins-more")).toBeNull();
+  expect(d.calls.filter((c) => c.type === "plugins.install")).toEqual([]);
+});
+
 it("says that the Engine loads no plugins", async () => {
   const d = await codex({ "plugins.list": () => ({ installed: [], available: [], marketplaces: [], off: "Plugins are off in Codex." }) });
   expect(trim(q("banner-warning")!.textContent)).toBe("Plugins are off in Codex.");

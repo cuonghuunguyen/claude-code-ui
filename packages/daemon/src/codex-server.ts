@@ -349,6 +349,8 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     const how = (code: number | null, signal: string | null) => signal ?? `exit code ${code}`;
     child.on("close", (code, signal) => end(how(code, signal)));
     child.on("exit", (code, signal) => {
+      // Its Git does not outlive it.
+      if (o.helper && child.pid) killProcessTree(child.pid);
       // At once: the next request starts a new process, also before `close`.
       if (proc === p) {
         proc = undefined;
@@ -372,6 +374,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
   function stop(p: Proc): Promise<void> {
     p.stopping = true;
     p.child.stdin?.end();
+    // The group, not only Codex: on Windows nothing finds the Git of a process that is gone.
     const term = setTimeout(() => (o.helper && p.child.pid ? killProcessTree(p.child.pid) : p.child.kill("SIGTERM")), KILL_AFTER_MS);
     const kill = setTimeout(() => p.child.kill("SIGKILL"), 2 * KILL_AFTER_MS);
     return p.ended.finally(() => (clearTimeout(term), clearTimeout(kill)));
@@ -440,6 +443,8 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
       try {
         return await own.request<T>(method, params, waitMs);
       } catch (err) {
+        // After a time limit its Git still runs: the next request must not start beside it.
+        await own.close();
         // That process knows none of the credentials of this one.
         throw err instanceof CodexError ? new CodexError(err.code, redact.text(err.message)) : err;
       } finally {

@@ -433,6 +433,7 @@ export default {
   "session.pluginsDialog.addFailed": "Failed to add marketplace: {error}",
   "session.pluginsDialog.browse": "Show plugins to install",
   "session.pluginsDialog.nothingToInstall": "Nothing to install. Add a marketplace to find plugins.",
+  "session.pluginsDialog.more": "The first {shown} of {total} are shown. Search to find the others.",
   "session.pluginsDialog.trust": "Install only plugins you trust. A plugin can bring MCP servers, hooks and other programs that run on the computer of this project, and an update can change them.",
   "session.pluginsDialog.updateMarketplace": "Update marketplace and its installed plugins",
   // skills.ts

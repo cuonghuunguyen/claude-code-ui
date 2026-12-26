@@ -104,6 +104,8 @@
   const typed = $derived(!!gaps.pluginCatalog);
   const scopes = $derived(config ? INSTALL_SCOPES.filter((s) => config.pluginRemoveScopes?.includes(s.scope)) : INSTALL_SCOPES);
   const marketKey = (m: MarketplaceInfo) => `${m.name}\0${m.path ?? ""}`;
+  /** Rows of the available list of an Engine with its own dialog: a marketplace can have thousands, and the search finds the others. */
+  const ROWS_MAX = 200;
 
   let sent = 0;
   /** Lists plugins and marketplaces (one CLI call each) and the MCP status for the chips; a newer answer wins. */
@@ -511,7 +513,7 @@
     {#if refreshing && !available.length && (browsing || !config?.pluginListUpdates)}{@render status(t("session.pluginsDialog.loadingAvailable"))}{/if}
     {#if shown.length > 0}
       <Section title={t("session.pluginsDialog.available")}>
-        {#each shown as p (p.pluginId)}
+        {#each config ? shown.slice(0, ROWS_MAX) : shown as p (p.pluginId)}
           <li class="flex min-h-11 flex-wrap items-start gap-3 rounded-md px-3 py-2 hover:bg-secondary/50" data-testid="plugin-available">
             <div class="flex min-w-0 flex-1 flex-col gap-1">
               <div class="flex flex-wrap items-baseline gap-x-2">
@@ -561,6 +563,7 @@
           </li>
         {/each}
       </Section>
+      {#if config && shown.length > ROWS_MAX}<p class="px-3 text-muted-foreground text-xs leading-4" data-testid="plugins-more">{t("session.pluginsDialog.more", { shown: ROWS_MAX, total: shown.length })}</p>{/if}
     {/if}
     {#if search && !shown.length}{@render status(t("session.pluginsDialog.noMatch"))}{/if}
     {#if browsing && !refreshing && !available.length}{@render status(t("session.pluginsDialog.nothingToInstall"))}{/if}
@@ -605,7 +608,7 @@
       {@render status(t("session.pluginsDialog.noMarketplaces"))}
     {:else}
       <ul class="flex flex-col gap-px">
-        {#each marketplaces as m (marketKey(m))}
+        {#each marketplaces as m, i (config ? i : marketKey(m))}
           {@const link = marketplaceLink(m)}
           <li class="flex min-h-11 flex-wrap items-center gap-3 rounded-md px-3 py-2 hover:bg-secondary/50" data-testid="marketplace-row">
             <div class="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -630,7 +633,7 @@
                   <RefreshCwIcon />
                 </IconButton>
               {/if}
-              {#if !m.removeGap}<IconButton label={removing === m.name ? t("session.pluginsDialog.removing") : t("session.pluginsDialog.removeMarketplace")} disabled={!!removing} onClick={() => (confirmRemove = m.name)}>
+              {#if !m.removeGap}<IconButton label={removing === m.name ? t("session.pluginsDialog.removing") : t("session.pluginsDialog.removeMarketplace")} disabled={!!removing || (!!config && (working || !!updatingMarketplace))} onClick={() => (confirmRemove = m.name)}>
                 <Trash2Icon />
               </IconButton>{/if}
             </div>
