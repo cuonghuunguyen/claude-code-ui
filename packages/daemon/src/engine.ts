@@ -79,7 +79,7 @@ export interface EngineSession {
   inlineOutput?(id: string): InlineTaskOutput | undefined;
   /** `inline_task_stop` (GH-1075): stops background run `id`; `ended`: it had ended already. Undefined when this session knows no such run. */
   inlineStop?(id: string): { status: string; ended?: true } | undefined;
-  /** The daemon `fork` tool's run (docs/spec.md "Fork runs"): a child of the running `fork` call, foreground, settles when the fork ended. Claude runs a fork run through its own Agent tool (`subagent_type: "fork"`); the daemon offers the `fork` tool to OpenCode sessions only (`fork-guidance.ts`), so Claude's throws. */
+  /** The daemon `fork` tool's run (docs/spec.md "Fork runs"): a child of the running `fork` call, foreground, settles when the fork ended. Claude runs a fork run through its own Agent tool (`subagent_type: "fork"`); the daemon offers the `fork` tool to OpenCode and Codex sessions only (`fork-guidance.ts`), so Claude's throws. */
   forkRun(spec: ForkSpec, hooks: InlineHooks): Promise<ForkResult>;
   stopSubagent(callId: string): Promise<boolean>;
   backgroundShell(toolUseId: string): Promise<boolean>;

@@ -57,7 +57,7 @@ npm run record-codex -w @claude-ui/daemon -- --work <dir> --out packages/daemon/
 - `--work` holds the `CODEX_HOME` and project folders and is emptied after the run. It must not be under `/tmp` or `$TMPDIR`: the `workspace-write` sandbox may write there.
 - A line is `{"from":"client"|"server","msg"}`, or `{"action":"restart"}` where the recorder stopped the server and started a new one on the same `CODEX_HOME`.
 - Ids (the version digit stays), times, process ids and paths are fixed values. A second recording differs only in the order of messages that race. The run fails when a machine path or name is left.
-- Scenarios beyond the shared ones: `interrupt-shell` (the command outlives the interrupt), `subagent` and `subagent-bg` (multi-agent v2), `subagent-v1`, `code-mode` (tools called from JavaScript), `mcp`, `dynamic-tool`, `bash` (the user's own command), `auto-review` (Codex's reviewer; the mock denies a command that names `mock-deny`), `compact`, `fork`, `revert`, `resume`, `fail`.
+- Scenarios beyond the shared ones: `interrupt-shell` (the command outlives the interrupt), `subagent` and `subagent-bg` (multi-agent v2), `subagent-v1`, `code-mode` (tools called from JavaScript), `mcp`, `dynamic-tool`, `fork-call` (the daemon's `fork` tool), `bash` (the user's own command), `auto-review` (Codex's reviewer; the mock denies a command that names `mock-deny`), `compact`, `fork`, `revert`, `resume`, `fail`.
 
 The mock alone, for a check by hand with any Codex client:
 

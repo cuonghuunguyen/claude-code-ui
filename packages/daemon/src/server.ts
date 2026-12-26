@@ -1644,10 +1644,10 @@ export function createDaemon(opts: {
       }),
       ...createForkGroups(
         () => appSettings.get().fork.enabled,
-        async (id, spec, signal, input) => {
+        async (id, spec, signal, input, toolUseId) => {
           const s = sessions.get(id);
           if (!s) throw new ToolError("no such session");
-          return s.run.forkRun(spec, { signal: signal ?? new AbortController().signal, input });
+          return s.run.forkRun(spec, { signal: signal ?? new AbortController().signal, input, toolUseId });
         },
       ),
     ],

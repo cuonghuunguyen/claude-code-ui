@@ -2,6 +2,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Part, ToolStatus } from "@claude-ui/protocol";
 import { toolName } from "./codex-tools.ts";
+import { FORK_TOOL } from "./opencode-fork.ts";
 
 type Json = Record<string, any>;
 type ToolCall = Extract<Part, { type: "tool_call" }>;
@@ -85,12 +86,14 @@ const failureOf = (item: Json) => item.error?.message ?? item.error ?? "The call
 export type AgentRow = { tool: string; input: Json };
 /** Items about a subagent: their row has the name other engines give it. */
 export const SUBAGENT_ITEMS = new Set(["collabAgentToolCall", "subAgentActivity"]);
+/** A call of the `fork` tool: its card is the run (docs/spec.md "Fork runs"). */
+export const isFork = (item: Json) => item.type === "dynamicToolCall" && toolName(item.namespace, item.tool) === FORK_TOOL;
 
 const stamp = (turn: Json) => `${turn.id}:${turn.status}:${turn.items?.length}`;
 
 export class CodexMapper {
   /** `onAgent`: shows an item about a subagent itself (codex-agents.ts), or gives its row. Without it: the row `Agent`. */
-  constructor(private readonly onAgent?: (item: Json, completed: boolean) => Part[] | AgentRow | undefined) {}
+  constructor(private readonly onAgent?: (item: Json, completed: boolean, status: ToolStatus) => Part[] | AgentRow | undefined) {}
 
   /** Prompts sent here: their `user_text` is shown already. */
   readonly own = new Set<string>();
@@ -323,9 +326,9 @@ export class CodexMapper {
       case "functionCallOutput":
         return [];
     }
-    const agent = SUBAGENT_ITEMS.has(item.type) ? this.onAgent?.(item, completed) : undefined;
-    if (Array.isArray(agent)) return agent;
     const status = this.status(item, completed, ended);
+    const agent = SUBAGENT_ITEMS.has(item.type) || isFork(item) ? this.onAgent?.(item, completed, status) : undefined;
+    if (Array.isArray(agent)) return agent;
     if (status === "running") this.running.set(id, item);
     else this.running.delete(id);
     if (item.type === "commandExecution" && item.source === "userShell") return [this.bash(item, status === "running" ? "running" : status === "done" ? "done" : status === "error" ? "error" : "stopped")];

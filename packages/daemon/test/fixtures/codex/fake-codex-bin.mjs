@@ -9,6 +9,7 @@
 // FAKE_CODEX_DATA=<file>: the stored threads as JSON (in memory without it), read again for each request, so a test can write what another Codex does. A thread:
 // {id, cwd, name, preview, source, updatedAt, archived, parentThreadId, turns, locked, modelProvider}; `locked`: another Codex has it open. One with a
 // `modelProvider` is of another provider than the configured one. A fork has `forkedFromId`, and its copied turns name their thread in `of`: that one is not deleted.
+// An attached fork has `attachedToThreadId` and only its own turns; it is listed only by that field, and its source is not deleted before it.
 // FAKE_CODEX_FAIL_ON=<method>: that request is refused.
 // FAKE_CODEX_REVERT_ERROR: it fails with this message, after 300 ms.
 // A `turn/steer` during a turn is accepted; the recording's own one, when it has one, gives the rest (its message is read later). Without a running turn it is refused as by the real one.
@@ -115,8 +116,9 @@ const writeDb = () => {
   renameSync(next, env.FAKE_CODEX_DATA);
 };
 const cwds = new Map();
-/** Keeps what a played message says about the thread. */
+/** Keeps what a played message says about the thread; a played `account/updated` signs out. */
 function store({ method, params }) {
+  if (method === "account/updated") account = { ...account, account: null };
   const item = params?.item;
   const made = item?.tool === "spawnAgent" ? (item.receiverThreadIds ?? []) : item?.type === "subAgentActivity" && item.kind === "started" ? [item.agentThreadId] : [];
   for (const id of made) if (!db.some((t) => t.id === id)) db.push({ id, cwd, parentThreadId: item.senderThreadId ?? params.threadId, updatedAt: 1, turns: [] });
@@ -150,7 +152,7 @@ function stored(method, params) {
   switch (method) {
     case "thread/list": {
       const kind = (x) => (x.parentThreadId ? "subAgent" : (x.source ?? "vscode"));
-      const rows = db.filter((x) => !!x.archived === !!params.archived && (!x.modelProvider || params.modelProviders?.length === 0) && (!params.cwd || params.cwd.includes(x.cwd)) && (!params.sourceKinds || params.sourceKinds.includes(kind(x))) && (!params.ancestorThreadId || under(x, params.ancestorThreadId)));
+      const rows = db.filter((x) => !!x.archived === !!params.archived && (params.attachedToThreadId ?? undefined) === x.attachedToThreadId && (!x.modelProvider || params.modelProviders?.length === 0) && (!params.cwd || params.cwd.includes(x.cwd)) && (!params.sourceKinds || params.sourceKinds.includes(kind(x))) && (!params.ancestorThreadId || under(x, params.ancestorThreadId)));
       // Only a read names the source of a fork.
       return { result: page(rows.map((x) => ({ ...row(x), forkedFromId: null })), params) };
     }
@@ -166,7 +168,7 @@ function stored(method, params) {
       if (!t?.turns.length) return missing;
       const at = params.beforeTurnId ? t.turns.findIndex((x) => x.id === params.beforeTurnId) : t.turns.length;
       if (at < 0) return { error: `turn not found: ${params.beforeTurnId}` };
-      const fork = { id: v7(), cwd: params.cwd ?? t.cwd, name: t.name, preview: at ? t.preview : "", updatedAt: 1, forkedFromId: t.id, ...(t.modelProvider && { modelProvider: t.modelProvider }), turns: inherited(t, at) };
+      const fork = { id: v7(), cwd: params.cwd ?? t.cwd, name: t.name, preview: at ? t.preview : "", updatedAt: 1, forkedFromId: t.id, ...(t.modelProvider && { modelProvider: t.modelProvider }), turns: params.attachToSource ? [] : inherited(t, at), ...(params.attachToSource && { attachedToThreadId: t.id }) };
       db.push(fork);
       return { result: { thread: row(fork) }, notes: [] };
     }
@@ -186,6 +188,8 @@ function stored(method, params) {
       if (t?.archived) return { error: `session ${t.id} is archived. Run \`codex unarchive ${t.id}\` to unarchive it first.` };
       return t?.locked ? locked : undefined;
     case "thread/delete":
+      const attached = db.find((x) => x.attachedToThreadId === params.threadId);
+      if (attached) return { error: `cannot delete thread while attached thread ${attached.id} exists; delete the attached thread first` };
       if (t?.locked) return locked;
       if (db.some((x) => x.id !== params.threadId && !under(x, params.threadId) && x.turns.some((turn) => turn.of === params.threadId || under(db.find((y) => y.id === turn.of), params.threadId)))) return { error: `cannot delete thread ${params.threadId}: forked history still references it` };
       db = db.filter((x) => x.id !== params.threadId && !under(x, params.threadId));

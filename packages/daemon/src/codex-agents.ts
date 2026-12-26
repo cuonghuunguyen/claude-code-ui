@@ -1,4 +1,4 @@
-// The subagents of a Codex session as cards (docs/spec.md "Codex engine", "Subagents"): each child thread is one run, live and read back. Only what is shown: which child
+// The subagents and Fork runs of a Codex session as cards (docs/spec.md "Codex engine", "Subagents", "Fork run"): each child thread is one run, live and read back. Only what is shown: which child
 // may run, is stopped or deleted is decided in codex-engine.ts.
 import type { Part, ToolStatus } from "@claude-ui/protocol";
 import { CodexMapper, type AgentRow } from "./codex-parts.ts";
@@ -11,10 +11,12 @@ type Card = {
   name?: string;
   /** The last answer of its running or last turn. */
   text?: string;
+  /** A turn of its thread began: that one ends the card. */
+  ran?: true;
 };
 
-/** A stored child thread; without `turns` they could not be read. */
-export type StoredChild = { id: string; parent: string; turns?: Json[] };
+/** A stored child thread; without `turns` they could not be read. `call`: it is the Fork run of that call. */
+export type StoredChild = { id: string; parent: string; turns?: Json[]; call?: string };
 
 const NAME_MAX = 80;
 const UNREAD = "The steps of this subagent could not be read.";
@@ -28,7 +30,22 @@ const nameOf = (item: Json): string | undefined => {
   return name && (name.length > NAME_MAX ? `${name.slice(0, NAME_MAX)}…` : name);
 };
 
+/** The answer of the `fork` tool (fork-guidance.ts), or why there is none. */
+function forkAnswer(item: Json): { status: ToolStatus; text: string } {
+  const text: string = (item.contentItems ?? []).map((c: Json) => c.text ?? "").join("\n");
+  // Codex keeps no answer of a call that it interrupted.
+  if (!item.success) return { status: text ? "error" : "stopped", text };
+  try {
+    const r = JSON.parse(text) as { status?: string; text?: string; error?: string };
+    return { status: r.status === "done" || r.status === "error" ? r.status : "stopped", text: (r.status === "error" && r.error) || r.text || "" };
+  } catch {
+    return { status: "done", text };
+  }
+}
+
 export class CodexAgents {
+  /** Fork call → its card, also before it has a thread. */
+  private readonly forks = new Map<string, Card>();
   /** Child thread → its card. */
   private readonly cards = new Map<string, Card>();
   /** Child thread → the thread that started it. */
@@ -37,7 +54,35 @@ export class CodexAgents {
   private readonly stored = new Map<string, CodexMapper>();
 
   /** A mapper for the items of a thread, whose subagent items make cards here. */
-  mapper = (threadId: string) => new CodexMapper((item, completed) => this.item(threadId, item, completed));
+  mapper = (threadId: string) => new CodexMapper((item, completed, status) => (item.type === "dynamicToolCall" ? this.fork(threadId, item, completed, status) : this.item(threadId, item, completed)));
+
+  /** A call of the `fork` tool in the thread `owner`. The turn of the fork ends its card; the call does when it has none. */
+  private fork(owner: string, item: Json, completed: boolean, state: ToolStatus): Part[] {
+    let card = this.forks.get(item.id);
+    const out: Part[] = [];
+    if (!card) {
+      const name = String(item.arguments?.description ?? "");
+      const parentId = this.cards.get(owner)?.part.id;
+      card = { name, part: { type: "subagent", id: item.id, toolUseId: item.id, agentType: "fork", description: name, status: "running", startedAt: item.startedAtMs ?? Date.now(), ...(parentId && { parentId }) } };
+      this.forks.set(item.id, card);
+      out.push(card.part);
+    }
+    if (!completed || card.ran || card.part.status !== "running") return out;
+    const { status, text } = forkAnswer(item);
+    return this.close(card, state === "denied" ? state : status, text, item.completedAtMs ?? Date.now());
+  }
+
+  /** The thread that runs for a `fork` call. */
+  forked(threadId: string, parent: string, callId: string) {
+    this.adopt(threadId, parent);
+    const card = this.forks.get(callId);
+    if (card) this.cards.set(threadId, card);
+  }
+
+  /** The turn ended: a `fork` call without a run has no other end. */
+  endForks(): Part[] {
+    return [...this.forks.values()].flatMap((c) => (c.part.status === "running" && !c.ran ? this.close(c, "stopped", "", Date.now()) : []));
+  }
 
   /** A subagent item of the thread `owner`: the parts of the card, or the row it is shown as; undefined: the row of any other item. */
   private item(owner: string, item: Json, completed: boolean): Part[] | AgentRow | undefined {
@@ -76,7 +121,8 @@ export class CodexAgents {
     const { endedAt: _, ...part } = card.part;
     card.part = { ...part, status, endedAt: Math.max(at, part.startedAt) };
     const { id, parentId } = part;
-    return [card.part, { type: "tool_result", id: `${id}:result`, toolUseId: id, output, isError: status === "error", ...(parentId && { parentId }) }];
+    const isError = status === "error" || status === "denied";
+    return [card.part, { type: "tool_result", id: `${id}:result`, toolUseId: id, output, isError, ...(parentId && { parentId }) }];
   }
 
   /** A turn of the child began: a later one runs in the same card. */
@@ -84,6 +130,7 @@ export class CodexAgents {
     const known = this.cards.get(threadId);
     const card = known ?? this.open(threadId);
     card.text = undefined;
+    card.ran = true;
     if (known?.part.status === "running") return [];
     const { endedAt: _, ...part } = card.part;
     card.part = { ...part, status: "running" };
@@ -118,23 +165,29 @@ export class CodexAgents {
     return out;
   }
 
-  /** Nothing of the child runs any more: a running card ends as stopped. */
+  /** Nothing of the child runs any more: a running card ends as stopped. A fork that never ran: its call says why. */
   settle(threadId: string): Part[] {
     const card = this.cards.get(threadId);
-    return card?.part.status === "running" ? this.close(card, "stopped", card.text ?? "", Date.now()) : [];
+    return card?.part.status === "running" && (card.ran || card.part.agentType !== "fork") ? this.close(card, "stopped", card.text ?? "", Date.now()) : [];
   }
 
   /** `parts` of the stored turns of the session, with the stored steps of each subagent right after its card: a page of the history holds both. */
   history(parts: Part[], children: StoredChild[]): Part[] {
     const left = new Map(children.map((c) => [c.id, c]));
-    for (const c of children) this.adopt(c.id, c.parent);
+    for (const c of children) c.call ? this.forked(c.id, c.parent, c.call) : this.adopt(c.id, c.parent);
+    /** Fork cards with the end of their own turn: the answer of the call says the same. */
+    const ended = new Set<string>();
     const expand = (list: Part[]): Part[] =>
       list.flatMap((p): Part[] => {
+        if (p.type === "tool_result" && ended.has(p.id)) return [];
         const threadId = p.type === "subagent" ? this.threadOf(p.id) : undefined;
         if (!threadId) return [p];
         const child = left.get(threadId);
         left.delete(threadId);
-        if (child?.turns?.length) return steps(child, child.turns);
+        if (child?.turns?.length) {
+          if (child.call) ended.add(`${p.id}:result`);
+          return steps(child, child.turns);
+        }
         const card = this.cards.get(threadId)!;
         return card.part.status === "running" ? this.close(card, "done", UNREAD, card.part.startedAt) : [p];
       });

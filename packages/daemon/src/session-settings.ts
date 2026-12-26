@@ -2,6 +2,7 @@
 import { createJsonFile } from "./json-file.ts";
 import type { ContinuedLink, Part } from "@claude-ui/protocol";
 import type { ChildRecord } from "./codex-engine.ts";
+import type { ForkLinks } from "./codex-run.ts";
 import type { SessionSettings } from "./session.ts";
 import type { QuestionClaim } from "./coordinator-question.ts";
 
@@ -31,6 +32,8 @@ export type Link = { coordinatorId?: string; name?: string; cwd?: string; port?:
   inlineOf?: { sessionId: string; callId: string; /** Call ids of the inline session the user denied (OpenCode stores them as aborted). */ denied?: string[] };
   /** Codex: the subagent threads this session started (codex-engine.ts). One that is missing here is of another Codex. */
   codexSubagents?: Record<string, ChildRecord>;
+  /** Codex: the threads of this session's Fork runs (codex-run.ts), deleted with it. A thread attached to it that is missing here is of another Codex. */
+  codexForks?: ForkLinks;
   /** Quick compact into a new session while a background task runs: archive this source session when its last background task ends (compact-archive.ts). Cleared by an archive op or a user prompt. */
   archiveWhenIdle?: true;
   /** GH-574: worker_start / worker_keep_open keepOpen: no auto-close after a turn. */

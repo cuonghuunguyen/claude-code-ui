@@ -20,7 +20,7 @@ describe("Codex engine", () => {
   });
 
   it("creates an empty session that is listed with its engine; with the daemon's tools off Codex is told nothing of them", async () => {
-    const d = await boot({ settings: { terminalAccess: { enabled: false } } });
+    const d = await boot({ settings: { terminalAccess: { enabled: false }, fork: { enabled: false } } });
     const created = await d.create();
     const id = created.result.session.id as string;
     expect(id).toMatch(V7);
