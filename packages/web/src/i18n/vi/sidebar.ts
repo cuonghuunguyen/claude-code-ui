@@ -85,7 +85,6 @@ export default {
   "sidebar.filter.desc.project": "dự án đã thêm",
   "sidebar.filter.desc.side": "máy này hoặc một Side đã kết nối",
   "sidebar.filter.desc.branch": "nhánh của một worktree",
-  "sidebar.filter.desc.engine": "Claude hoặc OpenCode",
   "sidebar.filter.desc.status": "đang chạy, cần chú ý, đã lưu trữ",
   "sidebar.noFilterMatch": "Không có phiên nào khớp các bộ lọc.",
   "sidebar.noFilterMatchArchived": "Không có phiên đã lưu trữ nào khớp các bộ lọc.",

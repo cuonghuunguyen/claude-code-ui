@@ -6,10 +6,13 @@
 // request until the same method comes. A `turn/interrupt` the recording does not have ends the turn as interrupted.
 // FAKE_CODEX_RESUME_ERROR: `thread/resume` fails with this message. A `/work/proj` of a recording is the cwd of the thread.
 // FAKE_CODEX_DELETE_ERROR: `thread/delete` fails with this message. FAKE_CODEX_DELETE_MS: how long it takes (default 200).
+// FAKE_CODEX_DATA=<file>: the stored threads as JSON (in memory without it), read again for each request, so a test can write what another Codex does. A thread:
+// {id, cwd, name, preview, source, updatedAt, archived, parentThreadId, turns, locked, modelProvider}; `locked`: another Codex has it open. One with a
+// `modelProvider` is of another provider than the configured one.
 // A `turn/steer` during a turn is accepted; the recording's own one, when it has one, gives the rest (its message is read later). Without a running turn it is refused as by the real one.
 // FAKE_CODEX_STEER=late|closed: every `turn/steer` is refused because the turn ended; late: after `turn/completed`, closed: before it. Another value: refused with it as the message.
 // FAKE_CODEX_EFFORT: the configured `model_reasoning_effort` (default "high").
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
@@ -66,8 +69,79 @@ function start(method, id, params) {
   const started = lines.find((l) => l.msg.method === "turn/started")?.msg.params.turn.id;
   if (!answered?.turn && started) ids.push([started, turnId]);
   turns++;
+  let t = db.find((x) => x.id === params.threadId);
+  if (!t && cwds.has(params.threadId)) db.push((t = { id: params.threadId, cwd: cwds.get(params.threadId), preview: params.input?.[0]?.text ?? "", updatedAt: 1, turns: [] }));
+  // A turn without an end reads as interrupted.
+  t?.turns.push({ id: turnId, status: "interrupted", error: null, completedAt: null, items: params.input ? [{ type: "userMessage", id: v7(), clientId: params.clientUserMessageId, content: params.input }] : [] });
+  writeDb();
   play = { lines, ids, request: request.id, id, turnId, threadId: params.threadId, waits: undefined };
   step();
+}
+
+/** The stored threads. A thread is stored with its first turn. */
+let db = [];
+const readDb = () => {
+  try {
+    if (env.FAKE_CODEX_DATA) db = JSON.parse(readFileSync(env.FAKE_CODEX_DATA, "utf8"));
+  } catch {}
+};
+const writeDb = () => env.FAKE_CODEX_DATA && writeFileSync(env.FAKE_CODEX_DATA, JSON.stringify(db));
+const cwds = new Map();
+/** Keeps what a played message says about the thread. */
+function store({ method, params }) {
+  const item = params?.item;
+  const made = item?.tool === "spawnAgent" ? (item.receiverThreadIds ?? []) : item?.type === "subAgentActivity" && item.kind === "started" ? [item.agentThreadId] : [];
+  for (const id of made) if (!db.some((t) => t.id === id)) db.push({ id, cwd, parentThreadId: item.senderThreadId ?? params.threadId, updatedAt: 1, turns: [] });
+  const sub = method === "turn/started" && db.find((t) => t.id === params.threadId && t.parentThreadId);
+  if (sub && !sub.turns.some((t) => t.id === params.turn.id)) sub.turns.push({ id: params.turn.id, status: "completed", items: [] });
+  if (made.length || sub) writeDb();
+  const turn = db.find((t) => t.id === params?.threadId)?.turns.at(-1);
+  if (!turn) return;
+  if (method === "item/completed" && params.item.type !== "userMessage") turn.items.push(params.item);
+  else if (method === "turn/completed") Object.assign(turn, { status: params.turn.status, error: params.turn.error, completedAt: 1 });
+  else return;
+  writeDb();
+}
+const page = (rows, { limit = 25, cursor }) => {
+  const at = Number(cursor ?? 0);
+  return { data: rows.slice(at, at + limit), nextCursor: rows.length > at + limit ? String(at + limit) : null };
+};
+const under = (t, ancestor) => !!t?.parentThreadId && (t.parentThreadId === ancestor || under(db.find((x) => x.id === t.parentThreadId), ancestor));
+/** The answer of the real one to a request about a stored thread; undefined: not such a request. */
+function stored(method, params) {
+  const t = db.find((x) => x.id === params.threadId);
+  const row = ({ turns: _, locked: __, archived: ___, ...x }) => ({ name: null, preview: "", source: "vscode", updatedAt: 1, parentThreadId: null, ...x, turns: [] });
+  const missing = { error: `no rollout found for thread id ${params.threadId}` };
+  const locked = { error: `thread ${params.threadId} already has an active writer` };
+  switch (method) {
+    case "thread/list": {
+      const kind = (x) => (x.parentThreadId ? "subAgent" : (x.source ?? "vscode"));
+      const rows = db.filter((x) => !!x.archived === !!params.archived && (x.turns.length || x.parentThreadId) && (!x.modelProvider || params.modelProviders?.length === 0) && (!params.cwd || params.cwd.includes(x.cwd)) && (!params.sourceKinds || params.sourceKinds.includes(kind(x))) && (!params.ancestorThreadId || under(x, params.ancestorThreadId)));
+      return { result: page(rows.map(row), params) };
+    }
+    case "thread/read":
+      return t ? { result: { thread: row(t) } } : { error: `thread not loaded: ${params.threadId}` };
+    case "thread/turns/list":
+      return t ? { result: page(params.sortDirection === "desc" ? [...t.turns].reverse() : t.turns, params) } : { error: `thread not loaded: ${params.threadId}` };
+    case "thread/name/set":
+      if (!t || t.archived) return missing;
+      t.name = params.name;
+      return { result: {}, notes: [["thread/name/updated", { threadId: t.id, threadName: t.name }]] };
+    case "thread/archive":
+    case "thread/unarchive": {
+      const archived = method === "thread/archive";
+      if (!t || !!t.archived === archived) return missing;
+      if (t.locked) return locked;
+      t.archived = archived;
+      return { result: {}, notes: [...(archived ? [["thread/status/changed", { threadId: t.id, status: { type: "notLoaded" } }]] : []), [archived ? "thread/archived" : "thread/unarchived", { threadId: t.id }]] };
+    }
+    case "thread/resume":
+      if (t?.archived) return { error: `session ${t.id} is archived. Run \`codex unarchive ${t.id}\` to unarchive it first.` };
+      return t?.locked ? locked : undefined;
+    case "thread/delete":
+      if (t?.locked) return locked;
+      db = db.filter((x) => x.id !== params.threadId && !under(x, params.threadId));
+  }
 }
 
 const put = (msg) => {
@@ -89,6 +163,7 @@ function step() {
       // The daemon's thread config suppresses this warning; the recordings were made without it.
       if (msg.method === "warning" && msg.params.message.startsWith("Under-development features")) continue;
       const out = put(msg);
+      store(out);
       send(out);
       if (msg.method === "turn/completed" && out.params.turn.id === play.turnId) play.ended = true;
       if (msg.id !== undefined) play.waits = { answer: msg.id };
@@ -172,13 +247,23 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const result = resultOf(method);
     const threadId = v7();
     cwd = params.cwd;
+    cwds.set(threadId, cwd);
     return send({ id, result: { ...result, cwd: params.cwd, thread: { ...result.thread, id: threadId, sessionId: threadId, cwd: params.cwd } } });
+  }
+  readDb();
+  const s = stored(method, params);
+  if (s) {
+    if (s.error) return send({ id, error: { code: -32600, message: s.error } });
+    if (s.notes) writeDb();
+    for (const [m, p] of s.notes ?? []) send({ method: m, params: p });
+    return send({ id, result: s.result });
   }
   if (method === "thread/unsubscribe" || method === "turn/interrupt" || method === "thread/backgroundTerminals/clean") return send({ id, result: {} });
   // As the real one: the thread is unloaded, then deleted. Slow, and logged when done: a turn must wait for it.
   if (method === "thread/delete") {
     if (env.FAKE_CODEX_DELETE_ERROR) return send({ id, error: { code: -32600, message: env.FAKE_CODEX_DELETE_ERROR } });
     return void setTimeout(() => {
+      writeDb();
       log({ pid: process.pid, done: method });
       send({ method: "thread/status/changed", params: { threadId: params.threadId, status: { type: "notLoaded" } } });
       send({ id, result: {} });
