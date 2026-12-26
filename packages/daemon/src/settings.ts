@@ -276,7 +276,7 @@ export const SETTINGS_SCOPE: { [S in keyof Settings]: "synced" | "hub" } = {
   orchestration: "synced",
   sessions: "synced",
   opencode: "synced",
-  // A path names a binary of one machine and the switch starts it there; a daemon without Codex refuses the whole patch for an unknown section.
+  // A path names a binary of one machine. `sideSettings` sends the switch alone, to a Side that knows it.
   codex: "hub",
   usageLimit: "synced",
   focus: "synced",
@@ -325,25 +325,29 @@ export function withoutOverrideAccount(overrides: Settings["projects"]["override
  * `labels.sides` is keyed by Side id relative to the daemon: the Hub's entry for the Side is sent as its `local`, only when the Hub has one;
  * the Side's other entries and its own `local` (without a Hub entry) are kept, so it is sent merged into the Side's `current` map, and not at all without `current`.
  * `app` is never sent: it names the machine it is set on.
+ * `codexOn`: Codex is on at the Hub. Only a Side whose `current` settings have the switch gets it, and with it the engine `codex` where it is chosen; an older one
+ * refuses the whole patch for a value it does not know, so it gets none. The path never goes.
  * One-time cleanup of what an older sync wrote on the Side: with its `current` settings, an `app` equal to the Hub's custom `app` is reset,
  * and a `labels.sides.local` equal to the Hub's own `local` entry is removed (a Side never has the Hub's machine as itself). A value the Side's user set differs, so it stays.
  */
-export function sideSettings(settings: Settings, sideId: string, current?: Pick<Settings, "app" | "labels">): SettingsPatch {
+export function sideSettings(settings: Settings, sideId: string, current?: Pick<Settings, "app" | "labels"> & { codex?: Partial<Settings["codex"]> }, codexOn = false): SettingsPatch {
+  const knowsCodex = current?.codex?.enabled !== undefined;
   const own = Object.hasOwn(settings.projects.overrides, sideId) ? settings.projects.overrides[sideId]! : {};
   const projects = Object.fromEntries(
     Object.entries(own)
       // An engine codex goes like the global one (below), with the model and effort picked for it.
-      .map(([cwd, o]) => [cwd, pruneOverrides({ ...o, account: undefined, assistantAccess: undefined, ...(o.inlineTask && { inlineTask: { ...o.inlineTask, codexModel: undefined } }), ...(o.engine === "codex" && { engine: undefined, model: undefined, effort: undefined }) })] as const)
+      .map(([cwd, o]) => [cwd, pruneOverrides({ ...o, account: undefined, assistantAccess: undefined, ...(o.inlineTask && { inlineTask: { ...o.inlineTask, codexModel: undefined } }), ...(o.engine === "codex" && !knowsCodex && { engine: undefined, model: undefined, effort: undefined }) })] as const)
       .filter((e): e is [string, ProjectOverrides] => !!e[1]),
   );
   const patch: SettingsPatch = {
     ...Object.fromEntries(Object.entries(settings).filter(([section]) => SETTINGS_SCOPE[section as keyof Settings] === "synced")),
     projects: { overrides: Object.keys(projects).length ? { local: projects } : {} },
     labels: { projects: settings.labels.projects },
+    ...(knowsCodex && { codex: { enabled: codexOn } }),
   };
-  // A daemon without Codex refuses the whole patch for an unknown engine.
-  if (settings.sessions?.engine === "codex") patch.sessions = { defaultMode: settings.sessions.defaultMode, coldCacheCompact: settings.sessions.coldCacheCompact };
-  // Nor does it know a model for it.
+  // A Codex value of `git` (the commit message engine) needs the same rule when it comes.
+  if (!knowsCodex && settings.sessions?.engine === "codex") patch.sessions = { defaultMode: settings.sessions.defaultMode, coldCacheCompact: settings.sessions.coldCacheCompact };
+  // Never the Codex model of inline tasks: a daemon that does not know the field refuses the whole patch.
   if (settings.inlineTask) patch.inlineTask = { enabled: settings.inlineTask.enabled, model: settings.inlineTask.model, openCodeModel: settings.inlineTask.openCodeModel };
   if (!current) return patch;
   const hubLocal = Object.hasOwn(settings.labels.sides, "local") ? settings.labels.sides.local : undefined;
