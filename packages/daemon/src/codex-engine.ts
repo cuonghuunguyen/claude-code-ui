@@ -52,6 +52,8 @@ const STOP_WAIT_MS = 10_000;
 const NARROW_WAIT_MS = 3_000;
 /** Codex can start the turn of a new subagent before it reports the spawn (measured: some ms). */
 const SPAWN_WAIT_MS = 1_000;
+/** An accepted interrupt: the wait for the end of the turn. */
+const END_WAIT_MS = 1_000;
 /** An older answer about the subagents is no proof for a delete. */
 const PROOF_MAX_MS = 2_000;
 /** The saved children of a session: one counts 1, each of its turns 1. */
@@ -133,6 +135,8 @@ type Child = Runner & {
   parent?: string;
   /** The turn whose stop the user was told. */
   told?: string;
+  /** Its last turn that ended. */
+  over?: { id: string; status: string };
 };
 
 /** The model and effort the user configured for `cwd`: read per turn, the user may edit `config.toml`. */
@@ -172,7 +176,20 @@ export async function readChildren(server: CodexServer, id: string, turns: Json[
   if (!turns.some((turn) => turn.items?.some((i: Json) => SUBAGENT_ITEMS.has(i.type)))) return [];
   const failed = (err: Error) => void console.error(`reading the subagents of ${id} failed:`, err.message);
   const rows = (await childThreads(server, id).catch(failed)) ?? [];
-  return mapLimit(rows, 4, async (t) => ({ id: t.id, parent: t.parentThreadId ?? id, turns: (await readTurns(server, t.id).catch(failed)) ?? undefined }));
+  const read = await mapLimit(rows, 4, async (t): Promise<StoredChild> => ({ id: t.id, parent: t.parentThreadId ?? id, turns: (await readTurns(server, t.id).catch(failed)) ?? undefined }));
+  // A fork has the spawns of its source, whose subagents Codex lists under the source only. One that Codex deleted fails here: its card says so.
+  const known = new Set([id, ...read.map((c) => c.id)]);
+  const spawnedBy = (parent: string, of: Json[] = []) =>
+    of.flatMap((turn) => turn.items ?? []).flatMap((i: Json) => {
+      const child: string | undefined = i.tool === "spawnAgent" ? i.receiverThreadIds?.[0] : i.type === "subAgentActivity" && i.kind === "started" ? i.agentThreadId : undefined;
+      return child && !known.has(child) && known.add(child) ? [{ id: child, parent }] : [];
+    });
+  for (let next = [...spawnedBy(id, turns), ...read.flatMap((c) => spawnedBy(c.id, c.turns))]; next.length; ) {
+    const more = await mapLimit(next, 4, async (c): Promise<StoredChild> => ({ ...c, turns: await readTurns(server, c.id).catch(() => undefined) }));
+    read.push(...more);
+    next = more.flatMap((c) => spawnedBy(c.id, c.turns));
+  }
+  return read;
 }
 
 /** What a stored session is opened with. */
@@ -260,13 +277,14 @@ class CodexSession implements EngineSession, ThreadHandler {
     private readonly engine: CodexEngine,
     private readonly session: Session,
     private readonly opts: SessionOpts,
-    private readonly stored?: CodexHistory,
+    /** Of a restored session, until it is shown. */
+    private history?: CodexHistory,
     private readonly changed?: ThreadChange,
     private readonly records?: ChildRecords,
   ) {
     this.mapper = this.agents.mapper(session.id);
     this.own = { mapper: this.mapper };
-    this.loaded = !stored;
+    this.loaded = !history;
     this.model = opts.model ?? "default";
     this.effort = opts.effort ?? "default";
     const wanted = opts.permissionMode ?? "default";
@@ -296,7 +314,8 @@ class CodexSession implements EngineSession, ThreadHandler {
   begin() {
     this.detach = this.server.attach(this.id, this);
     this.session.emit({ type: "commands", id: "commands", commands: CODEX_COMMANDS });
-    this.show(this.stored?.turns ?? [], this.stored?.children ?? []);
+    this.show(this.history?.turns ?? [], this.history?.children ?? []);
+    this.history = undefined;
   }
 
   /** The stored turns that are not shown yet. */
@@ -681,6 +700,7 @@ class CodexSession implements EngineSession, ThreadHandler {
         break;
       case "turn/completed":
         child.turnId = undefined;
+        child.over = { id: p.turn.id, status: p.turn.status };
         this.dropAsks(threadId);
         this.emitAll([...this.agents.under(threadId, child.mapper.endTurn()), ...this.agents.ended(threadId, p.turn)]);
         break;
@@ -768,15 +788,19 @@ class CodexSession implements EngineSession, ThreadHandler {
     await this.server.request("thread/backgroundTerminals/clean", { threadId });
   }
 
-  private async stopChild(threadId: string, child: Child) {
+  /** False when Codex refused to interrupt its turn. */
+  private async stopChild(threadId: string, child: Child): Promise<boolean> {
     const turnId = child.turnId;
-    if (!turnId && !child.mapper.runningCommands().length) return;
+    if (!turnId && !child.mapper.runningCommands().length) return true;
+    let accepted = !turnId;
     try {
       if (turnId) await this.server.request("turn/interrupt", { threadId, turnId });
+      accepted = true;
       await this.cleanTerminals(threadId, child);
     } catch (err) {
       this.notice(`stop_failed:${randomUUID()}`, `Could not stop a subagent in Codex: ${(err as Error).message}`);
     }
+    return accepted;
   }
 
   private async stopChildren() {
@@ -1233,13 +1257,22 @@ class CodexSession implements EngineSession, ThreadHandler {
     const running = (id: string) => !!this.children.get(id)?.turnId || !!this.children.get(id)?.mapper.runningCommands().length;
     const runs = threadId ? this.agents.below(threadId).filter(running) : [];
     if (!threadId || !runs.length) return false;
-    const turned = !!this.children.get(threadId)?.turnId;
+    const turnId = this.children.get(threadId)?.turnId;
     // First: an open card could still be answered.
     for (const { card, threadId: asks } of [...this.asks.values()]) if (runs.includes(asks)) this.session.cancel(card, "stopped");
-    await Promise.all(runs.map((id) => this.stopChild(id, this.children.get(id)!)));
-    if (turned) await this.tellStopped(threadId);
+    const accepted = await Promise.all(runs.map((id) => this.stopChild(id, this.children.get(id)!)));
+    // The picked one is the last of `runs`.
+    if (turnId && accepted.at(-1) && (await this.interrupted(threadId, turnId))) await this.tellStopped(threadId);
     return true;
   };
+
+  /** False when the turn ended by itself before the accepted interrupt reached it: the parent has its result. */
+  private async interrupted(threadId: string, turnId: string): Promise<boolean> {
+    const over = () => this.children.get(threadId)?.over;
+    for (let ms = 0; ms < END_WAIT_MS && over()?.id !== turnId; ms += 20) await new Promise((r) => setTimeout(r, 20));
+    const end = over();
+    return end?.id !== turnId || end.status === "interrupted";
+  }
 
   /** The model that waits for the subagent reads that it gets no result: Codex tells it nothing. It starts no turn and shows no item. */
   private async tellStopped(threadId: string) {

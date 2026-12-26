@@ -218,7 +218,7 @@ function played({ id, method, params, result }) {
     play.waits = undefined;
     const answer = play.lines.find((l) => l.from === "server" && !l.msg.method && l.msg.id === recorded);
     if (answer) play.lines.splice(play.lines.indexOf(answer), 1);
-    send({ id, result: answer ? put(answer.msg).result : {} });
+    send({ result: {}, ...(answer && put(answer.msg)), id });
     step();
     return true;
   }

@@ -22,6 +22,8 @@ const KILL_AFTER_MS = 2000;
 const STDERR_KEPT = 2048;
 /** The messages kept of a turn whose session is not known yet. */
 const ORPHAN_MAX = 200;
+/** The threads without a session whose turn ended, that are kept. */
+const ORPHANS_ENDED_MAX = 20;
 const INSTALL = `"npm install -g @openai/codex"`;
 
 export type CodexServerOptions = {
@@ -93,7 +95,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
   const handlers = new Map<string, ThreadHandler>();
   /** Child thread → parent thread. */
   const parents = new Map<string, string>();
-  /** The running turn of a thread nobody owns yet, from its `turn/started` on: a child's can come before the parent names it. */
+  /** The last turn of a thread nobody owns yet, from its `turn/started` on: a child's can come, and end, before the parent names it. */
   const orphans = new Map<string, { method: string; params: Json }[]>();
 
   function owner(threadId: unknown): ThreadHandler | undefined {
@@ -131,6 +133,14 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     for (const [child, parent] of [...parents]) if (parent === threadId) release(child);
   }
 
+  /** The end of a turn nobody owns: kept only for a thread that no parent named yet. The others are of a session that closed: it reads them again when it opens. */
+  function hold(threadId: string, end: { method: string; params: Json }) {
+    if (parents.has(threadId)) return void orphans.delete(threadId);
+    orphans.get(threadId)?.push(end);
+    const ended = [...orphans].filter(([, held]) => held.some((m) => m.method === "turn/completed"));
+    if (ended.length > ORPHANS_ENDED_MAX) orphans.delete(ended[0]![0]);
+  }
+
   /** A child's turn names the turn of the session it works for. After a Stop that is the only thing that ties it: Codex then sends no item about the spawn. */
   function adoptByTurn(threadId: string, rootTurnId: unknown) {
     if (typeof rootTurnId !== "string" || owner(threadId)) return;
@@ -164,7 +174,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
         const h = owner(threadId);
         if (h) h.notify(method, params, threadId);
         else if (method === "turn/started") orphans.set(threadId, [{ method, params }]);
-        else if (method === "turn/completed") orphans.delete(threadId);
+        else if (method === "turn/completed") hold(threadId, { method, params });
         else if ((orphans.get(threadId)?.length ?? ORPHAN_MAX) < ORPHAN_MAX) orphans.get(threadId)!.push({ method, params });
         // After the message that names it: that one tells what it is.
         for (const id of named) release(id);

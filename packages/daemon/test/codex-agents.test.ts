@@ -4,7 +4,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { boot, script, THREAD, TURN, until, type Line } from "./codex-boot.ts";
+import { createCodexServer } from "../src/codex-server.ts";
+import { BIN, boot, script, THREAD, TURN, until, type Line } from "./codex-boot.ts";
 
 type Daemon = Awaited<ReturnType<typeof boot>>;
 const A = "00000000-0000-7000-8000-0000000000a1";
@@ -76,6 +77,36 @@ describe("Codex subagents", () => {
     expect(d.parts(id).filter((p) => p.type === "assistant_text").map((p) => [p.text, p.parentId])).toEqual([["early", "spawn-reader"], ["deep", "spawn-inner"]]);
   });
 
+  it("a turn that is over before Codex names its thread is shown", async () => {
+    const { d, id } = await start([note("turn/started", { threadId: A, turn: { id: "t", rootTurnId: "other" } }), say(A, "m1", "early"), done(A, { status: "failed", error: { message: "No tokens left" } }, "t"), spawn(A, "reader")]);
+    expect(card(d, id, "reader").status).toBe("error");
+    expect(d.parts(id).filter((p) => p.type === "assistant_text").map((p) => [p.text, p.parentId])).toEqual([["early", "spawn-reader"]]);
+  });
+
+  it("a turn that ended without a session is kept only for a thread that nobody named, and only for the last 20", { tags: ["contract"] }, async () => {
+    const unknown = Array.from({ length: 21 }, (_, n) => `00000000-0000-7000-8000-0000000001${String(n).padStart(2, "0")}`);
+    const use = (threadId: string) => item(THREAD, { type: "subAgentActivity", id: `use-${threadId}`, kind: "interacted", agentThreadId: threadId });
+    const file = script([spawn(A, "reader"), client("thread/unsubscribe"), ...[...unknown, A].flatMap((t) => [turn(t), done(t)]), client("thread/unsubscribe"), ...[A, ...unknown].map(use)]);
+    const server = createCodexServer({ path: () => "", command: [process.execPath, BIN], env: { FAKE_CODEX_SCRIPT: file } });
+    const ended: string[] = [];
+    const handler = { notify: (method: string, _: unknown, threadId: string) => void (method === "turn/completed" && ended.push(threadId)), ask: () => false, ran: () => false, ended: () => {} };
+    try {
+      const close = server.attach(THREAD, handler);
+      await server.request("turn/start", { threadId: THREAD, input: [] });
+      // The session closes and opens again: it reads the turns of its subagents itself.
+      close();
+      await server.request("thread/unsubscribe", {});
+      // Its answer comes after all that the script sent.
+      await server.request("thread/list", {});
+      server.attach(THREAD, handler);
+      await server.request("thread/unsubscribe", {});
+      await until(() => ended.includes(THREAD));
+      expect(ended).toEqual([...unknown.slice(1), THREAD]);
+    } finally {
+      await server.close();
+    }
+  });
+
   it("a turn that Codex reports before the spawn has its own card, which gets the name", async () => {
     const { d, id } = await start([turn(A), say(A, "m1", "first"), spawn(A, "reader"), say(A, "m2", "then"), done(A)]);
     const [run, ...others] = cards(d, id);
@@ -110,14 +141,15 @@ describe("Codex subagents", () => {
   });
 
   it("Stop agent ends the run and what it started, closes its request and tells the thread that waits; the turn goes on", async () => {
-    const lines = [spawn(C, "other"), turn(C), spawn(A, "reader"), turn(A), spawn(B, "inner", A), turn(B), call(B, "c1"), { ...askFor(B, "c1"), open: true as const }];
+    const lines = [spawn(C, "other"), turn(C), call(C, "c2"), { ...askFor(C, "c2"), open: true as const }, spawn(A, "reader"), turn(A), spawn(B, "inner", A), turn(B), call(B, "c1"), { ...askFor(B, "c1"), open: true as const }];
     const { d, id } = await start([...lines, client("turn/interrupt"), client("turn/interrupt"), call(B, "c1", "item/completed"), done(B, { status: "interrupted" }), done(A, { status: "interrupted" }), client("thread/inject_items"), askFor(THREAD, "end")], { open: true });
-    await d.card(id);
-    expect((await stop(d, id, "spawn-reader")).type).toBe("reply");
     await d.card(id, 2);
+    expect((await stop(d, id, "spawn-reader")).type).toBe("reply");
+    await d.card(id, 3);
     expect(d.sent("turn/interrupt")).toEqual([{ threadId: B, turnId: `turn-${B}` }, { threadId: A, turnId: `turn-${A}` }]);
     expect(cards(d, id).map((p) => [p.description, p.status])).toEqual([["other", "running"], ["reader", "stopped"], ["inner", "stopped"]]);
-    expect(d.parts(id).find((p) => p.type === "permission_request")).toMatchObject({ settled: true, decision: "cancelled" });
+    // The request of the other subagent, of the stopped one and of the turn.
+    expect(d.parts(id).filter((p) => p.type === "permission_request").map((p) => [p.toolUseId, p.settled])).toEqual([["c2", false], ["c1", true], ["end", false]]);
     expect(d.answers()).toEqual([{ decision: "decline" }]);
     // The card first: nobody can allow the command while the interrupt is on its way.
     const log = d.log().map((l) => l.msg);
@@ -125,6 +157,17 @@ describe("Codex subagents", () => {
     expect(d.sent("thread/inject_items")).toMatchObject([{ threadId: id, items: [{ role: "user", content: [{ text: expect.stringContaining('stopped the subagent "reader"') }] }] }]);
     expect(await stop(d, id, "spawn-reader")).toMatchObject({ type: "error", code: "unknown_subagent" });
     expect(d.sent("turn/interrupt")).toHaveLength(2);
+  });
+
+  it("a subagent that ended by itself, or that Codex did not stop, is not told as stopped", async () => {
+    for (const [refused, status, more] of [[undefined, "done", [say(A, "m", "answer"), done(A)]], ["no active turn", "running", []]] as const) {
+      const { d, id } = await start([spawn(A, "reader"), turn(A), { ...client("turn/interrupt"), error: refused }, ...more, askFor(THREAD, "end")], { open: true });
+      await until(() => cards(d, id).length === 1);
+      await stop(d, id, "spawn-reader");
+      await d.card(id);
+      expect(card(d, id, "reader").status).toBe(status);
+      expect(d.sent("thread/inject_items")).toEqual([]);
+    }
   });
 
   it("Stop agent of a nested subagent tells the one that started it", async () => {
@@ -181,6 +224,12 @@ describe("Codex subagents after a restart", { tags: ["contract"] }, () => {
     await d.prompt(id);
     await d.idle(id);
     expect(d.events(id).filter((p) => p.type === "subagent")).toHaveLength(n);
+  });
+
+  it("a session that Codex forked shows the steps of its source's subagents, also of nested ones", async () => {
+    const { d: live, id } = await start(runs);
+    const { d } = await again(live, id, (threads) => threads.map((t) => (t.parentThreadId === id ? { ...t, parentThreadId: "00000000-0000-7000-8000-0000000000f1" } : t)));
+    expect(shown(d, id)).toEqual(shown(live, id));
   });
 
   it("a turn of another Codex is shown without the steps that were shown before; a subagent of a turn that was cut has no card", async () => {
