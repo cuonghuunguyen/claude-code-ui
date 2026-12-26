@@ -10,7 +10,7 @@ const GIT = { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["nod
 const file = () => join(mkdtempSync(join(tmpdir(), "settings-")), "settings.json");
 
 it("defaults with no file: orchestration off, cap 4, coordinator does not answer permissions (the user opts in)", () => {
-  expect(createSettings({ file: file() }).get()).toEqual({ orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "always" }, opencode: { path: "", autoModel: "", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask", autoModeLog: true, autoModeLogMaxMB: 20 }, codex: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: GIT, launcher: DEFAULTS.launcher, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } });
+  expect(createSettings({ file: file() }).get()).toEqual({ orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "always" }, opencode: { path: "", autoModel: "", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask", autoModeLog: true, autoModeLogMaxMB: 20 }, codex: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: GIT, launcher: DEFAULTS.launcher, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" }, workspaces: { list: [] } });
 });
 
 it("set persists; a new store (daemon process) reads the same values", () => {
@@ -601,4 +601,25 @@ it("a Project override with engine codex is sent to a Side without its engine, m
   const s = createSettings({ file: file() });
   const side = sideSettings(s.set({ projects: { overrides: { "ssh:box": { "/p": { engine: "codex", model: "m", effort: "high", mode: "plan" } }, local: {} } } }), "ssh:box");
   expect(side.projects).toEqual({ overrides: { local: { "/p": { mode: "plan" } } } });
+});
+
+it("workspaces: a valid list is saved and read back; a bad one is refused", () => {
+  const f = file();
+  const list = [{ id: "a1", name: "Backend", icon: "🛠️", projects: ["/work/api"] }, { id: "b2", name: "Web", projects: [] }];
+  expect(createSettings({ file: f }).set({ workspaces: { list } }).workspaces.list).toEqual(list);
+  expect(createSettings({ file: f }).get().workspaces.list).toEqual(list);
+  const w = { id: "a", name: "A", projects: [] };
+  const bad: unknown[] = [
+    [w, { ...w, name: "B" }],
+    [w, { ...w, id: "b", name: " a " }],
+    [{ ...w, id: "all" }],
+    [{ ...w, id: "a b" }],
+    [{ ...w, icon: PNG }],
+    [{ ...w, extra: 1 }],
+    [{ ...w, projects: ["/x", "/x"] }],
+    Array.from({ length: 51 }, (_, i) => ({ id: `w${i}`, name: `n${i}`, projects: [] })),
+    {},
+  ];
+  const s = createSettings({ file: file() });
+  for (const l of bad) expect(() => s.set({ workspaces: { list: l } as never })).toThrow(/Workspaces must be/);
 });

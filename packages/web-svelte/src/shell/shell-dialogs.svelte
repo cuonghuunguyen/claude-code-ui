@@ -29,6 +29,7 @@
     document.querySelector<HTMLElement>('[data-testid="tab-new"]');
 </script>
 
+<OnFirstOpen open={app.workspaces.editing !== undefined || app.workspaces.deleting !== undefined} load={() => import("./shell-workspace-dialogs.svelte")} />
 <QuickCompactDialog
   open={app.asides.compactConfirm !== undefined}
   onCancel={() => (app.asides.compactConfirm = undefined)}

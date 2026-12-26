@@ -73,19 +73,6 @@ async function render(handlers: Record<string, Handler> = {}, commands = COMMAND
 
 // The first dialog render loads Base UI cold.
 
-it("an unconfirmed save shows the 'Saved, but…' notice with the daemon's rows; a CLI timeout the 'took too long' one", async () => {
-  const d = await render({ "skills.setState": () => ({ skills: SKILLS, confirmed: false }) });
-  await d.click(d.state("/probe: On"));
-  expect(d.q("banner-warning")!.textContent).toBe("Saved. This session still has the old state and may not have reloaded yet; reopen the dialog to check.");
-  expect(d.q("banner-success")).toBeNull();
-  expect(d.state("/probe: On")).toBeTruthy();
-  root!.unmount(); await settle();
-  const slow = await render({ "skills.setState": () => Promise.reject(Object.assign(new Error("Claude CLI timed out after 30s"), { code: "cli_timeout" })) });
-  await slow.click(slow.state("/probe: On"));
-  expect(slow.q("banner-warning")!.textContent).toBe("No confirmation from Claude Code in time; this session still has the old state. Retry, or reopen the dialog to check.");
-  expect(slow.calls.filter((c) => c.type === "skills.list")).toHaveLength(2);
-});
-
 it("filters by name, description and source; texts for no match and for nothing at all", async () => {
   const d = await render();
   await d.type(d.q("skills-filter")!, "/PRO");

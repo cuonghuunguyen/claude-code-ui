@@ -204,6 +204,7 @@ export default {
   "app.toolbar.stopKey": "Dừng (Esc)",
   // app-commands.ts
   "app.cmd.sessionNew": "Phiên mới",
+  "app.cmd.workspaceChoose": "Chọn không gian làm việc",
   "app.cmd.worktreeNew": "Worktree mới…",
   "app.cmd.cleanupOpen": "Dọn dẹp worktree và worker…",
   "app.cmd.fileOpen": "Mở tệp",

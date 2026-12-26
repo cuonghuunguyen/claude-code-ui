@@ -529,6 +529,9 @@ export default {
   "shortcut.shells.open": "Background tasks",
   "shortcut.plugins.open": "Manage plugins",
   "shortcut.session.new": "New session",
+  "shortcut.workspace.switch": "Switch workspace",
+  "shortcut.workspace.new": "New workspace",
+  "shortcut.workspace.edit": "Edit workspace",
   "shortcut.tab.prev": "Previous tab",
   "shortcut.tab.next": "Next tab",
   "shortcut.tab.close": "Close tab",
@@ -592,6 +595,7 @@ export default {
 
   // leader.ts (prefix key titles by command id)
   "shortcut.prefix.session.new": "New session",
+  "shortcut.prefix.workspace.switch": "Workspaces",
   "shortcut.prefix.tab.next": "Next tab",
   "shortcut.prefix.tab.prev": "Previous tab",
   "shortcut.prefix.tab.goto1": "Tab 1 to 9",

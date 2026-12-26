@@ -20,6 +20,7 @@ function slice(projects: string[]) {
     }),
     ws: { activeId: "new", tabs: ["new"], shown: undefined, sessionOf: () => undefined, open() {} },
     panels: {},
+    workspaces: { projects: [], has: () => true },
   } as unknown as App;
   return { conn, send: createSend(app) };
 }

@@ -14,6 +14,7 @@
   import FocusRow from "@/chrome/focus-page-focus-row.svelte";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import SessionList from "@/chrome/sidebar.svelte";
+  import WorkspaceButton from "@/chrome/workspace-button.svelte";
   import { t, locale } from "@/lib/runes/i18n.svelte";
   import { afterFrame } from "@/lib/runes/after-frame.svelte";
   import { narrow } from "@/lib/runes/narrow.svelte";
@@ -61,6 +62,7 @@
   </IconButton>
 </div>
 {#if app.conn.status !== "unauthorized"}
+  {#if app.workspaces.supported}<WorkspaceButton />{/if}
   <FocusRow count={app.alerts.waitingN} active={app.ws.activeId === FOCUS_TAB} onOpen={() => app.ws.open(FOCUS_TAB)} />
   <!-- The list renders its text at init: a language change remounts it (React `memo` + `key={locale}`). -->
   {#key loc.locale}
@@ -68,7 +70,10 @@
     <SessionList
       onCopy={(text, what) => app.ui.copyText(text, what)}
       list={app.conn.list}
-      projects={app.conn.projects}
+      projects={app.workspaces.projects}
+      inWorkspace={app.workspaces.current?.name}
+      onEditWorkspace={app.workspaces.ready ? () => (app.workspaces.editing = { id: app.workspaces.id }) : undefined}
+      onShowAll={() => app.workspaces.switchTo("all")}
       worktrees={app.conn.worktrees}
       origins={app.conn.origins}
       {sideOrder}

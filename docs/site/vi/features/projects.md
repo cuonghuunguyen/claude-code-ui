@@ -43,6 +43,16 @@ Tên thay cho tên thư mục ở mọi nơi dự án được nhắc đến: th
 
 Một máy (máy này, distro WSL, container hoặc máy chủ SSH) cũng có thể có tên và biểu tượng: **Cài đặt › Môi trường**, nút bút chì ở dòng của nó. Tên hiện trong huy hiệu môi trường, trong chữ chỉ nơi của tab và trong các danh sách của Mở dự án. Chúng được lưu trong daemon và áp dụng cho mọi trình duyệt.
 
+## Không gian làm việc {#workspaces}
+
+**Không gian làm việc** là một nhóm dự án có tên. Dùng nó để chỉ thấy các dự án của một công việc.
+
+1. Bấm nút ở đầu thanh bên (đang ghi **Tất cả**) và chọn **Không gian làm việc mới…**.
+2. Nhập tên, chọn emoji nếu muốn, đánh dấu các dự án và bấm **Lưu**.
+3. Đổi bằng chính nút đó, bằng <kbd>Ctrl/Cmd+Alt+O</kbd>, hoặc bằng **Đổi không gian làm việc…** trong [bảng lệnh](palette).
+
+Một dự án có thể nằm trong nhiều không gian làm việc. **Tất cả** hiện mọi dự án. Không gian làm việc đổi thanh bên và danh sách dự án của phiên mới; phiên ở không gian khác vẫn chạy và vẫn hiện ở trang Focus và thông báo. Dự án bạn mở, tạo hoặc sao chép sẽ vào không gian đang mở. **Sửa *tên*…** trong menu để đổi hoặc xóa; xóa vẫn giữ dự án và phiên. Danh sách được lưu trong daemon và dùng cho mọi trình duyệt.
+
 ## Worktree {#worktrees}
 
 **Worktree** là một bản checkout git bổ sung của cùng kho mã, trên nhánh riêng. Dùng nó để Claude làm việc trên một nhánh mà không động đến bản checkout chính của bạn.

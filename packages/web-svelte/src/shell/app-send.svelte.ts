@@ -75,7 +75,7 @@ export function createSend(app: App): SendSlice {
   // GH-1218: a picked folder the list does not hold yet (just added) stays the draft's project, so its own model list loads, not the first project's.
   // A folder that was listed and is gone (removed here or elsewhere) falls back to the first project.
   let listedCwd: string | undefined;
-  const draftProject = $derived(draftCwd && (startable.includes(draftCwd) || listedCwd !== draftCwd) ? draftCwd : app.conn.projects[0]);
+  const draftProject = $derived(draftCwd && (startable.includes(draftCwd) || listedCwd !== draftCwd) ? draftCwd : (app.workspaces.projects[0] ?? app.conn.projects[0]));
   watch(
     () => [draftCwd, startable],
     () => void (draftCwd && startable.includes(draftCwd) && (listedCwd = draftCwd)),
@@ -424,7 +424,7 @@ export function createSend(app: App): SendSlice {
   function newSession(cwd?: string) {
     const id = app.ws.activeId;
     const of = id && id !== NEW_TAB ? app.ws.sessionOf(ownerOf(id))?.cwd : undefined;
-    draftCwd = defaultDraftCwd({ cwd, activeCwd: of, startable, assistantCwd: app.conn.assistantCwd, current: draftCwd });
+    draftCwd = defaultDraftCwd({ cwd, activeCwd: of && app.workspaces.has(of) ? of : undefined, startable, assistantCwd: app.conn.assistantCwd, current: draftCwd });
     // A maximized bottom panel would hide the draft.
     app.panels.bottomMax = false;
     app.ws.open(NEW_TAB);
