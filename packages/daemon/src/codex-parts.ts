@@ -86,6 +86,8 @@ const SUBAGENT_ITEMS = new Set(["collabAgentToolCall", "subAgentActivity"]);
 export class CodexMapper {
   /** Prompts sent here: their `user_text` is shown already. */
   readonly own = new Set<string>();
+  /** The running turn is a `/compact` of the user. */
+  manualCompact = false;
   private readonly text = new Map<string, { type: "assistant_text" | "thinking"; parts: string[] }>();
   private readonly calls = new Map<string, Call>();
   private readonly outputs = new Map<string, string>();
@@ -120,7 +122,10 @@ export class CodexMapper {
   /** The stored turns of a thread, with the part ids of the live run. */
   history(turns: Json[]): Part[] {
     return turns.flatMap((turn): Part[] => {
+      // A compaction of Codex's own stands in the turn of a prompt.
+      this.manualCompact = turn.items?.length === 1;
       const parts = (turn.items ?? []).flatMap((item: Json) => this.item(item, true, turn.status !== "inProgress"));
+      this.manualCompact = false;
       if (turn.status === "failed") parts.push({ type: "notice", id: `error:${turn.id}`, level: "warning", text: turn.error?.message ?? "The turn failed." });
       if (turn.status === "interrupted") parts.push({ type: "turn_interrupted", id: `interrupted:${turn.id}` });
       return parts;
@@ -170,6 +175,7 @@ export class CodexMapper {
   /** The turn ended: open streams end; a command that still runs goes on in the background, anything else stopped. */
   endTurn(): Part[] {
     const out: Part[] = [];
+    this.manualCompact = false;
     for (const [id, t] of this.text) {
       const text = t.parts.join("\n\n");
       if (text) out.push({ type: t.type, id, text, streaming: false });
@@ -270,7 +276,7 @@ export class CodexMapper {
         return text ? [{ type, id, text, streaming: false }] : [];
       }
       case "contextCompaction":
-        return completed ? [{ type: "compaction", id, trigger: "auto" }] : [];
+        return completed ? [{ type: "compaction", id, trigger: this.manualCompact ? "manual" : "auto" }] : [];
       case "hookPrompt":
       case "sleep":
       case "functionCallOutput":

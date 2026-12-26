@@ -1,8 +1,9 @@
 // The Codex Engine (docs/spec.md "Codex engine"): experimental. A session is a thread of the daemon's app-server.
 import { randomUUID } from "node:crypto";
-import { capabilitiesFromSupport, permissionModesFor, type Effort, type Part, type PermissionMode, type Question, type SupportTable, type TokenUsage } from "@claude-ui/protocol";
+import { capabilitiesFromSupport, gapReason, permissionModesFor, type Effort, type Part, type PermissionMode, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable, type TokenUsage } from "@claude-ui/protocol";
 import { gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { DeniedRetryError } from "./denied-retry.ts";
+import { clearSession, LOCAL_COMMANDS, type CreateHeir } from "./opencode-engine.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
 import type { CodexServer, ThreadHandler } from "./codex-server.ts";
 import { CODEX_MODES, isStricter, policyOf, START_POLICY, THREAD_CONFIG, verdictOf } from "./codex-modes.ts";
@@ -15,13 +16,16 @@ const later = { gap: LATER };
 
 export const CODEX_SUPPORT: SupportTable = {
   shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", contextUsage: "supported",
-  subagents: later, inlineTask: later, forkRun: later, rewind: later, steering: later, effort: later, aside: later, planMeter: later, slashCommands: later, quickCompactInPlace: later,
+  subagents: later, inlineTask: later, forkRun: later, steering: later, effort: later, aside: later, planMeter: later,
+  rewind: "supported", slashCommands: "supported",
   deniedRetry: { gap: "Codex only tells its reviewer about the user's approval; the reviewer can deny the call again." },
   backgroundSubagents: { gap: "Codex starts no turn of the parent when a background subagent ends." },
   fileRewind: { gap: "Codex's revert changes the conversation only; it does not restore files." },
   agents: { gap: "Codex has no primary agents to run a session as." },
   account: { gap: "Codex has one login per CODEX_HOME; there is no account switch." },
   providers: { gap: "Codex signs in through its own account; claude-ui offers no provider sign-in for it." },
+  quickCompact: { gap: "Codex stores no message without a turn: a digest would not show in the session. Use /compact." },
+  quickCompactInPlace: { gap: "Codex's revert deletes the history; claude-ui does not do that for a compact." },
   quickCompactKeepsTasks: { gap: "thread/revert restarts the thread and ends its background commands." },
   share: { gap: "Codex has no share link for a session." },
 };
@@ -30,6 +34,9 @@ export const CODEX_CAPABILITIES = capabilitiesFromSupport(CODEX_SUPPORT, { permi
 /** Every Codex model takes Codex's own reviewer (auto mode). */
 export const codexModes = (o: { allowBypass?: boolean }) => permissionModesFor({ ...o, supportsAuto: true, modes: CODEX_MODES });
 
+/** Run by the daemon, only when typed alone. */
+export const CODEX_COMMANDS: SlashCommand[] = LOCAL_COMMANDS.filter((c) => c.name === "compact" || c.name === "clear").map(({ aliases: _, ...c }) => c);
+const BUSY = "Stop the turn first";
 const MODE_NOTICE = "Permission mode changed: it applies from the next prompt. Stop the turn to apply it now.";
 /** A Stop without Codex's `turn/completed` ends the turn here. */
 const STOP_WAIT_MS = 10_000;
@@ -51,6 +58,8 @@ type Turn = {
   mode: PermissionMode;
   at: number;
   bash?: true;
+  /** `/compact`. */
+  compact?: true;
   /** `turn/start` is on its way or done: a Stop must interrupt it. */
   sent?: true;
   stopped?: true;
@@ -79,6 +88,18 @@ async function defaults(server: CodexServer, cwd: string): Promise<{ model: stri
   if (!model) model = (await server.request<{ data: Json[] }>("model/list", {})).data.find((m) => m.isDefault)?.model;
   if (!model) throw new Error("Codex names no default model; set `model` in its config.toml or choose one here");
   return { model, effort: config?.model_reasoning_effort ?? null };
+}
+
+/** Every page of `thread/turns/list`: the stored turns of a thread, oldest first. It loads nothing: another Codex keeps the thread. */
+async function readTurns(server: CodexServer, threadId: string): Promise<Json[]> {
+  const turns: Json[] = [];
+  let cursor: string | null | undefined;
+  do {
+    const r = await server.request<{ data: Json[]; nextCursor?: string | null }>("thread/turns/list", { threadId, itemsView: "full", sortDirection: "asc", limit: 50, ...(cursor && { cursor }) });
+    turns.push(...r.data);
+    cursor = r.nextCursor;
+  } while (cursor);
+  return turns;
 }
 
 class CodexSession implements EngineSession, ThreadHandler {
@@ -110,10 +131,17 @@ class CodexSession implements EngineSession, ThreadHandler {
   private readonly asks = new Map<number | string, string>();
   private received = 0;
   private receivedAt = 0;
+  private rewinding = false;
+  /** Makes the new session of a `/clear`. */
+  private clearing?: Promise<undefined>;
+  /** What `localDraft()` waits for. */
+  private localRun?: Promise<undefined>;
+  /** Turn → the context usage at its end. */
+  private readonly usages = new Map<string, { used: number; max: number }>();
 
   constructor(
     private readonly server: CodexServer,
-    private readonly engine: Engine,
+    private readonly engine: CodexEngine,
     private readonly session: Session,
     private readonly opts: SessionOpts,
   ) {
@@ -136,6 +164,7 @@ class CodexSession implements EngineSession, ThreadHandler {
 
   begin() {
     this.detach = this.server.attach(this.id, this);
+    this.session.emit({ type: "commands", id: "commands", commands: CODEX_COMMANDS });
   }
 
   settings = (): SessionSettings => ({ model: this.model, permissionMode: this.mode, effort: "default" });
@@ -144,7 +173,9 @@ class CodexSession implements EngineSession, ThreadHandler {
   idle() {}
   bashCwdPinned = () => false;
 
-  prompt(text: string, images: string[] = []): string {
+  prompt(text: string, images: string[] = []): string | undefined {
+    if (this.rewinding) throw new Error("Rewinding; send again in a moment");
+    if (this.command(text, images)) return undefined;
     if (this.turn || this.session.currentState() !== "idle") throw new Error("Wait for the turn to end");
     const id = randomUUID();
     this.mapper.own.add(id);
@@ -163,8 +194,32 @@ class CodexSession implements EngineSession, ThreadHandler {
     return id;
   }
 
+  /** Runs `/compact`, `/clear`, `/new` and `/reset`; true when nothing goes to Codex as a prompt. */
+  private command(text: string, images: string[]): boolean {
+    const name = images.length ? undefined : /^\/(compact|clear|new|reset)$/.exec(text.trim())?.[1];
+    if (this.clearing && (!name || name === "compact")) throw new Error("Starting a new session; send again in a moment");
+    if (!name) return false;
+    const notice = (message: string) => this.notice(`local:${randomUUID()}`, message);
+    this.localRun = undefined;
+    if (name !== "compact")
+      this.localRun = this.clearing ??= clearSession(this.session, this.opts, this.settings(), this.engine.createHeir, notice, () => {}).then(() => {
+        this.clearing = undefined;
+        this.wake();
+        return undefined;
+      });
+    else if (this.turn || this.session.currentState() !== "idle") notice(BUSY);
+    else if (!this.session.transcript().length) notice("Nothing to compact yet");
+    else
+      void this.run({ compact: true }, async (turn) => {
+        turn.sent = true;
+        this.mapper.manualCompact = true;
+        await this.server.request("thread/compact/start", { threadId: this.id });
+      });
+    return true;
+  }
+
   /** A turn of `send`, started on a loaded thread; a failure ends it with a notice. */
-  private async run(o: { bash?: true }, send: (turn: Turn) => Promise<void>) {
+  private async run(o: { bash?: true; compact?: true }, send: (turn: Turn) => Promise<void>) {
     const turn: Turn = { ...o, mode: this.mode, at: Date.now(), usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 } };
     this.turn = turn;
     this.halted = false;
@@ -427,6 +482,11 @@ class CodexSession implements EngineSession, ThreadHandler {
     const max: number | undefined = u.modelContextWindow;
     if (!max) return;
     const used: number = last.totalTokens;
+    this.usages.set(p.turnId, { used, max });
+    this.showUsage(used, max);
+  }
+
+  private showUsage(used: number, max: number) {
     this.session.emit({ type: "context_usage", id: "context_usage", usage: { totalTokens: used, maxTokens: max, percentage: Math.round((used / max) * 100), categories: [{ name: "Used", tokens: used, kind: "used" }, { name: "Free", tokens: Math.max(max - used, 0), kind: "free" }] } });
   }
 
@@ -653,7 +713,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.opts.onLiveChange?.(this.id);
   }
 
-  localDraft = async () => undefined;
+  localDraft = () => this.localRun ?? Promise.resolve(undefined);
 
   setModel = async (model: string) => {
     if (model !== "default") {
@@ -707,8 +767,45 @@ class CodexSession implements EngineSession, ThreadHandler {
     return output === undefined ? undefined : { output, truncated: false };
   };
 
-  previewRewind = async () => gap(CODEX_SUPPORT, "rewind");
-  rewind = async () => gap(CODEX_SUPPORT, "rewind");
+  /** The turn that the prompt `id` started, and the one before it. Codex cuts whole turns: a message that joined a turn is no cut point. */
+  private async cutAt(id: string): Promise<{ turnId: string; before?: string }> {
+    const turns = await readTurns(this.server, this.id);
+    const prompts = (turn: Json): string[] => (turn.items ?? []).filter((i: Json) => i.type === "userMessage").map((i: Json) => i.clientId ?? i.id);
+    const at = turns.findIndex((turn) => prompts(turn).includes(id));
+    if (at < 0) throw new Error("Codex never read this message; there is nothing to rewind to.");
+    if (prompts(turns[at]!)[0] !== id) throw new Error("This message joined a running turn. Codex rewinds whole turns: rewind to the prompt that started it.");
+    return { turnId: turns[at]!.id, before: turns[at - 1]?.id };
+  }
+
+  previewRewind = async (id: string): Promise<RewindPreview> => {
+    await this.cutAt(id);
+    return { filesChanged: [], insertions: 0, deletions: 0, conversation: true, modes: ["conversation"], filesKept: true };
+  };
+
+  rewind = async (id: string, mode: RewindMode) => {
+    if (mode !== "conversation") throw new Error("Codex rewinds the conversation only; files stay as they are");
+    if (this.turn || this.rewinding || this.clearing || this.session.currentState() !== "idle") throw new Error(BUSY);
+    this.rewinding = true;
+    try {
+      await this.ensureLoaded();
+      const { turnId, before } = await this.cutAt(id);
+      // A subagent of a cut turn goes on and writes files; Codex ends the commands.
+      if (this.working()) throw new Error("Background work still runs (a subagent or a command). Stop it first, then rewind.");
+      await this.server.request("thread/revert", { threadId: this.id, beforeTurnId: turnId });
+      this.session.emit({ type: "rewind", id: randomUUID(), userMessageId: id });
+      const usage = this.usages.get(before ?? turnId);
+      if (usage) this.showUsage(before ? usage.used : 0, usage.max);
+    } finally {
+      this.rewinding = false;
+      this.wake();
+    }
+  };
+
+  /** Starts what waits in the queue. Not in a session that was closed meanwhile. */
+  private wake() {
+    if (!this.turn && this.session.currentState() === "idle") this.session.setState("idle");
+  }
+
   sync = async () => {};
 
   close = async () => {
@@ -737,14 +834,17 @@ class CodexSession implements EngineSession, ThreadHandler {
 
   bashRunning = () => !!this.turn?.bash;
   working = () => !this.turn && this.runners().some(([, r]) => ("turnId" in r && !!r.turnId) || r.mapper.runningCommands().length > 0);
-  takesQueued = () => !this.turn && this.session.pendingCount() === 0;
-  compactBlock = () => LATER;
+  takesQueued = () => !this.turn && !this.rewinding && !this.clearing && this.session.pendingCount() === 0;
+  compactBlock = () => gapReason(CODEX_SUPPORT.quickCompactInPlace);
   quickCompacting = () => false;
   compactInPlace = async () => gap(CODEX_SUPPORT, "quickCompactInPlace");
 }
 
-export const createCodexEngine = (server: CodexServer): Engine => {
-  const engine: Engine = {
+/** `createHeir` is set by the catalogue. */
+export type CodexEngine = Engine & { createHeir?: CreateHeir };
+
+export const createCodexEngine = (server: CodexServer): CodexEngine => {
+  const engine: CodexEngine = {
     name: "codex",
     support: CODEX_SUPPORT,
     capabilities: CODEX_CAPABILITIES,

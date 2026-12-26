@@ -194,7 +194,7 @@ export function createAlerts(app: App): AlertsSlice {
     const item = app.conn.list.find((x) => x.id === id);
     const info = item ?? app.conn.infos[id];
     const row = sessionRow(id);
-    return { supported: !!info && !!item?.transcript && capabilitiesOf(info).contextUsage, running: app.asides.isQuickCompacting(id) || ["turn", "task"].includes(app.asides.compactGateFor(id, item?.state) ?? ""), row: !!row };
+    return { supported: !!info && !!item?.transcript && capabilitiesOf(info).contextUsage && capabilitiesOf(info).quickCompact !== false, running: app.asides.isQuickCompacting(id) || ["turn", "task"].includes(app.asides.compactGateFor(id, item?.state) ?? ""), row: !!row };
   }
   /** The quick-compact recommendation's button: the session's menu opens with Quick compact ringed. It does not run it. */
   function showQuickCompact(sessionId: string) {

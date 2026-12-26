@@ -62,6 +62,8 @@ export type EngineCapabilities = {
   planMeter: boolean;
   account: boolean;
   contextUsage: boolean;
+  /** Quick compact exists. Absent = true (a daemon before the flag). */
+  quickCompact?: boolean;
   /** Quick compact keeps the session ID (docs/spec.md "Quick compact"): workers and background tasks keep reporting. Absent = false (a new session). */
   quickCompactInPlace?: boolean;
   /** An in-place quick compact leaves background tasks running (they keep reporting to the session): a running one does not disable it. Absent = false. */
@@ -1027,7 +1029,7 @@ export type RecentProject = { cwd: string; sessionCount: number; lastActivity: n
 export type ProjectOpenResult = { cwd: string };
 export type FsListResult = { entries: FsEntry[] };
 /** Dry run of a code rewind: files it would restore (empty = no code options); `conversation` false for the first prompt. */
-export type RewindPreview = { filesChanged: string[]; insertions: number; deletions: number; conversation: boolean; /** The modes the engine offers; absent = all the preview allows. */ modes?: RewindMode[] };
+export type RewindPreview = { filesChanged: string[]; insertions: number; deletions: number; conversation: boolean; /** The modes the engine offers; absent = all the preview allows. */ modes?: RewindMode[]; /** The Engine never restores files: a rewind leaves them as they are. */ filesKept?: true };
 /** Paths relative to the searched cwd, best first; folders end with `/`. */
 export type FsSearchResult = { paths: string[] };
 /** One line of a file: a match line has `ranges` ([start, end) UTF-16 offsets in `text`, possibly empty), a context line has none. A gap in `n` is a break between groups. */

@@ -190,16 +190,21 @@ SCENARIOS.push(
   {
     name: "rewind the conversation to a prompt",
     feature: "rewind",
-    fixtures: { claude: "two-turn-text", opencode1: "text,text", opencode2: "rec-plain,rec-plain" },
+    fixtures: { claude: "two-turn-text", opencode1: "text,text", opencode2: "rec-plain,rec-plain", codex: "plain,plain" },
     async play(run) {
       await run.prompt("first");
       await run.prompt("second");
       const second = run.events.map((e) => e.part).filter((p) => p.type === "user_text" && !p.parentId).at(-1)!;
+      const turn = run.events.map((e) => e.part).filter((p) => p.type === "turn_result").at(-1)!;
       const preview = await run.session.previewRewind(second.id);
       if (preview.modes && !preview.modes.includes("conversation")) throw new Error(`no conversation rewind: ${preview.modes}`);
       await run.session.rewind(second.id, "conversation");
       // OpenCode cuts at the message the daemon names: it must be the rewound prompt (the part alone would not show a wrong cut).
-      if (run.adapter !== "claude") {
+      if (run.adapter === "codex") {
+        // Codex cuts at a turn.
+        const cuts = run.requests(/^thread\/revert$/) as { beforeTurnId: string }[];
+        if (cuts.length !== 1 || `turn:${cuts[0]!.beforeTurnId}` !== turn.id) throw new Error(`the revert cut at ${JSON.stringify(cuts)}, not at ${turn.id}`);
+      } else if (run.adapter !== "claude") {
         const cuts = run.requests(/\/revert(\/stage)?$/);
         if (cuts.length !== 1 || (cuts[0] as { messageID?: string }).messageID !== second.id) throw new Error(`the revert cut at ${JSON.stringify(cuts)}, not at ${second.id}`);
       }

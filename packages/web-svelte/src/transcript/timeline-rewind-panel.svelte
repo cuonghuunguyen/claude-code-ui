@@ -47,6 +47,7 @@
       </ul>
     </div>
   {/if}
+  {#if preview?.filesKept}<p class="text-muted-foreground" data-testid="rewind-files-kept">{t("app.rewindPanel.filesKept")}</p>{/if}
   {#if preview && !options.length}<p class="text-muted-foreground">{t("app.rewindPanel.nothing")}</p>{/if}
   {#if error}<p class="text-destructive">{error}</p>{/if}
   <div class="flex flex-wrap gap-2">

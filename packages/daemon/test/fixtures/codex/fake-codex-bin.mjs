@@ -1,11 +1,12 @@
 // The fake `codex` binary of the daemon tests: `--version` and `app-server`, which answers with the results recorded in rec-plain.jsonl.
 // Env: FAKE_CODEX_VERSION, FAKE_CODEX_LOG (appends {pid, argv}, each message and {pid, done} for a finished `thread/delete`), FAKE_CODEX_EXIT_ON=<method> (a stderr line, exit 1),
 // FAKE_CODEX_HANG_ON=<method> (no answer), FAKE_CODEX_HOLD_PIPES (a child of the app-server keeps its pipes open for 2 s after it).
-// FAKE_CODEX_SCRIPT=<rec,rec>: each `turn/start` or `thread/shellCommand` plays the next recording (a name of this folder, or a path) from that request on, up to
+// FAKE_CODEX_SCRIPT=<rec,rec>: each `turn/start`, `thread/shellCommand` or `thread/compact/start` plays the next recording (a name of this folder, or a path) from that request on, up to
 // the next one. It holds at a recorded server request until the client answers it (another decision ends the process with a stderr line), and at a recorded client
 // request until the same method comes. A `turn/interrupt` the recording does not have ends the turn as interrupted.
 // FAKE_CODEX_RESUME_ERROR: `thread/resume` fails with this message. A `/work/proj` of a recording is the cwd of the thread.
 // FAKE_CODEX_DELETE_ERROR: `thread/delete` fails with this message. FAKE_CODEX_DELETE_MS: how long it takes (default 200).
+// `thread/turns/list` gives the turns played so far; `thread/revert` cuts them. FAKE_CODEX_REVERT_ERROR: it fails with this message, after 300 ms.
 // FAKE_CODEX_EFFORT: the configured `model_reasoning_effort` (default "high").
 import { appendFileSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -38,10 +39,12 @@ if (env.FAKE_CODEX_HOLD_PIPES) spawn(process.execPath, ["-e", "setTimeout(() => 
 const send = (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`);
 const load = (name) => readFileSync(name.includes("/") ? name : new URL(`./rec-${name}.jsonl`, import.meta.url), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.msg);
 const scripts = env.FAKE_CODEX_SCRIPT ? env.FAKE_CODEX_SCRIPT.split(",") : [];
-const isTurn = (m) => m.method === "turn/start" || m.method === "thread/shellCommand";
+const isTurn = (m) => m.method === "turn/start" || m.method === "thread/shellCommand" || m.method === "thread/compact/start";
 /** The recording being played: its remaining lines, what it waits for and the ids to put in. */
 let play;
 let turns = 0;
+/** Thread id → its turns. */
+const history = new Map();
 /** The folder of the last thread. */
 let cwd;
 const answerKeys = (r) => JSON.stringify([r?.decision, r?.action, r?.answers]);
@@ -64,6 +67,8 @@ function start(method, id, params) {
   const started = lines.find((l) => l.msg.method === "turn/started")?.msg.params.turn.id;
   if (!answered?.turn && started) ids.push([started, turnId]);
   turns++;
+  const input = params.input && [{ type: "userMessage", id: v7(), clientId: params.clientUserMessageId, content: params.input }];
+  history.set(params.threadId, [...(history.get(params.threadId) ?? []), { id: turnId, status: "completed", error: null, items: input ?? [] }]);
   play = { lines, ids, request: request.id, id, turnId, threadId: params.threadId, waits: undefined };
   step();
 }
@@ -86,7 +91,11 @@ function step() {
     if (msg.method) {
       // The daemon's thread config suppresses this warning; the recordings were made without it.
       if (msg.method === "warning" && msg.params.message.startsWith("Under-development features")) continue;
-      send(put(msg));
+      const out = put(msg);
+      const { item, threadId } = out.params;
+      // Its own prompt is stored at the start.
+      if (msg.method === "item/completed" && !(item.type === "userMessage" && item.clientId === history.get(threadId)?.at(-1).items[0]?.clientId)) history.get(threadId)?.at(-1).items.push(item);
+      send(out);
       if (msg.id !== undefined) play.waits = { answer: msg.id };
     } else if (msg.id === play.request) send({ ...put(msg), id: play.id });
   }
@@ -157,6 +166,21 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       send({ id, result: {} });
       send({ method: "thread/deleted", params: { threadId: params.threadId } });
     }, Number(env.FAKE_CODEX_DELETE_MS ?? 200));
+  }
+  if (method === "thread/turns/list") {
+    // Small pages: a reader must follow the cursor.
+    const [all, at] = [history.get(params.threadId) ?? [], Number(params.cursor ?? 0)];
+    return send({ id, result: { data: all.slice(at, at + 1), nextCursor: at + 1 < all.length ? String(at + 1) : null } });
+  }
+  if (method === "thread/revert") {
+    if (env.FAKE_CODEX_REVERT_ERROR) return void setTimeout(send, 300, { id, error: { code: -32600, message: env.FAKE_CODEX_REVERT_ERROR } });
+    const all = history.get(params.threadId) ?? [];
+    const at = all.findIndex((t) => t.id === params.beforeTurnId);
+    if (at < 0) return send({ id, error: { code: -32600, message: `turn not found: ${params.beforeTurnId}` } });
+    history.set(params.threadId, all.slice(0, at));
+    for (const type of ["notLoaded", "idle"]) send({ method: "thread/status/changed", params: { threadId: params.threadId, status: { type } } });
+    send({ id, result: {} });
+    return send({ method: "thread/reverted", params: { threadId: params.threadId } });
   }
   if (method === "thread/backgroundTerminals/list") return send({ id, result: { data: [] } });
   if (method === "thread/resume" && env.FAKE_CODEX_RESUME_ERROR) return send({ id, error: { code: -32600, message: env.FAKE_CODEX_RESUME_ERROR } });

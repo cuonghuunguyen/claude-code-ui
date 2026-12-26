@@ -809,6 +809,7 @@ export default {
   "app.rewindPanel.checking": "Đang kiểm tra thay đổi tệp…",
   "app.rewindPanel.restore": "Khôi phục thay đổi mã {count} tệp, +{insertions} −{deletions}:",
   "app.rewindPanel.nothing": "Không có gì để tua lại: tin nhắn đầu tiên và không có thay đổi tệp.",
+  "app.rewindPanel.filesKept": "Tệp giữ nguyên. Chỉ cuộc trò chuyện quay lại.",
   "app.rewindPanel.cancel": "Hủy",
   // tabs-bar.tsx
   "app.tabs.closeShort": "Đóng",

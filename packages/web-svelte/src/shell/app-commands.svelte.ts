@@ -296,7 +296,7 @@ export function createCmds(app: App): CmdsSlice {
     d === "mcp" ? openMcp() : d === "plugins" ? openPlugins() : d === "addons" ? openAddons() : d === "resume" ? openResume(arg) : d === "shells" ? openShells() : d === "skills" ? openSkills() : openSessionCommand(d, arg, sessionId);
   // The dialog lists the commands of its session (none on the new-session tab), plus the ones the web app handles itself.
   const dialogSession = $derived(skillsDialog?.sessionId ? app.conn.views[skillsDialog.sessionId] : undefined);
-  const skillsCommands = $derived<SlashCommand[]>(dialogSession?.commands.length ? withDialogCommands(dialogSession.commands) : []);
+  const skillsCommands = $derived<SlashCommand[]>(dialogSession?.commands.length ? withDialogCommands(dialogSession.commands, [], app.asides.compactGateFor(skillsDialog!.sessionId!) !== "unsupported") : []);
   /** A command row was clicked: `/name ` goes into the prompt box, a command without arguments is sent (a dialog command opens its dialog). */
   function runCommand(r: ReturnType<typeof choose>) {
     if ("text" in r) return void (app.send.insert = r.text.trimEnd());

@@ -130,11 +130,11 @@ export const THREAD = "00000000-0000-7000-8000-000000000001";
 export const TURN = "00000000-0000-7000-8000-000000000002";
 type Line = { method: string; params: object; /** A notification: no answer is waited for. */ notify?: true };
 
-/** A script of the fake: a turn that sends `lines` and waits for the answer to each request (of any decision). Thread and turn ids are the recording's placeholders. `open`: the turn does not complete. */
-export function script(lines: Line[], o: { open?: true } = {}): string {
+/** A script of the fake: a turn that sends `lines` and waits for the answer to each request (of any decision). Thread and turn ids are the recording's placeholders. `open`: the turn does not complete. `method`: the request that starts it. */
+export function script(lines: Line[], o: { open?: true; method?: "thread/compact/start" } = {}): string {
   let id = 0;
   const all = [
-    { from: "client", msg: { id: 900, method: "turn/start", params: { threadId: THREAD, clientUserMessageId: "client-prompt" } } },
+    { from: "client", msg: { id: 900, method: o.method ?? "turn/start", params: { threadId: THREAD, clientUserMessageId: "client-prompt" } } },
     { from: "server", msg: { id: 900, result: { turn: { id: TURN } } } },
     { from: "server", msg: { method: "turn/started", params: { threadId: THREAD, turn: { id: TURN } } } },
     ...lines.map((l) => ({ from: "server", msg: { ...(!l.notify && { id: id++ }), method: l.method, params: { threadId: THREAD, turnId: TURN, ...l.params } } })),

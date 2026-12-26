@@ -39,7 +39,7 @@ export const OPENCODE_PERMISSION_MODES: PermissionMode[] = ["config", "default",
 /** What OpenCode 1 has: every feature of the table except the Claude account features. */
 export const OPENCODE_SUPPORT: SupportTable = {
   shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", deniedRetry: { gap: NO_AUTO_MODE }, subagents: "supported", backgroundSubagents: "supported", inlineTask: "supported", forkRun: "supported", rewind: "supported", fileRewind: "supported", steering: "supported",
-  effort: "supported", aside: "supported", agents: "supported", contextUsage: "supported", planMeter: { gap: "OpenCode reports no plan usage." }, account: { gap: "OpenCode has no Claude account switch; providers sign in instead." }, providers: "supported", slashCommands: "supported", quickCompactInPlace: "supported", quickCompactKeepsTasks: "supported",
+  effort: "supported", aside: "supported", agents: "supported", contextUsage: "supported", planMeter: { gap: "OpenCode reports no plan usage." }, account: { gap: "OpenCode has no Claude account switch; providers sign in instead." }, providers: "supported", slashCommands: "supported", quickCompact: "supported", quickCompactInPlace: "supported", quickCompactKeepsTasks: "supported",
   share: "supported",
 };
 /** What the config dialogs (MCP servers, skills, plugins) can do on OpenCode 1. */

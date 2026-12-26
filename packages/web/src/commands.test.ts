@@ -99,6 +99,7 @@ describe("dialog commands", () => {
     expect(dialogOf("/plugins", [cmd("plugin")])).toBe("plugins");
     expect(dialogOf("/mcp", [cmd("mcp")])).toBe("mcp");
     expect(withDialogCommands([cmd("quick-compact")]).filter((r) => r.name === "quick-compact")).toEqual([QUICK_COMPACT_COMMAND]);
+    expect(withDialogCommands([cmd("compact")], [], false).map((r) => r.name)).not.toContain("quick-compact");
     expect([isQuickCompact(" /quick-compact "), isQuickCompact("/quick-compact now")]).toEqual([true, false]);
     expect(withDialogCommands([cmd("init")]).map((r) => r.name)).toEqual(["init", "mcp", "skills", "plugins", "addons", "tasks", "resume", "btw", "quick-compact"]);
     expect(withDialogCommands([cmd("plugins")]).filter((r) => r.name === "plugins").map((r) => r.description)).toEqual(["plugins desc"]);

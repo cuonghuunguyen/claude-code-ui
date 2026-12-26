@@ -1,0 +1,176 @@
+// @module-tag user-visible
+// @module-tag slow
+// Rewind, /compact and /clear of a Codex session (docs/spec.md "Codex engine"): a real daemon and the fake `codex` binary (fixtures/codex/fake-codex-bin.mjs).
+import { describe, expect, it } from "vitest";
+import { boot, script, THREAD, TURN, until } from "./codex-boot.ts";
+
+type Daemon = Awaited<ReturnType<typeof boot>>;
+const CHILD = "00000000-0000-7000-8000-0000000000c1";
+const note = (method: string, params: object) => ({ notify: true as const, method, params });
+const spawned = note("item/completed", { item: { type: "collabAgentToolCall", id: "spawn", tool: "spawnAgent", status: "completed", senderThreadId: THREAD, receiverThreadIds: [CHILD] } });
+const childTurn = note("turn/started", { threadId: CHILD, turn: { id: "child-turn" } });
+const childDone = note("turn/completed", { threadId: CHILD, turn: { id: "child-turn", status: "completed", items: [], error: null } });
+const command = note("item/started", { item: { type: "commandExecution", id: "c1", source: "unifiedExecStartup", command: "/bin/zsh -lc 'sleep 40'", status: "inProgress" } });
+const ask = { method: "item/commandExecution/requestApproval", params: { itemId: "c1", command: "/bin/zsh -lc 'touch a'" } };
+const usage = (totalTokens: number) => note("thread/tokenUsage/updated", { turnId: TURN, tokenUsage: { total: {}, last: { totalTokens, inputTokens: totalTokens, cachedInputTokens: 0, outputTokens: 0 }, modelContextWindow: 1000 } });
+
+const turns = (d: Daemon, id: string) => d.parts(id).filter((p) => p.type === "turn_result").length;
+/** Sends the prompts one after the other; the ids of their messages. */
+async function run(d: Daemon, id: string, ...texts: string[]) {
+  for (const text of texts) {
+    const n = turns(d, id);
+    await d.prompt(id, text);
+    await until(() => turns(d, id) > n && d.state(id) === "idle");
+  }
+  return d.parts(id).filter((p) => p.type === "user_text").map((p) => p.id as string);
+}
+const preview = (d: Daemon, id: string, userMessageId: string) => d.request({ type: "session.rewindPreview", sessionId: id, userMessageId });
+const rewind = (d: Daemon, id: string, userMessageId: string, mode = "conversation") => d.request({ type: "session.rewind", sessionId: id, userMessageId, mode });
+const notices = (d: Daemon, id: string) => d.parts(id).filter((p) => p.type === "notice").map((p) => p.text as string);
+
+describe("Codex rewind", () => {
+  it("cuts before the prompt's turn, says that files stay, and refuses the code modes", async () => {
+    const d = await boot({ script: [script([usage(100)]), script([usage(500)]), script([usage(700)]), "plain"].join() });
+    const id = await d.session();
+    const [first, second] = await run(d, id, "one", "two", "three");
+    const turn = (n: number) => d.parts(id).filter((p) => p.type === "turn_result")[n].id.replace("turn:", "");
+    const used = () => d.events(id).filter((p) => p.type === "context_usage").at(-1).usage.totalTokens;
+    expect(used()).toBe(700);
+    expect((await preview(d, id, second!)).result).toEqual({ filesChanged: [], insertions: 0, deletions: 0, conversation: true, modes: ["conversation"], filesKept: true });
+    for (const mode of ["code", "both"]) expect(await rewind(d, id, second!, mode)).toMatchObject({ type: "error", code: "rewind_failed", message: expect.stringContaining("files stay") });
+    expect(d.sent("thread/revert")).toEqual([]);
+    expect((await rewind(d, id, second!)).type).toBe("reply");
+    expect(d.sent("thread/revert")).toEqual([{ threadId: id, beforeTurnId: turn(1) }]);
+    expect(d.parts(id).filter((p) => p.type === "rewind").map((p) => p.userMessageId)).toEqual([second]);
+    expect(used()).toBe(100);
+    // The first prompt, then a new one.
+    expect((await rewind(d, id, first!)).type).toBe("reply");
+    expect(used()).toBe(0);
+    await run(d, id, "four");
+  });
+
+  it.each([
+    ["a message that joined a turn", [note("item/completed", { item: { type: "userMessage", id: "u2", clientId: "joined", content: [{ type: "text", text: "also" }] } })], "joined", "joined a running turn"],
+    ["a message Codex never read", [], "unknown", "never read"],
+    ["a running subagent", [spawned, childTurn], undefined, "Background work still runs"],
+    ["a running command", [command], undefined, "Background work still runs"],
+  ])("is refused, with nothing cut: %s", async (_name, lines, target, message) => {
+    const d = await boot({ script: script(lines) });
+    const id = await d.session();
+    const [prompt] = await run(d, id, "one");
+    expect(await rewind(d, id, target ?? prompt!)).toMatchObject({ type: "error", message: expect.stringContaining(message) });
+    if (target) expect(await preview(d, id, target)).toMatchObject({ type: "error", message: expect.stringContaining(message) });
+    expect(d.sent("thread/revert")).toEqual([]);
+    expect(d.parts(id).some((p) => p.type === "rewind")).toBe(false);
+  });
+
+  it("is refused during a turn", async () => {
+    const d = await boot({ script: ["plain", script([ask])].join() });
+    const id = await d.session();
+    const [prompt] = await run(d, id, "one");
+    await d.prompt(id, "two");
+    await d.card(id);
+    expect(await rewind(d, id, prompt!)).toMatchObject({ type: "error", message: "Stop the turn first" });
+    expect(d.sent("thread/revert")).toEqual([]);
+  });
+
+  it("a cut Codex refuses leaves the session as it is; a prompt during the rewind is refused", async () => {
+    const d = await boot({ script: "plain,plain", env: { FAKE_CODEX_REVERT_ERROR: "disk full" } });
+    const id = await d.session();
+    const [prompt] = await run(d, id, "one");
+    const cut = rewind(d, id, prompt!);
+    expect(await d.request({ type: "session.prompt", sessionId: id, text: "two" })).toMatchObject({ type: "error", message: "Rewinding; send again in a moment" });
+    expect(await cut).toMatchObject({ type: "error", message: expect.stringContaining("disk full") });
+    expect(d.parts(id).some((p) => p.type === "rewind")).toBe(false);
+    await run(d, id, "three");
+  });
+
+  it("a wide subagent of a cut turn is still deleted before a stricter turn", async () => {
+    const d = await boot({ script: [script([spawned, childTurn, childDone]), "plain"].join(), allowBypass: true });
+    const id = await d.session("bypassPermissions");
+    const [prompt] = await run(d, id, "one");
+    expect((await rewind(d, id, prompt!)).type).toBe("reply");
+    await d.request({ type: "session.setPermissionMode", sessionId: id, mode: "default" });
+    expect(d.sent("thread/delete")).toEqual([{ threadId: CHILD }]);
+  });
+});
+
+describe("Codex slash commands", () => {
+  it("lists /compact and /clear; Quick compact is a gap", async () => {
+    const d = await boot();
+    const id = await d.session();
+    expect(d.parts(id).find((p) => p.type === "commands").commands.map((c: { name: string }) => c.name)).toEqual(["compact", "clear"]);
+    expect((await d.list()).engines.find((e) => e.engine === "codex").capabilities).toMatchObject({ slashCommands: true, quickCompact: false, quickCompactInPlace: false });
+    expect(await d.request({ type: "session.quickCompact", sessionId: id })).toMatchObject({ type: "error", message: expect.stringContaining("Use /compact") });
+  });
+
+  it("/compact runs as a turn with one manual divider; it is refused in an empty session and during a turn", async () => {
+    const d = await boot({ script: ["compact", "compact", script([ask])].join() });
+    const id = await d.session();
+    await d.prompt(id, "/compact");
+    await until(() => notices(d, id).includes("Nothing to compact yet"));
+    await run(d, id, "one");
+    await d.prompt(id, " /compact ");
+    await until(() => turns(d, id) === 2 && d.state(id) === "idle");
+    expect(d.sent("thread/compact/start")).toEqual([{ threadId: id }]);
+    expect(d.parts(id).filter((p) => p.type === "compaction")).toMatchObject([{ trigger: "manual" }]);
+    expect(d.parts(id).filter((p) => p.type === "user_text").map((p) => p.text)).toEqual(["one"]);
+    await d.prompt(id, "two");
+    await d.card(id);
+    await d.prompt(id, "/compact");
+    await until(() => notices(d, id).includes("Stop the turn first"));
+    expect(d.sent("thread/compact/start")).toHaveLength(1);
+  });
+
+  it("/compact can be stopped; a compaction of Codex's own after it is not shown as manual", async () => {
+    const auto = note("item/completed", { item: { type: "contextCompaction", id: "auto" } });
+    // The compact turn waits for its Stop.
+    const d = await boot({ script: ["plain", script([], { open: true, method: "thread/compact/start" }), script([auto])].join() });
+    const id = await d.session();
+    await run(d, id, "one");
+    await d.prompt(id, "/compact");
+    await until(() => d.state(id) === "running" && d.sent("thread/compact/start").length === 1);
+    await d.request({ type: "session.interrupt", sessionId: id });
+    await until(() => d.state(id) === "idle" && d.parts(id).some((p) => p.type === "turn_interrupted"));
+    expect(d.sent("turn/interrupt")).toHaveLength(1);
+    await run(d, id, "two");
+    expect(d.parts(id).filter((p) => p.type === "compaction")).toMatchObject([{ trigger: "auto" }]);
+  });
+
+  it("text behind /compact or /clear makes it a prompt", async () => {
+    const d = await boot({ script: "plain,plain" });
+    const id = await d.session();
+    await run(d, id, "/compact the text of notes.txt", "/clear the folder");
+    expect(d.sent("turn/start").map((p) => p.input[0].text)).toEqual(["/compact the text of notes.txt", "/clear the folder"]);
+  });
+
+  it("/clear moves the queue, the mode and the model to a new session; the old one stays", async () => {
+    const d = await boot({ script: ["plain", script([ask]), "plain"].join() });
+    const id = await d.session("acceptEdits");
+    await d.request({ type: "session.setModel", sessionId: id, model: "mock-code" });
+    await run(d, id, "one");
+    const cleared = d.prompt(id, "/new");
+    // Sent while the new session is made: refused, so its text is not lost.
+    expect(await d.request({ type: "session.prompt", sessionId: id, text: "too early" })).toMatchObject({ type: "error", message: "Starting a new session; send again in a moment" });
+    await cleared;
+    const heir = () => d.parts(id).find((p) => p.type === "session_cleared")?.sessionId as string;
+    await until(() => !!heir());
+    expect((await d.list()).sessions.map((s) => [s.id, s.permissionMode, s.model])).toEqual(expect.arrayContaining([[id, "acceptEdits", "mock-code"], [heir(), "acceptEdits", "mock-code"]]));
+    expect(d.sent("thread/start")[1]).toEqual(d.sent("thread/start")[0]);
+    expect(d.parts(id).some((p) => p.type === "rewind")).toBe(false);
+    // Refused during a turn, with a notice.
+    const next = heir();
+    await d.request({ type: "session.subscribe", sessionId: next, sinceSeq: 0 });
+    await d.prompt(next, "two");
+    const card = await d.card(next);
+    await d.prompt(next, "/clear");
+    await until(() => notices(d, next).includes("Stop the turn first"));
+    // What waits in the queue goes with a /clear that is sent while it waits.
+    await d.request({ type: "session.enqueue", sessionId: next, text: "/clear" });
+    await d.request({ type: "session.enqueue", sessionId: next, text: "queued" });
+    await d.respond(card, "deny");
+    await until(() => d.sent("turn/start").length === 3);
+    const last = d.parts(next).find((p) => p.type === "session_cleared").sessionId;
+    expect(d.sent("turn/start")[2]).toMatchObject({ threadId: last, input: [{ text: "queued" }] });
+  });
+});

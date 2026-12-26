@@ -10,22 +10,25 @@ const recording = (name: string): Msg[] => readFileSync(new URL(`./fixtures/code
 const byId = (parts: Part[]) => new Map(parts.map((p) => [p.id, p]));
 
 describe("Codex parts", () => {
-  it.each(["shell", "edit", "deny", "mcp", "plan", "bg-shell"])("%s: the history gives the parts of the live run", (name) => {
+  it.each(["shell", "edit", "deny", "mcp", "plan", "bg-shell", "compact"])("%s: the history gives the parts of the live run", (name) => {
     const live = new CodexMapper();
     const parts: Part[] = [];
-    const items: unknown[] = [];
+    const turns: { id: string; status: string; items: unknown[] }[] = [];
     for (const { from, msg } of recording(name)) {
+      if (from === "client" && msg.method === "thread/compact/start") live.manualCompact = true;
+      if (from === "server" && msg.method === "turn/started") turns.push({ id: `t${turns.length}`, status: "completed", items: [] });
       if (from !== "server" || !msg.method || msg.params?.item === undefined) {
         if (from === "server" && msg.method === "turn/completed") parts.push(...live.endTurn());
         else if (from === "server" && msg.method) parts.push(...live.event(msg.method, msg.params));
         continue;
       }
-      if (msg.method === "item/completed") items.push(msg.params.item);
+      if (msg.method === "item/completed") turns.at(-1)!.items.push(msg.params.item);
       parts.push(...live.event(msg.method, msg.params));
     }
-    const stored = new CodexMapper().history([{ id: "t", status: "completed", items }]);
+    const stored = new CodexMapper().history(turns);
     const shown = byId(parts);
     expect([...byId(stored).keys()].sort()).toEqual([...shown.keys()].sort());
+    if (name === "compact") expect(stored.filter((p) => p.type === "compaction")).toMatchObject([{ trigger: "manual" }]);
     for (const p of stored) expect(shown.get(p.id)).toMatchObject(p.type === "tool_call" ? { tool: p.tool, input: p.input, status: p.status } : p.type === "user_text" ? { text: p.text } : p);
   });
 

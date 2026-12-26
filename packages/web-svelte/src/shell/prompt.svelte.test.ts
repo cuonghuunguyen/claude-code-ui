@@ -1394,6 +1394,16 @@ it("draft keeps the chip across a remount", async () => {
   expect(chips(second.el)).toHaveLength(1);
 });
 
+it("an Engine that never restores files says so before the rewind", async () => {
+  const kept = { filesChanged: [], insertions: 0, deletions: 0, conversation: true, modes: ["conversation" as const] };
+  const d = await render({ rewindTo: "u1", onRewindPreview: async () => ({ ...kept, filesKept: true as const }) }, userView("go"));
+  await vi.waitFor(() => expect(d.byId("rewind-files-kept")?.textContent).toBe("Files stay as they are. Only the conversation goes back."));
+  unmount();
+  const other = await render({ rewindTo: "u1", onRewindPreview: async () => kept }, userView("go"));
+  await vi.waitFor(() => expect(other.byId("rewind-panel")!.querySelectorAll("button").length).toBeGreaterThan(1));
+  expect(other.byId("rewind-files-kept")).toBeNull();
+});
+
 it("rewind puts the prompt back with its chip", async () => {
   const d = await render({ rewindTo: "u1", onRewindPreview: async () => ({ filesChanged: [], insertions: 0, deletions: 0, conversation: true }) }, userView(tagged));
   await vi.waitFor(() => expect(d.byId("rewind-panel")!.querySelectorAll("button").length).toBeGreaterThan(1));

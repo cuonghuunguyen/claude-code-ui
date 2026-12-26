@@ -1,7 +1,8 @@
 // The Codex catalogue (docs/spec.md "Codex engine"): creates and deletes the sessions of the daemon's app-server. Stored threads are not listed or restored yet.
 import { existsSync } from "node:fs";
+import { gapReason } from "@claude-ui/protocol";
 import { EngineError, type CatalogueContext, type EngineCatalogue } from "./engine-catalogue.ts";
-import { CODEX_CAPABILITIES, createCodexEngine } from "./codex-engine.ts";
+import { CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine } from "./codex-engine.ts";
 import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
 import { CodexError, type CodexServer } from "./codex-server.ts";
 import { Session } from "./session.ts";
@@ -28,6 +29,26 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer)
     await server.request("thread/delete", { threadId: id }).catch((err) => (GONE.test((err as Error).message) ? undefined : Promise.reject(failure(err))));
   }
 
+  /** The id of a new empty thread; undefined when the folder is being removed. */
+  async function startThread(cwd: string): Promise<string | undefined> {
+    const result = await server.request<{ thread?: { id?: unknown } }>("thread/start", { cwd, ...START_POLICY, config: THREAD_CONFIG }).catch((err) => Promise.reject(failure(err)));
+    const id = result?.thread?.id;
+    if (typeof id !== "string" || !isCodexId(id)) throw new EngineError("codex_failed", "Codex started a thread without an id claude-ui knows");
+    if (!ctx.isRemoving(cwd) && existsSync(cwd)) return id;
+    await forget(id);
+    return undefined;
+  }
+
+  /** `/clear`: a new session with the settings of the cleared one. Not tracked here: `onCleared` tracks it. */
+  engine.createHeir = async (cwd, carried) => {
+    const id = await startThread(cwd);
+    if (!id) return undefined;
+    const { model, permissionMode, effort } = carried;
+    ctx.saveSettings(() => ctx.settings.set(id, { model, permissionMode, effort }));
+    made.set(id, cwd);
+    return new Session(cwd, { ...ctx.sessionOpts(carried), engine }, { id });
+  };
+
   return {
     engine,
     listScope: "roots",
@@ -38,13 +59,8 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer)
     startMode: async () => "default",
     create: async (cwd, initial) => {
       // The mode goes with each turn; an effort of the request has no meaning yet.
-      const result = await server.request<{ thread?: { id?: unknown } }>("thread/start", { cwd, ...START_POLICY, config: THREAD_CONFIG }).catch((err) => Promise.reject(failure(err)));
-      const id = result?.thread?.id;
-      if (typeof id !== "string" || !isCodexId(id)) throw new EngineError("codex_failed", "Codex started a thread without an id claude-ui knows");
-      if (ctx.isRemoving(cwd) || !existsSync(cwd)) {
-        await forget(id);
-        return undefined;
-      }
+      const id = await startThread(cwd);
+      if (!id) return undefined;
       const s = ctx.track(new Session(cwd, { ...ctx.sessionOpts(initial), engine }, { id }));
       made.set(id, cwd);
       ctx.addProject(cwd);
@@ -67,8 +83,8 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer)
     delete: (id) => forget(id),
     forkForAside: unavailable,
     fork: unavailable,
-    quickCompact: unavailable,
-    commands: async () => [],
+    quickCompact: async () => ({ unavailable: gapReason(CODEX_SUPPORT.quickCompact)! }),
+    commands: async () => CODEX_COMMANDS,
     agents: async () => ({ agents: [] }),
     models: async () => {
       const { data } = await server.request<{ data: { model: string; displayName: string; description: string; hidden: boolean; isDefault: boolean }[] }>("model/list", {}).catch((err) => Promise.reject(failure(err)));
