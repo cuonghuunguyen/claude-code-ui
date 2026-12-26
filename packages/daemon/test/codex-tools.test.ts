@@ -37,14 +37,14 @@ describe("daemon tools in a Codex session", () => {
     ["dontAsk", [], [true, false, false]],
     ["bypassPermissions", [], [true, true, true]],
   ])("%s: reads run, the rest asks or is refused; what was refused left nothing behind", async (mode, asked, ran) => {
-    const d = await start({ script: script([...toolCall("orchestration", "worker_list", {}, "c1"), ...toolCall("claude_ui", "terminal_open", { title: "T" }, "c2"), ...startWorker("c3"), ...toolCall("orchestration", "worker_send", { name: "none", prompt: "x" }, "c4")]) });
+    const d = await start({ script: script([...toolCall("orchestration", "worker_list", {}, "c1"), ...toolCall("claude_ui", "terminal_open", { title: "T" }, "c2"), ...startWorker("c3"), ...toolCall("orchestration", "worker_send", { name: "none", prompt: "x" }, "c4"), ...["output", "stop"].flatMap((t) => toolCall("claude_ui", `inline_task_${t}`, { id: "none" }, t))]) });
     const id = await d.session(mode);
     await d.prompt(id);
     for (let n = 1; n <= asked.length; n++) await d.respond(await d.card(id, n), "deny");
     await d.idle(id);
     expect(cards(d, id).map((c) => c.tool.split("__").at(-1))).toEqual(asked);
-    // There is no worker `none`: that call fails where it runs, and is denied where it does not.
-    expect(d.answers().map((a) => a.success)).toEqual([...ran, false]);
+    // There is no worker or inline task `none`: that call fails where it runs, and is denied where it does not.
+    expect(d.answers().map((a) => a.success)).toEqual([...ran, false, false, false]);
     expect((await terminals(d)).map((t) => t.title)).toEqual(ran[1] ? ["T"] : []);
     expect(await workers(d)).toHaveLength(ran[2] ? 1 : 0);
     expect(calls(d, id).filter((c) => c.status === "denied").map((c) => c.id)).toEqual([...["c1", "c2", "c3"].filter((_, n) => !ran[n]), ...(["plan", "dontAsk"].includes(mode) ? ["c4"] : [])]);
@@ -248,7 +248,7 @@ describe("daemon tools in a Codex session", () => {
     for (const t of params.dynamicTools) expect(t.description.length).toBeLessThanOrEqual(1024);
     const [workersOf, terminalsOf] = params.dynamicTools.map((t: any) => t.tools);
     expect(workersOf.map((t: any) => t.name)).toContain("worker_start");
-    expect(terminalsOf.map((t: any) => t.name).sort()).toEqual(["fork", "inline_task", "terminal_close", "terminal_list", "terminal_open", "terminal_read", "terminal_run"]);
+    expect(terminalsOf.map((t: any) => t.name).sort()).toEqual(["fork", "inline_task", "inline_task_output", "inline_task_stop", "terminal_close", "terminal_list", "terminal_open", "terminal_read", "terminal_run"]);
     expect(workersOf[0]).toMatchObject({ type: "function", description: expect.any(String), inputSchema: { type: "object", properties: { name: expect.any(Object) } } });
     expect(params.developerInstructions).toMatch(/^Answer in Latin\.\n\nTools to start and drive worker sessions\.[^]*terminal_list/);
   });

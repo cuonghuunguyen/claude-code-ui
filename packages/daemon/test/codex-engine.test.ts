@@ -256,6 +256,7 @@ describe("Codex session after the process ended", () => {
     const server = {
       attach: (_: string, h: never) => ((handler = h), () => {}),
       running: () => true,
+      closed: () => false,
       request: (method: string) => {
         calls.push(method);
         if (method === "thread/resume" && calls.length === 1) return new Promise((r) => (release = r));

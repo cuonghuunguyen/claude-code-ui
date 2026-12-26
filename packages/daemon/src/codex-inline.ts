@@ -6,6 +6,7 @@ import type { PermissionMode } from "@claude-ui/protocol";
 import { policyOf, START_POLICY, stricterOf } from "./codex-modes.ts";
 import { callRun, Run, type RunHost, type Verdict } from "./codex-run.ts";
 import { ToolError } from "./daemon-mcp.ts";
+import type { BackgroundRun } from "./inline-background.ts";
 import { INLINE_OUTPUT_TOKENS, withDenials, type InlineHooks, type InlineResult, type InlineSpec } from "./inline-types.ts";
 import { clean, clip, INLINE_SYSTEM } from "./opencode-inline.ts";
 
@@ -128,19 +129,31 @@ async function modelOf(host: RunHost, wanted: string | undefined) {
   return { model: wanted, effort: own.effort && levels.includes(own.effort) ? own.effort : ((row.defaultReasoningEffort as string | undefined) ?? null) };
 }
 
+/** A run that goes on after its call. */
+export type CodexBackground = BackgroundRun & {
+  /** Its commands keep the policy of `mode`; without Bash each request is judged by the mode of the session then. */
+  bash: boolean;
+  mode?: PermissionMode;
+  /** Its end is shown and the model is told. */
+  done?: Promise<unknown>;
+};
+
 /** `EngineSession.inlineTask` of Codex. Rejects when no turn ran: the call then failed. */
-export async function inlineTask(host: RunHost, spec: InlineSpec, hooks: InlineHooks): Promise<InlineResult> {
-  if (hooks.background) throw new ToolError("This engine cannot run background inline tasks.");
+export async function inlineTask(host: RunHost, spec: InlineSpec, hooks: InlineHooks, background?: CodexBackground): Promise<InlineResult> {
   const at = Date.now();
   const modes = host.modes();
   const cardId = hooks.toolUseId;
   const { cwd } = host;
   if (!modes || !cardId || !cwd) throw new ToolError("An inline task needs a running turn of this session.");
   const mode = stricterOf(modes.turn, modes.now);
-  const run = new Run(mode, { title: spec.title, maxOutput: INLINE_OUTPUT_TOKENS, ...(spec.maxTurns && { maxTurns: spec.maxTurns }), judge: judgeOf(spec, mode, cwd) });
+  const run = new Run(mode, { title: spec.title, maxOutput: INLINE_OUTPUT_TOKENS, ...(spec.maxTurns && { maxTurns: spec.maxTurns }), judge: judgeOf(spec, mode, cwd), ...(background && { background: true as const }) });
   const bash = has(spec, "Bash");
   const shell = bash || has(spec, "Read", "Grep", "Glob");
   let model = "";
+  if (background) {
+    background.mode = mode;
+    background.progress = () => ({ model: model || background.model, turns: run.collector.turns, tokens: run.collector.tokens, steps: run.collector.steps() });
+  }
   const end = await callRun(host, run, cardId, hooks.signal, async () => {
     const chosen = await modelOf(host, spec.model || hooks.settings?.codexModel);
     model = chosen.model;

@@ -437,6 +437,7 @@ export function createDaemon(opts: {
       // Queued messages wait for the reset (after an automatic continue), else for the user: sending into the limit would burn them one by one.
       queue.hold(id, at ? at + (opts.autoContinue?.graceMs ?? RESET_GRACE_MS) + (opts.autoContinue?.gapMs ?? CONTINUE_GAP_MS) : undefined);
     },
+    promptQueued: (id: string) => queue.sends(id),
     onTurnEnded: (id: string) => autoContinue.turnEnded(id),
     onBusyChange: (id: string, busy: boolean) => {
       if (turnMarks.busy(id, busy)) broadcast({ type: "sessions.changed" });

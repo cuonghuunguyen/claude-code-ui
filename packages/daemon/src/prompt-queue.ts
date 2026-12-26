@@ -86,6 +86,11 @@ export function createPromptQueue(o: {
     },
     /** A send of the queue is in flight (a command arriving now must queue behind it to keep the submit order). */
     sending: (id: string) => !!map.get(id) && (map.get(id)!.inflight || map.get(id)!.now > 0),
+    /** The queue sends now or in a moment: a turn that nobody asked for waits. */
+    sends(id: string) {
+      const e = map.get(id);
+      return !!e && (e.inflight || e.now > 0 || (e.items.length > 0 && !e.held && o.itemReady?.(id, e.items[0]!) !== false));
+    },
     /** Pauses sending until `until` (ms) or, without it, until release(). */
     hold(id: string, until?: number) {
       const e = entry(id);

@@ -96,6 +96,8 @@ export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
   /** The turn just ended because the plan usage limit was hit (assistant error rate_limit); `resetsAt` ms from its rejected rate_limit_event. */
   /** `relative`: `resetsAt` is computed from the hit (OpenCode), so it differs at every hit of one limit. */
   onLimitStop?: (id: string, resetsAt: number | undefined, relative?: boolean) => void;
+  /** The daemon's queue is about to send a prompt of the user (Codex: the end notice of a background inline task lets it go first). */
+  promptQueued?: (id: string) => boolean;
   /** A turn ended without a limit stop (OpenCode engines): ends the count of automatic continues after a relative limit stop. */
   onTurnEnded?: (id: string) => void;
   /** GH-1287: the session became busy (running, needs_input, or idle with a background task of its own query) or settled. */

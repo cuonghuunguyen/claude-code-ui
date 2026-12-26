@@ -360,13 +360,12 @@ SCENARIOS.push(
   },
 );
 
-// Background inline task (GH-1075): the run goes on after the call returned; its end shows as the call's final result and goes into the conversation as a notice (Claude and OpenCode 1 start a
+// Background inline task (GH-1075): the run goes on after the call returned; its end shows as the call's final result and goes into the conversation as a notice (Claude, Codex and OpenCode 1 start a
 // turn for it once the parent's turn ended; OpenCode 2 queues it for the server to do so). The parent's turn is the held call of the inline_task scenario; the run is the recorded one.
 SCENARIOS.push({
   name: "background inline task ends with the call's final result and a notice",
   feature: "inlineTask",
-  without: { codex: "An inline task of a Codex session runs in the foreground only." },
-  fixtures: { claude: "hand-inline-bg-call", claudeInline: "rec-inline", opencode1: "hand-inline-bg-call,rec-inline,inline-notice", opencode2: "hand-inline-bg-call,rec-inline" },
+  fixtures: { claude: "hand-inline-bg-call", claudeInline: "rec-inline", opencode1: "hand-inline-bg-call,rec-inline,inline-notice", opencode2: "hand-inline-bg-call,rec-inline", codex: "inline-bg-call,shell,plain" },
   async play(run) {
     run.start("use an inline task to read notes.txt");
     // OpenCode: the call has completed with the placeholder naming the task id (the run finds its call by it).
@@ -381,12 +380,24 @@ SCENARIOS.push({
     for (const want of ["<task-type>inline_task</task-type>", "<status>completed</status>", "<result>"]) if (!notice!.includes(want)) throw new Error(`the notice lacks ${want}: ${notice}`);
   },
   expected: [
-    { kind: "user_text", child: false },
-    { kind: "tool", tool: "mcp__claude-ui__inline_task", child: false },
-    { kind: "tool", tool: "Read", status: "done", child: true },
-    { kind: "tool_result", error: false, child: true },
-    { kind: "assistant_text", child: true },
-    { kind: "tool_result", error: false, child: false },
+    { adapters: ["claude", "opencode1", "opencode2"], steps: [
+        { kind: "user_text", child: false },
+        { kind: "tool", tool: "mcp__claude-ui__inline_task", child: false },
+        { kind: "tool", tool: "Read", status: "done", child: true },
+        { kind: "tool_result", error: false, child: true },
+        { kind: "assistant_text", child: true },
+        { kind: "tool_result", error: false, child: false },
+      ] },
+    // Codex reads files with commands.
+    { adapters: ["codex"], steps: [
+        { kind: "user_text", child: false },
+        { kind: "tool", tool: "mcp__claude-ui__inline_task", child: false },
+        { kind: "assistant_text", child: true },
+        { kind: "tool", tool: "Bash", status: "done", child: true },
+        { kind: "tool_result", error: false, child: true },
+        { kind: "assistant_text", child: true },
+        { kind: "tool_result", error: false, child: false },
+      ] },
   ],
   optional: ["thinking", "interrupted", { kind: "assistant_text", child: false }, { kind: "user_text", child: true }],
 });

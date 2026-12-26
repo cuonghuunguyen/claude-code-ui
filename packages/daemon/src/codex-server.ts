@@ -77,6 +77,8 @@ export type CodexServer = {
   running(): boolean;
   /** Codex is turned off: every request that does not stop something fails. */
   off(): boolean;
+  /** The daemon ends. */
+  closed(): boolean;
   /** The environment of the process. */
   env(): NodeJS.ProcessEnv;
   /** Each notification `method`, of any thread or none. The returned function ends it. */
@@ -486,6 +488,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
       }
     },
     reset: drop,
+    closed: () => closed,
     close: async () => {
       closed = true;
       await Promise.all([drop(), ...[...helpers].map((h) => h.close())]);

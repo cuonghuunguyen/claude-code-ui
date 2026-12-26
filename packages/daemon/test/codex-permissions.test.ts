@@ -301,6 +301,9 @@ describe("Codex reports a turn late", () => {
       up: true,
       running: () => server.up,
       off: () => false,
+      closed: () => false,
+      redact: { text: (t: string) => t },
+      env: () => ({}),
       request: (method: string, params: object) =>
         method === "config/read" ? Promise.resolve({ config: { model: "m" } })
         : /\/list$/.test(method) && !(method === "thread/turns/list" && (params as { threadId: string }).threadId === T) ? Promise.resolve({ data: method === "thread/list" && !(params as { archived?: boolean }).archived ? kids : [] }) // no turn of another Codex
@@ -1575,6 +1578,73 @@ describe("Codex reports a turn late", () => {
         await vi.advanceTimersByTimeAsync(4_000);
         expect([first, wider.interrupted()]).toEqual([first, ["next-turn"]]);
       }
+    });
+
+    describe("and the end of a background inline task", () => {
+      const isEnd = (s: Stub) => texts(s).map((t) => (/^<task-notification>/.test(t) ? "end" : t));
+      /** Turn t2 is over and its inline task still starts; `fails()`: that one ended. */
+      async function task() {
+        const s = await later();
+        await begin(s, "t2", "second");
+        void s.session.run.inlineTask({ text: "x", title: "Look", tools: ["Read"], mcp: [] }, { signal: new AbortController().signal, toolUseId: "i1", taskId: "i1", background: true });
+        await s.flush();
+        s.notify("turn/completed", "t2", "completed");
+        const fails = async () => (s.of("thread/start")[0]!.reject(new Error("no thread")), s.flush());
+        return { ...s, fails };
+      }
+
+      it("the end waits for that turn, also while it can still come, and does not join it", async () => {
+        for (const comes of [true, false]) {
+          const s = await task();
+          s.ends();
+          await s.fails();
+          expect(isEnd(s)).toEqual(["first", "second"]);
+          if (comes) {
+            s.report("r1");
+            await vi.advanceTimersByTimeAsync(2_000);
+            expect(isEnd(s)).toEqual(["first", "second"]);
+            s.notify("turn/completed", "r1", "completed");
+            await s.flush();
+          } else await vi.advanceTimersByTimeAsync(1_100);
+          expect([isEnd(s), s.of("turn/steer")]).toEqual([["first", "second", "end"], []]);
+        }
+      });
+
+      it("an end that joined one which was stopped at its start is sent again by the daemon, not by the user", async () => {
+        const s = await task();
+        void s.session.setPermissionMode("default");
+        await s.settleChild();
+        await s.fails();
+        await vi.advanceTimersByTimeAsync(3_100);
+        expect(isEnd(s)).toEqual(["first", "second", "end"]);
+        s.report("r1");
+        s.of("turn/start")[2]!.resolve({ turn: { id: "r1" } });
+        await s.flush();
+        s.notify("turn/completed", "r1", "interrupted");
+        await vi.advanceTimersByTimeAsync(3_100);
+        expect(isEnd(s)).toEqual(["first", "second", "end", "end"]);
+        expect(s.notices().filter((t) => /Send it again/.test(t))).toEqual([]);
+      });
+
+      it("an end whose turn Codex refuses goes with the next prompt", async () => {
+        const s = await task();
+        s.ends();
+        await vi.advanceTimersByTimeAsync(1_100);
+        await s.fails();
+        s.of("turn/start")[2]!.reject(new Error("Codex refused the request: busy"));
+        await s.flush();
+        expect(s.session.currentState()).toBe("idle");
+        expect(s.of("thread/inject_items")).toHaveLength(1);
+        s.of("thread/inject_items")[0]!.reject(new Error("Codex refused the request: busy"));
+        await s.flush();
+        s.session.prompt("third");
+        await s.flush();
+        expect(isEnd(s)).toEqual(["first", "second", "end"]);
+        expect(s.of("thread/inject_items").map((c) => c.params.items[0].content[0].text)).toEqual([expect.stringContaining("no thread"), expect.stringContaining("no thread")]);
+        s.of("thread/inject_items")[1]!.resolve({});
+        await s.flush();
+        expect(isEnd(s)).toEqual(["first", "second", "end", "third"]);
+      });
     });
 
     it("a rewind to a prompt that joined it is refused: it would cut the answer before the prompt too", async () => {

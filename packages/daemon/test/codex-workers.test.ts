@@ -446,6 +446,34 @@ describe("a Codex worker", () => {
     expect(d.sent("thread/unsubscribe")).toEqual([]);
   });
 
+  describe("with a background inline task", () => {
+    const starts = [...toolCall("claude_ui", "inline_task", { prompt: "Look", run_in_background: true }, "i1"), note("item/completed", { item: { type: "agentMessage", id: "bg", text: "started" } })];
+    const task = (d: Daemon) => d.sent("turn/start").find((p) => p.input[0].text === "Look")?.threadId;
+
+    it("stays open until the turn for its end is over, then closes", async () => {
+      const d = await start({ orchestration: { closeFinished: true }, env: { FAKE_CODEX_FORK_START_MS: "700" }, script: [script(starts), say("found"), say("RESULT: ok")] });
+      const c = await claude(d, "acceptEdits");
+      await c.start();
+      const first = await c.event();
+      expect(first).toMatchObject({ type: "turn_end", result: "started" });
+      expect(first).not.toHaveProperty("closed");
+      expect((await c.call("worker_close", { name: "w1" })).error).toMatch(/still runs background work/);
+      expect(await c.event()).toMatchObject({ type: "turn_end", result: "RESULT: ok", closed: true });
+      expect(await c.list()).toMatchObject({ live: false });
+    });
+
+    it("worker_close during its turn ends the task too, without a turn for it", async () => {
+      const d = await start({ orchestration: { closeFinished: false }, script: [script(starts, { open: true }), script([], { open: true })] });
+      const c = await claude(d, "acceptEdits");
+      const w = await c.start();
+      await until(() => !!task(d));
+      expect(await c.call("worker_close", { name: "w1" })).toEqual({ name: "w1", closed: true });
+      expect(await c.list()).toMatchObject({ state: "idle", live: false });
+      expect(d.sent("turn/interrupt").map((p) => p.threadId).sort()).toEqual([w.sessionId, task(d)].sort());
+      expect(d.sent("turn/start")).toHaveLength(2);
+    });
+  });
+
   /** The turn is over, its subagent runs and asks; once answered it ends. */
   const asksLater = (text: string) =>
     script(

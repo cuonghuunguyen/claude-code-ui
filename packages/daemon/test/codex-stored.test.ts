@@ -345,6 +345,7 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
     const server = {
       attach: (_: string, h: never) => ((handler = h), () => {}),
       adopt: () => {},
+      closed: () => false,
       running: () => true,
       request: (method: string, p: { ancestorThreadId?: string; archived?: boolean; threadId?: string }) => {
         calls.push(method);
