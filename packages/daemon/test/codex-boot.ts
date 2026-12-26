@@ -68,6 +68,7 @@ export async function boot(o: { codex?: false | "switch"; env?: Record<string, s
     appSettings,
     settingsFile: join(root, "sessions.json"),
     claudeDir: join(root, "claude"),
+    assistantDir: join(root, "assistant"),
     projectsDir,
     ...(o.uploadDir ? { uploadDir: o.uploadDir, uploadSweepMs: 50, uploadSweepFirstMs: 10 } : { uploadSweepMs: 0 }),
     hostnames: [OTHER_HOST],

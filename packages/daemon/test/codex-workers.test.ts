@@ -186,7 +186,7 @@ describe("a Codex worker", () => {
     expect(await wide.start()).toMatchObject({ mode: "auto" });
     for (const t of d.sent("turn/start")) expect(t).toMatchObject({ approvalsReviewer: "auto_review", sandboxPolicy: { type: "workspaceWrite" } });
     const strict = await claude(d, "dontAsk");
-    expect(await strict.start()).toEqual({ error: "A Codex worker in dontAsk could only read. Pass mode: plan, default, acceptEdits or auto." });
+    expect(await strict.start()).toEqual({ error: "A Codex session in dontAsk could only read. Pass mode: plan, default, acceptEdits or auto." });
     expect((await strict.card()).title).toContain("the call will fail");
   });
 
@@ -342,6 +342,18 @@ describe("a Codex worker", () => {
     await until(() => d.answers().length === 3);
     expect(d.sent("turn/start").slice(3).map((p) => p.threadId)).toEqual([w, id]);
     expect(JSON.parse(answer(d, 2)).events).toMatchObject([{ name: "w1", type: "turn_end", result: "two" }]);
+  });
+
+  it("whose turn fails, or whose app-server ends, reports why in the event and in worker_read (GH-1413)", { tags: ["regression"] }, async () => {
+    const d = await start({ script: [script([], { failed: { message: "The model is overloaded." } }), script([], { open: true })] });
+    const c = await claude(d);
+    await c.start();
+    expect(await c.event()).toMatchObject({ type: "turn_end", isError: true, result: "", error: "The model is overloaded." });
+    expect(JSON.stringify(await c.call("worker_read", { name: "w1" }))).toContain('"error: The model is overloaded."');
+    await c.call("worker_send", { name: "w1", text: "again" });
+    await until(() => d.sent("turn/start").length === 2);
+    process.kill(d.servers()[0]!, "SIGKILL");
+    expect(await c.event()).toMatchObject({ type: "turn_end", isError: true, error: expect.stringMatching(/Codex stopped.*Send a prompt to continue\.$/s) });
   });
 
   it("is closed after its turn with Close finished workers; keepOpen keeps it", async () => {
