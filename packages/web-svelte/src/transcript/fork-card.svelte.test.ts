@@ -62,3 +62,10 @@ it("a stopped fork shows as stopped", async () => {
   root.render(ForkCard, { part: sub("stopped"), run: run }); await settle();
   expect(q("run-card")!.getAttribute("data-status")).toBe("stopped");
 });
+
+it("a failed fork says why, next to what it had", async () => {
+  root.render(ForkCard, { part: sub("error"), run: run, text: "half", error: "Codex is not signed in." }); await settle();
+  if (!q("run-result")) await click(q("run-card")!.querySelector("button"));
+  expect(q("run-result")!.textContent).toContain("half");
+  expect(q("run-error")!.textContent).toBe("The run failed: Codex is not signed in.");
+});

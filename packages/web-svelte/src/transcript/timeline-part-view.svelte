@@ -90,8 +90,10 @@
     {@const items = timeline(view, part.id, { thinking: thinkingShown.current })}
     {@const text = part.status === "running" || part.status === "pending" ? "" : lastTextOf(items)}
     {@const stepItems = text ? withoutResultText(items, text) : items}
+    {@const res = resultOf(view, part)}
+    {@const error = res?.isError && typeof res.output === "string" ? res.output : undefined}
     {#snippet steps()}<Timeline {view} items={stepItems} />{/snippet}
-    <ForkCard {part} {text} awaiting={awaitingPermission(view).has(part.id)} run={{ steps, stepCount: stepCountOf(stepItems), hasParts: items.length > 0 }} onOpen={openRun && (() => openRun(part.id))} />
+    <ForkCard {part} {text} {error} awaiting={awaitingPermission(view).has(part.id)} run={{ steps, stepCount: stepCountOf(stepItems), hasParts: items.length > 0 }} onOpen={openRun && (() => openRun(part.id))} />
   {:else}
     <SubagentGroup {part} result={resultOf(view, part)} awaiting={awaitingPermission(view).has(part.id)} onOpen={openRun && (() => openRun(part.id))}>
       <Timeline {view} parentId={part.id} />

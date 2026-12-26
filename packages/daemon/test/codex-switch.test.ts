@@ -88,7 +88,7 @@ it("off after a restart: all that is saved of a session stays, also its links an
   a.close();
   const file = join(a.root, "sessions.json");
   // Older than the grace period of the clean-up, with every link a Codex session can have.
-  const entry = { ...saved(a)[id], saved: 1, coordinatorId: "00000000-0000-4000-8000-000000000001", name: "w1", watchedBy: "00000000-0000-4000-8000-000000000002", codexSubagents: { t1: { mode: "plan" } } };
+  const entry = { ...saved(a)[id], saved: 1, coordinatorId: "00000000-0000-4000-8000-000000000001", name: "w1", watchedBy: "00000000-0000-4000-8000-000000000002", codexSubagents: { t1: { mode: "plan" } }, codexForks: { t2: { callId: "f1", turns: ["u1"] } } };
   const aside = { ownerId: "00000000-0000-4000-8000-000000000003", saved: 1 };
   const ASIDE = "00000000-0000-7000-8000-0000000000aa";
   writeFileSync(file, JSON.stringify({ [id]: entry, [ASIDE]: aside }));

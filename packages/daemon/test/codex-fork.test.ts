@@ -12,7 +12,7 @@ type Daemon = Awaited<ReturnType<typeof boot>>;
 const CHILD = "00000000-0000-7000-8000-0000000000c1";
 const CHILD_TURN = "00000000-0000-7000-8000-0000000000c2";
 const READ_ONLY = { approvalPolicy: "on-request", sandboxPolicy: { type: "readOnly", networkAccess: false } };
-const NOT_KEPT = "These tools are turned off for this session.";
+const NOT_KEPT = "This tool is turned off or unknown in this session.";
 const note = (method: string, params: object) => ({ notify: true as const, method, params });
 const ask = { method: "item/commandExecution/requestApproval", params: { itemId: "c1", command: "/bin/zsh -lc 'touch a'" } };
 const spawned = note("item/completed", { item: { type: "collabAgentToolCall", id: "spawn", tool: "spawnAgent", status: "completed", senderThreadId: THREAD, receiverThreadIds: [CHILD] } });
