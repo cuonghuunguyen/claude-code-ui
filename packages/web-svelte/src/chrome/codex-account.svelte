@@ -15,6 +15,8 @@
 
   type Props = {
     request: <T>(m: Request) => Promise<T>;
+    /** Codex runs on another machine than the daemon of this page. */
+    remote?: boolean;
     /** What the status line above says. */
     running: boolean;
     /** The daemon's last push: also a change made by another page. */
@@ -22,11 +24,11 @@
     /** The status line may be old. */
     onChanged?: () => void;
   };
-  let { request, running, pushed, onChanged }: Props = $props();
+  let { request, remote = false, running, pushed, onChanged }: Props = $props();
 
   type Method = "browser" | "device" | "apiKey";
   /** The browser sign-in calls back to the machine of Codex. */
-  const local = onDaemonMachine();
+  const local = untrack(() => !remote) && onDaemonMachine();
   const METHODS: Method[] = local ? ["browser", "device", "apiKey"] : ["device", "apiKey"];
   /** A push can be missed while the page sleeps: a phone that shows the sign-in page. */
   const POLL_MS = 5000;

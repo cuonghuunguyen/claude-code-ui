@@ -600,9 +600,13 @@ it("codex.path: empty or absolute; a Side gets neither it nor the default engine
 
 it("the Codex model of inline tasks is not sent to a Side: a daemon that does not know it refuses the whole patch", () => {
   const s = createSettings({ file: file() });
-  const side = sideSettings(s.set({ inlineTask: { codexModel: "m" }, projects: { overrides: { "ssh:box": { "/p": { inlineTask: { codexModel: "m", model: "sonnet" } }, "/q": { inlineTask: { codexModel: "m" } } } } } }), "ssh:box");
-  expect(side.inlineTask).toEqual({ enabled: true, model: "haiku", openCodeModel: "" });
-  expect(side.projects).toEqual({ overrides: { local: { "/p": { inlineTask: { model: "sonnet" } } } } });
+  const hub = s.set({ inlineTask: { codexModel: "m" }, projects: { overrides: { "ssh:box": { "/p": { inlineTask: { codexModel: "m", model: "sonnet" } }, "/q": { inlineTask: { codexModel: "m" } } } } } });
+  // Also not to one that knows the Codex switch: it can be older than this field.
+  for (const codex of [undefined, { enabled: false }]) {
+    const side = sideSettings(hub, "ssh:box", { app: hub.app, labels: hub.labels, codex }, true);
+    expect(side.inlineTask).toEqual({ enabled: true, model: "haiku", openCodeModel: "" });
+    expect(side.projects).toEqual({ overrides: { local: { "/p": { inlineTask: { model: "sonnet" } } } } });
+  }
 });
 
 it("a Project override with engine codex is sent to a Side without its engine, model and effort", { tags: ["regression"] }, () => {
@@ -632,7 +636,7 @@ it("workspaces: a valid list is saved and read back; a bad one is refused", () =
   for (const l of bad) expect(() => s.set({ workspaces: { list: l } as never })).toThrow(/Workspaces must be/);
 });
 
-it("codex.enabled is off with a file that lacks it, takes only true or false, and never goes to a Side: each machine decides for itself", () => {
+it("codex.enabled is off with a file that lacks it and takes only true or false; a Side that knows the switch gets it with what needs it, an older one nothing of Codex", () => {
   const f = file();
   writeFileSync(f, JSON.stringify({ codex: { path: "" } }));
   const s = createSettings({ file: f });
@@ -640,5 +644,12 @@ it("codex.enabled is off with a file that lacks it, takes only true or false, an
   expect(() => s.set({ codex: { enabled: "yes" } } as never)).toThrow("Codex engine");
   s.set({ codex: { enabled: true } });
   expect(createSettings({ file: f }).get().codex.enabled).toBe(true);
-  expect(sideSettings(s.get(), "ssh:box")).not.toHaveProperty("codex");
+  const own = { "/p": { engine: "codex", model: "m", effort: "high", mode: "plan" } } as const;
+  const hub = s.set({ codex: { path: "/opt/codex" }, sessions: { engine: "codex" }, projects: { overrides: { "ssh:box": own } } });
+  const side = (codex?: object) => sideSettings(hub, "ssh:box", { app: hub.app, labels: hub.labels, codex }, true);
+  const patch = side({ path: "", enabled: false });
+  expect(patch).toMatchObject({ codex: { enabled: true }, sessions: { engine: "codex" }, projects: { overrides: { local: own } } });
+  expect(JSON.stringify(patch)).not.toContain("/opt/codex");
+  expect(checkPatch(patch)).toBeUndefined();
+  for (const older of [undefined, { path: "" }]) expect(JSON.stringify(side(older))).not.toContain("codex");
 });

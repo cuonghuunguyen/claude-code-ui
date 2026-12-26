@@ -75,7 +75,7 @@ let settingsChanged: (m: unknown) => void = () => {};
 let slept: (m: unknown) => void = () => {};
 let planUsage: (u: unknown) => void = () => {};
 let accountUsage: (key: string, u: unknown) => void = () => {};
-let engineUsage: (engine: string, u: unknown) => void = () => {};
+let engineUsage: (engine: string, u: unknown, side?: string) => void = () => {};
 const sent: { type: string }[] = [];
 vi.mock("@web/client.ts", async (orig) => ({
   ...(await orig<typeof import("@web/client.ts")>()),
@@ -85,7 +85,7 @@ vi.mock("@web/client.ts", async (orig) => ({
     slept = opts.onSlept ?? (() => {});
     planUsage = (opts as { onPlanUsage?: (u: unknown) => void }).onPlanUsage ?? (() => {});
     accountUsage = (opts as { onAccountUsage?: (k: string, u: unknown) => void }).onAccountUsage ?? (() => {});
-    engineUsage = (opts as { onEngineUsage?: (e: string, u: unknown) => void }).onEngineUsage ?? (() => {});
+    engineUsage = (opts as { onEngineUsage?: (e: string, u: unknown, side?: string) => void }).onEngineUsage ?? (() => {});
     settingsChanged = opts.onSettingsChanged ?? (() => {});
     sessionsChanged = opts.onSessionsChanged ?? (() => {});
     reconnect = opts.onOpen ?? (() => {});
@@ -6976,11 +6976,14 @@ describe("plan meter of a Codex session", () => {
     }
   });
 
-  it("a Codex session of a Side does not show the limits of this machine's login", async () => {
+  it("a Codex session of a Side shows the limits of the Side's login, never of this machine's or another Side's", async () => {
     const restore = await open(codex.id, { cwdSides: { [codex.cwd]: "docker:box" } });
     try {
       await engineUsage("codex", use(42, "plus")); await settleDom();
+      await engineUsage("codex", use(43, "plus"), "docker:other"); await settleDom();
       expect(meterEl()).toBeNull();
+      await engineUsage("codex", use(7, "pro"), "docker:box"); await settleDom();
+      expect(collapse(meterEl()!.textContent)).toBe("7%");
     } finally {
       restore();
     }
