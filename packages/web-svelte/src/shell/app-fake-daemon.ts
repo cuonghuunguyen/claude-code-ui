@@ -9,6 +9,7 @@ export const sent: { type: string; [k: string]: unknown }[] = [];
 export let emit: (e: unknown) => void = () => {};
 export let emitBatch: (es: unknown[]) => void = () => {};
 export let sessionsChanged: (m: unknown) => void = () => {};
+export let configChanged: (m: unknown) => void = () => {};
 export let reconnect: (hello?: unknown) => void = () => {};
 export let setStatus: (s: string) => void = () => {};
 export let settingsChanged: (m: unknown) => void = () => {};
@@ -23,6 +24,7 @@ type Opts = {
   onStatus?: (s: string) => void;
   onSessionsChanged?: (m: unknown) => void;
   onSettingsChanged?: (m: unknown) => void;
+  onConfigChanged?: (m: unknown) => void;
   onSlept?: (m: unknown) => void;
   onPlanUsage?: (u: unknown) => void;
   onAccountUsage?: (k: string, u: unknown) => void;
@@ -36,6 +38,7 @@ export function fakeConnect(opts: Opts) {
   accountUsage = opts.onAccountUsage ?? (() => {});
   settingsChanged = opts.onSettingsChanged ?? (() => {});
   sessionsChanged = opts.onSessionsChanged ?? (() => {});
+  configChanged = opts.onConfigChanged ?? (() => {});
   reconnect = opts.onOpen ?? (() => {});
   setStatus = opts.onStatus ?? (() => {});
   queueMicrotask(() => (opts.onStatus?.("connected"), opts.onOpen?.()));

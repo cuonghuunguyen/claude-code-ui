@@ -1,5 +1,5 @@
 import type { GrammarState, Highlighter, ThemedToken } from "shiki";
-// Only the language list is static (small); shiki itself and its engine load with the first block that is painted (an entry-chunk cost otherwise).
+// The language list is 25 KB: import this module lazily only (markdown-plugins.ts, user-markdown.svelte). shiki itself and its engine load with the first block that is painted.
 import { bundledLanguagesInfo } from "shiki/langs";
 import { sinceUserScroll } from "./scroll-rest.ts";
 
