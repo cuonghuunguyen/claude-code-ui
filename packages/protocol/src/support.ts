@@ -5,11 +5,11 @@ import type { EngineCapabilities } from "./wire.ts";
  * `permissions`, `questions`, `interrupt`, `subagents`, `backgroundSubagents`, `inlineTask`, `forkRun` and `fileRewind` have no flag: the web shows the first six on every adapter,
  * the daemon offers its `fork` tool by Engine, and a rewind that restores files is offered when the preview says so. `deniedRetry` sets the flag that shows Allow and retry on a call auto mode denied
  * (OpenCode's auto mode denies calls too, but has no Allow and retry).
- * `aside` names the wire flag `fork` (the Aside, a forked Session; not a Fork run).
+ * `aside` names the wire flag `fork` (the Aside, a forked Session; not a Fork run); `forkAt` is Fork from a prompt.
  */
 export type Feature =
   | "shell" | "permissions" | "questions" | "interrupt" | "deniedRetry" | "subagents" | "backgroundSubagents" | "inlineTask" | "forkRun" | "rewind" | "fileRewind" | "steering"
-  | "effort" | "aside" | "agents" | "contextUsage" | "planMeter" | "account" | "providers" | "slashCommands" | "quickCompact" | "quickCompactInPlace" | "quickCompactKeepsTasks" | "share";
+  | "effort" | "aside" | "forkAt" | "agents" | "contextUsage" | "planMeter" | "account" | "providers" | "slashCommands" | "quickCompact" | "quickCompactInPlace" | "quickCompactKeepsTasks" | "share";
 
 /** `supported`: the adapter has it and the conformance suite proves it. `gap`: it does not, with the reason it does not. */
 export type Support = "supported" | { gap: string };
@@ -24,7 +24,7 @@ export const gapReason = (s: Support): string | undefined => (isSupported(s) ? u
 
 /** The wire flag a feature sets; a feature without one is table-only. Every boolean flag of `EngineCapabilities` is the value of one entry. */
 export const FLAG_OF = {
-  shell: "shell", deniedRetry: "deniedRetry", rewind: "rewind", steering: "steering", effort: "effort", aside: "fork", share: "share", agents: "agents", contextUsage: "contextUsage", planMeter: "planMeter", account: "account", providers: "providers", slashCommands: "slashCommands", quickCompact: "quickCompact", quickCompactInPlace: "quickCompactInPlace", quickCompactKeepsTasks: "quickCompactKeepsTasks",
+  shell: "shell", deniedRetry: "deniedRetry", rewind: "rewind", steering: "steering", effort: "effort", aside: "fork", forkAt: "forkAt", share: "share", agents: "agents", contextUsage: "contextUsage", planMeter: "planMeter", account: "account", providers: "providers", slashCommands: "slashCommands", quickCompact: "quickCompact", quickCompactInPlace: "quickCompactInPlace", quickCompactKeepsTasks: "quickCompactKeepsTasks",
 } as const satisfies Partial<Record<Feature, keyof EngineCapabilities>>;
 type DerivedFlag = (typeof FLAG_OF)[keyof typeof FLAG_OF];
 

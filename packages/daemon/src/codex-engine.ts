@@ -1,6 +1,7 @@
 // The Codex Engine (docs/spec.md "Codex engine"): experimental. A session is a thread of the daemon's app-server.
 import { randomUUID } from "node:crypto";
 import { capabilitiesFromSupport, EFFORTS, gapReason, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, permissionModesFor, type Effort, type EffortLevel, type Part, type PermissionMode, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable, type TokenUsage } from "@claude-ui/protocol";
+import { isAside } from "./aside.ts";
 import { BackgroundRunningError, gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { DeniedRetryError } from "./denied-retry.ts";
 import { clearSession, LOCAL_COMMANDS } from "./opencode-engine.ts";
@@ -18,8 +19,8 @@ const later = { gap: LATER };
 
 export const CODEX_SUPPORT: SupportTable = {
   shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", contextUsage: "supported", steering: "supported", effort: "supported",
-  rewind: "supported", slashCommands: "supported",
-  subagents: later, inlineTask: later, forkRun: later, aside: later, planMeter: later,
+  rewind: "supported", slashCommands: "supported", aside: "supported", forkAt: "supported",
+  subagents: later, inlineTask: later, forkRun: later, planMeter: later,
   deniedRetry: { gap: "Codex only tells its reviewer about the user's approval; the reviewer can deny the call again." },
   backgroundSubagents: { gap: "Codex starts no turn of the parent when a background subagent ends." },
   fileRewind: { gap: "Codex's revert changes the conversation only; it does not restore files." },
@@ -62,11 +63,15 @@ const RECORD_MAX = 1_000;
 const LIMITS = new Set(["usageLimitExceeded", "rateLimitExceeded"]);
 /** A thread that Codex keeps no more, or never stored. */
 export const GONE = /no rollout found|not loaded/i;
+/** A thread before its first message: Codex lists no turns of it. */
+export const EMPTY = /not materialized yet/i;
 /** Another Codex process has the thread open. */
 export const LOCKED = /active writer/i;
 export const OPEN_ELSEWHERE = "This session is open in another Codex. Close it there and try again.";
 /** Every kind of thread that is not a session of the user's (`thread/list`). */
-const CHILD_KINDS = ["subAgent", "subAgentReview", "subAgentCompact", "subAgentThreadSpawn", "subAgentOther", "unknown"];
+export const CHILD_KINDS = ["subAgent", "subAgentReview", "subAgentCompact", "subAgentThreadSpawn", "subAgentOther", "unknown"];
+/** Codex deletes no thread whose history a fork still uses. */
+export const FORKED = /forked history still references|while attached thread/i;
 /** Codex answered with an error: it did nothing. */
 const REFUSED = /^Codex refused the request/;
 /** Codex runs no turn, or another one, or one that takes no message. */
@@ -181,7 +186,7 @@ export type ThreadChange = (id: string, change: { title?: string; archived?: boo
 export const levelsOf = (row?: Json): EffortLevel[] => EFFORTS.filter((e): e is EffortLevel => e !== "default" && !!row?.supportedReasoningEfforts?.some((s: Json) => s.reasoningEffort === e));
 
 /** The ids of the messages of a stored turn. */
-const promptsOf = (turn: Json): string[] => (turn.items ?? []).filter((i: Json) => i.type === "userMessage").map((i: Json) => i.clientId ?? i.id);
+export const promptsOf = (turn: Json): string[] => (turn.items ?? []).filter((i: Json) => i.type === "userMessage").map((i: Json) => i.clientId ?? i.id);
 
 class CodexSession implements EngineSession, ThreadHandler {
   staleLogin = false;
@@ -852,7 +857,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     } catch (err) {
       // It stays known: its next turn is interrupted. Codex deletes the children of a child with it: such a one is gone already.
       const gone = GONE.test((err as Error).message);
-      if (this.children.has(threadId) && !gone) failed(threadId, err);
+      if (this.children.has(threadId) && !gone) failed(threadId, FORKED.test((err as Error).message) ? new Error("another session was forked from it and needs its history") : err);
       return gone && !this.children.has(threadId);
     } finally {
       this.deleting.delete(threadId);
@@ -1402,6 +1407,7 @@ class CodexSession implements EngineSession, ThreadHandler {
 
   /** `thread/shellCommand` runs without sandbox or question: the user typed the command. */
   bash(command: string) {
+    if (this.mode === "dontAsk" && isAside(this.opts, this.id)) throw new Error("This aside is read-only. Choose another permission mode to run commands.");
     void this.run({ bash: true }, async (turn) => {
       turn.sent = true;
       await this.server.request("thread/shellCommand", { threadId: this.id, command });

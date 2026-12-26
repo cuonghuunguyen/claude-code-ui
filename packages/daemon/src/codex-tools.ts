@@ -10,6 +10,7 @@ import type { CodexMapper } from "./codex-parts.ts";
 import type { CodexServer } from "./codex-server.ts";
 import { toolVerdict, type ToolClass } from "./codex-modes.ts";
 import { DAEMON_SERVER, STOPPED_CALL } from "./daemon-mcp.ts";
+import { isAside } from "./aside.ts";
 import { visualizeSystem } from "./visualize.ts";
 import { mcpKeys } from "./opencode-shared.ts";
 import { READ_TOOLS } from "./orchestration.ts";
@@ -103,7 +104,8 @@ export class ToolCalls {
 
   /** A turn starts: binds the servers that are on to the session, as a query start does for Claude. */
   begin() {
-    this.keys = new Set(mcpKeys(this.o.opts, this.o.session.id, "codex"));
+    // Codex copies the tools to a fork: an Aside gets none until it is kept.
+    this.keys = new Set(isAside(this.o.opts, this.o.session.id) ? [] : mcpKeys(this.o.opts, this.o.session.id, "codex"));
   }
 
   /** `item/tool/call` of `threadId`: answered once, now or later. */
