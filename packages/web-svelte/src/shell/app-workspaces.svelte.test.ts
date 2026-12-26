@@ -277,3 +277,52 @@ describe("workspaces: review findings", { tags: ["regression"] }, () => {
     expect(q("toast")?.textContent ?? "").not.toContain("was deleted");
   });
 });
+
+describe("workspaces: UI test findings", { tags: ["regression"] }, () => {
+  const type = async (id: string, value: string) => {
+    const input = q(id) as HTMLInputElement;
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
+  };
+  const renamedElsewhere = () => settingsChanged({ settings: settings((list = [{ ...BACKEND, name: "Backend 2", icon: "🚀" }])) });
+
+  it("a name and icon the user did not change follow another client's rename", async () => {
+    await start();
+    await pick("be");
+    await openEdit();
+    renamedElsewhere();
+    await settle();
+    expect((q("workspace-name") as HTMLInputElement).value).toBe("Backend 2");
+    await save();
+    expect(list[0]).toMatchObject({ name: "Backend 2", icon: "🚀" });
+  });
+
+  it("a changed name is saved over another client's rename; the unchanged icon follows", async () => {
+    await start();
+    await pick("be");
+    await openEdit();
+    await type("workspace-name", "Mine");
+    renamedElsewhere();
+    await settle();
+    await save();
+    expect(list[0]).toMatchObject({ name: "Mine", icon: "🚀" });
+  });
+
+  const closers = {
+    Save: () => q("workspace-save")!.click(),
+    Cancel: () => q("workspace-cancel")!.click(),
+    Escape: () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })),
+  };
+  it.each(["new", "edit"].flatMap((from) => Object.keys(closers).map((by) => [from, by as keyof typeof closers] as const)))("the focus returns to the switcher: %s dialog closed by %s", async (from, by) => {
+    await start();
+    await pick("be");
+    await openMenu();
+    q(`workspace-${from}`)!.click();
+    await shown("workspace-save");
+    if (from === "new") await type("workspace-name", "Web");
+    closers[by]();
+    await vi.waitFor(() => expect(q("workspace-dialog")).toBeNull());
+    await vi.waitFor(() => expect((document.activeElement as HTMLElement).dataset.testid).toBe("workspace-button"), { timeout: 2000 });
+  });
+});

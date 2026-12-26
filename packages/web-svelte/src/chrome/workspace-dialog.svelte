@@ -18,6 +18,7 @@
     onSave: (w: Workspace) => Promise<void>;
     onDelete?: () => void;
     onClose: () => void;
+    finalFocus?: () => HTMLElement | boolean | null;
   };
   let { open, ...rest }: Props = $props();
 </script>

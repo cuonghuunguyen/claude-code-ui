@@ -20,17 +20,19 @@
     onSave: (w: Workspace) => Promise<void>;
     onDelete?: () => void;
     onClose: () => void;
+    /** Where the focus goes on close: the menu item that opened the dialog is gone. */
+    finalFocus?: () => HTMLElement | boolean | null;
   };
-  let { workspace, list, projects, worktrees = {}, preticked, sideOf, onSave, onDelete, onClose }: Props = $props();
+  let { workspace, list, projects, worktrees = {}, preticked, sideOf, onSave, onDelete, onClose, finalFocus }: Props = $props();
 
   const INPUT = "h-8 w-full rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11";
   const covers = (rows: string[], cwd: string) => memberOf({ id: "", name: "", projects: rows }, cwd, worktrees);
 
-  // The body mounts per open: the draft starts from the saved workspace.
-  // svelte-ignore state_referenced_locally
-  let name = $state(workspace?.name ?? "");
-  // svelte-ignore state_referenced_locally
-  let icon = $state(workspace?.icon ?? "");
+  // Undefined = not typed: the field follows the saved workspace, which another client may change while the dialog is open.
+  let nameEdit = $state<string>();
+  let iconEdit = $state<string>();
+  const name = $derived(nameEdit ?? workspace?.name ?? "");
+  const icon = $derived(iconEdit ?? workspace?.icon ?? "");
   // Only what the user changed: the saved list and the rows may change while the dialog is open (another client, a Side that comes back).
   let changed = $state.raw<ReadonlyMap<string, boolean>>(new Map());
   const ticked = $derived(new Set(projects.filter((p) => changed.get(p) ?? (workspace ? memberOf(workspace, p, worktrees) : preticked.includes(p)))));
@@ -72,6 +74,7 @@
 <DialogPortal>
   <DialogBackdrop class="fixed inset-0 z-50 bg-overlay" />
   <DialogPopup
+    {finalFocus}
     onkeydown={trapTab}
     class="-translate-x-1/2 fixed top-[max(48px,calc((100dvh-560px)/2))] left-1/2 z-50 flex max-h-[min(100dvh-96px,640px)] w-[min(100vw-24px,420px)] flex-col rounded-2xl border bg-card text-foreground shadow-floating outline-none max-sm:top-0 max-sm:h-dvh max-sm:max-h-dvh max-sm:w-screen max-sm:rounded-none"
     data-testid="workspace-dialog"
@@ -83,14 +86,14 @@
     <form class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-2" id="workspace-form" onsubmit={(e) => (e.preventDefault(), !busy && void save())}>
       <label class="flex flex-col gap-1 text-sm">
         {t("workspace.name")}
-        <input bind:this={nameEl} bind:value={name} maxlength={LABEL_NAME_MAX} {@attach focusOnMount} class={INPUT} aria-invalid={!!error} data-testid="workspace-name" />
+        <input bind:this={nameEl} bind:value={() => name, (v) => (nameEdit = v)} maxlength={LABEL_NAME_MAX} {@attach focusOnMount} class={INPUT} aria-invalid={!!error} data-testid="workspace-name" />
       </label>
       {#if error}
         <p role="alert" class="text-destructive text-sm" data-testid="workspace-error">{error}</p>
       {/if}
       <label class="flex flex-col gap-1 text-sm">
         {t("workspace.icon")}
-        <input bind:value={icon} maxlength={LABEL_EMOJI_MAX} class={INPUT} data-testid="workspace-icon" />
+        <input bind:value={() => icon, (v) => (iconEdit = v)} maxlength={LABEL_EMOJI_MAX} class={INPUT} data-testid="workspace-icon" />
       </label>
       <fieldset class="flex min-w-0 flex-col gap-1">
         <legend class="pb-1 text-sm">{t("workspace.projects")}</legend>
