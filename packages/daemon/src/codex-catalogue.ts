@@ -88,6 +88,9 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     return Object.assign({}, ...ctx.settings.entries().map(([, l]) => validLinks(l.codexForks)));
   }
 
+  /** Its thread is no session: it ran an `inline_task` call. */
+  const isInlineThread = (id: string, links = allForks()) => !!links[id]?.inline;
+
   const every = async (params: object) => (await Promise.all([false, true].map((archived) => pages(server, "thread/list", { archived, modelProviders: [], limit: PAGE, ...params }, MAX_PAGES)))).flat() as Thread[];
   const attachedTo = (id: string) => every({ attachedToThreadId: id, sourceKinds: [...SOURCES, ...CHILD_KINDS] });
   const turnIdsOf = (threadId: string) => pages(server, "thread/turns/list", { threadId, itemsView: "notLoaded", sortDirection: "asc", limit: PAGE }).then((turns) => turns.map((t): string => t.id));
@@ -117,7 +120,62 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     for (const threadId of forks) await server.request("thread/delete", { threadId }).catch((err: Error) => !GONE.test(err.message) && Promise.reject(err));
   }
 
+  /**
+   * Deletes the threads of the runs of a session that is gone, each only with the proof that all of it was made here. Another one stays (`kept`), also one
+   * that another Codex has open: that of an inline task is a session from now on. A failure does not undo the delete of the session.
+   */
+  const forgetRuns = (links: ForkLinks) =>
+    Promise.all(
+      Object.entries(links).map(async ([threadId, link]): Promise<"deleted" | "kept" | "gone" | "failed"> => {
+        try {
+          const turns = await turnIdsOf(threadId).catch((err: Error) => (EMPTY.test(err.message) ? [] : Promise.reject(err)));
+          if (!turns.every((turn) => link.turns.includes(turn)) || (await attachedTo(threadId)).length) return "kept";
+          await server.request("thread/delete", { threadId });
+          return "deleted";
+        } catch (err) {
+          const { message } = err as Error;
+          if (GONE.test(message)) return "gone";
+          console.error("deleting a run of a Codex session failed:", message);
+          return LOCKED.test(message) ? "kept" : "failed";
+        }
+      }),
+    );
+
+  /** Codex does not know the session: another Codex deleted it. Its runs go too, then their links. */
+  async function lost(id: string) {
+    const saved = ctx.settings.get(id);
+    const links = validLinks(saved?.codexForks);
+    if (!Object.keys(links).length || ctx.session(id)) return;
+    const ends = await forgetRuns(links);
+    // No thread there: this can be another CODEX_HOME. The links are the only proof, so they stay.
+    if (ends.includes("failed") || ends.every((e) => e === "gone")) return;
+    // A worker stays in the list of its coordinator until that one removes it.
+    ctx.saveSettings(() => (saved?.coordinatorId ? ctx.settings.set(id, { codexForks: undefined }) : ctx.settings.delete([id])));
+    if (ends.includes("kept")) ctx.broadcast({ type: "sessions.changed" });
+  }
+
+  const stored = (id: string) =>
+    server.request<{ thread: Thread }>("thread/read", { threadId: id }).catch(async (err) => {
+      if (!GONE.test((err as Error).message)) throw failure(err);
+      await lost(id);
+      return undefined;
+    });
+
+  /** Sessions with runs that a list lacked: asked for once, until a list has them again. */
+  const asked = new Set<string>();
+  async function findLost(listed: ReadonlyMap<string, unknown>) {
+    for (const id of listed.keys()) asked.delete(id);
+    for (const [id, l] of ctx.settings.entries()) {
+      if (listed.has(id) || asked.has(id) || ctx.session(id) || !Object.keys(validLinks(l.codexForks)).length) continue;
+      // It starts no Codex.
+      if (isOff() || !server.running()) return;
+      asked.add(id);
+      await stored(id).catch(() => asked.delete(id));
+    }
+  }
+
   async function forget(id: string) {
+    const links = validLinks(ctx.settings.get(id)?.codexForks);
     const remove = () => server.request("thread/delete", { threadId: id });
     // One without a turn has no file: an app-server started since does not know it.
     await remove().catch((err: Error) => (ATTACHED.test(err.message) ? forgetForks(id).then(remove) : Promise.reject(err))).catch(async (err) => {
@@ -127,6 +185,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     });
     meta.delete(id);
     fresh.delete(id);
+    await forgetRuns(links);
   }
 
   /**
@@ -142,7 +201,8 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     const family = new Map((await Promise.all([...roots, ...below].map(async (threadId) => [threadId, await turnIds(threadId)] as const))));
     const found: { title: string; sub: boolean }[] = [];
     // An Aside that is not kept is deleted with its owner.
-    const later = (await every({ sourceKinds: SOURCES })).filter((t) => t.id > id && !ctx.settings.get(t.id)?.ownerId);
+    const links = allForks();
+    const later = (await every({ sourceKinds: SOURCES })).filter((t) => t.id > id && !isInlineThread(t.id, links) && !ctx.settings.get(t.id)?.ownerId);
     const look = async (t: Thread) => {
       const from = await server.request<{ thread: Thread }>("thread/read", { threadId: t.id }).then((r) => r.thread.forkedFromId, () => undefined);
       const [first] = await turnIds(t.id, 1);
@@ -196,12 +256,12 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     return { id };
   }
 
-  /** A stored thread that is a session of the user's in an allowed folder: no subagent and no Fork run. */
+  /** A stored thread that is a session of the user's in an allowed folder: no subagent, no Fork run and no inline task. */
   async function read(id: string): Promise<(Thread & { cwd: string }) | undefined> {
     if (isOff()) throw new EngineError("engine_off", CODEX_OFF);
     if (!wanted(ctx.settings.entries().map(([k]) => k))) return undefined;
-    const r = await server.request<{ thread: Thread }>("thread/read", { threadId: id }).catch((err) => (GONE.test((err as Error).message) ? undefined : Promise.reject(failure(err))));
-    const cwd = r && !r.thread.parentThreadId && !r.thread.attachedToThreadId ? ctx.allowed(r.thread.cwd) : undefined;
+    const r = await stored(id);
+    const cwd = r && !isInlineThread(id) && !r.thread.parentThreadId && !r.thread.attachedToThreadId ? ctx.allowed(r.thread.cwd) : undefined;
     if (!cwd) return undefined;
     accounts.learn(id, r!.thread.modelProvider);
     meta.set(id, { cwd, title: titleOf(r!.thread) });
@@ -227,12 +287,13 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
   let late: Promise<unknown> | undefined;
   async function readList(folders: string[]): Promise<Row[]> {
     const rows = new Map<string, Row>();
+    const links = allForks();
     for (const archived of [false, true]) {
       // Without `modelProviders` Codex leaves out those of another provider. Its first answer also finds files its database does not know.
       const threads = (await pages(server, "thread/list", { cwd: folders, archived, sourceKinds: SOURCES, modelProviders: [], sortKey: "updated_at", limit: PAGE, ...(answered && { useStateDbOnly: true }) }, MAX_PAGES)) as Thread[];
       for (const t of threads) {
         const cwd = ctx.allowed(t.cwd);
-        if (cwd && folders.includes(cwd) && !t.parentThreadId && owns(t.id)) rows.set(t.id, { id: t.id, cwd, title: titleOf(t), updated: t.updatedAt * 1000, archived });
+        if (cwd && folders.includes(cwd) && !t.parentThreadId && owns(t.id) && !isInlineThread(t.id, links)) rows.set(t.id, { id: t.id, cwd, title: titleOf(t), updated: t.updatedAt * 1000, archived });
       }
     }
     return [...rows.values()];
@@ -243,6 +304,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     const reading = readList(folders).then(
       (rows) => {
         answered = true;
+        void findLost(new Map(rows.map((r) => [r.id, r])));
         for (const r of rows) (meta.set(r.id, { cwd: r.cwd, title: r.title }), fresh.delete(r.id));
         return (last = rows);
       },

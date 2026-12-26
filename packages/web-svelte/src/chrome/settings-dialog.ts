@@ -40,6 +40,7 @@ export const SECTIONS = {
       { sec: "inlineTask", key: "enabled", kind: "switch" },
       { sec: "inlineTask", key: "model", kind: "line" },
       { sec: "inlineTask", key: "openCodeModel", kind: "line" },
+      { sec: "inlineTask", key: "codexModel", kind: "line" },
     ],
   },
   usage: { id: "usageLimit", title: "settings.section.usageLimit", rows: [{ sec: "usageLimit", key: "autoContinue", kind: "switch" }] },
@@ -129,6 +130,7 @@ export function overriddenRows(o: ProjectOverrides): Set<string> {
   if (o.mode !== undefined) rows.add("sessions.defaultMode");
   if (o.inlineTask?.model) rows.add("inlineTask.model");
   if (o.inlineTask?.openCodeModel) rows.add("inlineTask.openCodeModel");
+  if (o.inlineTask?.codexModel) rows.add("inlineTask.codexModel");
   if (o.history?.enabled !== undefined) rows.add("history.enabled");
   if (o.commitMessage?.engine) rows.add("git.commitMessageEngine");
   if (o.commitMessage?.model) rows.add("git.commitMessageModel");
