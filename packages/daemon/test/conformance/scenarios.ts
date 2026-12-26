@@ -174,12 +174,12 @@ SCENARIOS.push(
 );
 
 // Fork run, rewind and steering. A fork run: Claude forks by itself (the card and its children are in the recording); OpenCode starts it through the daemon `fork` tool's call of the engine,
-// the parent turn being a held call of that tool (hand-fork-call) and the fork's own turn the recorded read (rec-inline).
+// the parent turn being a held call of that tool (hand-fork-call) and the fork's own turn the recorded read (rec-inline). Codex: the recorded call itself runs it.
 SCENARIOS.push(
   {
     name: "fork run with child tool calls",
     feature: "forkRun",
-    fixtures: { claude: "fork-run", opencode1: "hand-fork-call,rec-inline", opencode2: "hand-fork-call,rec-inline" },
+    fixtures: { claude: "fork-run", opencode1: "hand-fork-call,rec-inline", opencode2: "hand-fork-call,rec-inline", codex: "fork-call,shell" },
     async play(run) {
       run.start("fork a run that reads notes.txt");
       await run.waitFor("the fork call", (p) => p.type === "subagent" && p.agentType === "fork");
@@ -190,11 +190,12 @@ SCENARIOS.push(
           const done = run.events.findIndex((e) => e.part.type === "subagent" && e.part.status === "done");
           return done >= 0 && run.events.slice(done + 1).some((e) => e.part.type === "assistant_text" && !e.part.parentId);
         });
-      } else await run.session.interrupt();
+      } else if (run.adapter !== "codex") await run.session.interrupt();
       await run.settle();
     },
     expected: [
       { adapters: ["claude"], steps: [{ kind: "user_text", child: false }, { kind: "subagent", fork: true, status: "done" }, { kind: "tool", status: "done", child: true }, { kind: "tool_result", error: false, child: true }, { kind: "assistant_text", child: true }, { kind: "assistant_text", child: false }] },
+      { adapters: ["codex"], steps: [{ kind: "user_text", child: false }, { kind: "subagent", fork: true, status: "done" }, { kind: "assistant_text", child: true }, { kind: "tool", tool: "Bash", status: "done", child: true }, { kind: "tool_result", error: false, child: true }, { kind: "assistant_text", child: true }] },
       { adapters: ["opencode1", "opencode2"], steps: [{ kind: "user_text", child: false }, { kind: "subagent", fork: true }, { kind: "tool", tool: "Read", status: "done", child: true }, { kind: "tool_result", error: false, child: true }, { kind: "assistant_text", child: true }] },
     ],
     optional: ["thinking", "interrupted", { kind: "user_text", child: true }, { kind: "tool", status: "done", child: true }, { kind: "tool_result", error: false, child: true }, { kind: "assistant_text", child: false }, { kind: "tool_result", error: false, child: false }],

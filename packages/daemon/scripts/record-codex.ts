@@ -217,6 +217,13 @@ const SCENARIOS: Record<string, (r: Run) => Promise<unknown>> = {
     const thread = await r.start({ dynamicTools: [{ type: "function", name: "inline_task", description: "Runs a task.", inputSchema: { type: "object", properties: { prompt: { type: "string" } } } }] });
     await r.turn(thread.id, 'mock: tool inline_task {"prompt":"do it"}\nmock: say The task ended.');
   },
+  // The turn of a session that calls the daemon's `fork` tool; the turn of the fork itself is any other recording.
+  "fork-call": async (r) => {
+    r.answers["item/tool/call"] = () => ({ success: true, contentItems: [{ type: "inputText", text: JSON.stringify({ status: "done", text: "The first line is read.", filesChanged: [] }) }] });
+    const fork = { type: "function", name: "fork", description: "Forks this conversation.", inputSchema: { type: "object", properties: { description: { type: "string" }, prompt: { type: "string" } } } };
+    const thread = await r.start({ dynamicTools: [{ type: "namespace", name: "claude_ui", description: "Tools of claude-ui.", tools: [fork] }] });
+    await r.turn(thread.id, 'mock: tool claude_ui/fork {"description":"read the notes","prompt":"Read notes.txt and reply with its first line."}\nmock: say The fork read it.');
+  },
   bash: async (r) => {
     const thread = await r.start();
     await r.request("thread/shellCommand", { threadId: thread.id, command: "echo from the user" });

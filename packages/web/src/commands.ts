@@ -79,9 +79,6 @@ export const DIALOG_COMMANDS: CommandRow[] = [
   { name: "resume", get description() { return t("app.slash.resume"); }, argumentHint: "", dialog: "resume", always: true },
 ];
 
-/** The row of `/plugins` for an Engine without that dialog: it gives the reason instead of the dialog. */
-export const noPluginsRow = (): CommandRow => ({ ...DIALOG_COMMANDS.find((d) => d.dialog === "plugins")!, unavailable: t("engine.unsupported") });
-
 /** What decides which OpenCode rows are available and how they read. */
 export type OpenCodeRowsCtx = { variants: boolean; agents: boolean; share: boolean; prompts: number; empty: boolean; thinking: boolean; timestamps: boolean };
 

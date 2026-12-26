@@ -91,8 +91,25 @@ describe("session settings (sessions.json)", () => {
     s.questions("coord", () => [q]);
     s.set("a", { effort: "low" });
     s.set("b", { effort: "low" });
-    expect(s.ids()).toEqual(["coord", "b"]);
+    s.set("c", { effort: "low" });
+    expect(s.ids()).toEqual(["coord", "b", "c"]);
     expect(s.get("coord")?.questions).toEqual([q]);
+  });
+
+  it.each([
+    ["the proof of a Fork run", { codexForks: { f: { callId: "c", turns: ["t"] } } }],
+    ["the proof of a subagent", { codexSubagents: { a: { modes: ["default" as const], turns: ["t"] } } }],
+    ["the owner of an Aside", { ownerId: "o" }],
+    ["the read-only mark of an Aside", { readOnly: true as const }],
+  ])("the entry cap never removes %s, and such entries take no place of others", { tags: ["regression"] }, (_, link) => {
+    const s = createSessionSettings({ file: file(), max: 2 });
+    for (const id of ["p1", "p2", "p3"]) s.set(id, link);
+    for (const id of ["a", "b", "c"]) s.set(id, { permissionMode: "plan" });
+    expect(s.ids()).toEqual(["p1", "p2", "p3", "b", "c"]);
+    // Without it the entry counts again.
+    s.set("p1", { codexForks: {}, codexSubagents: {}, ownerId: undefined, readOnly: undefined });
+    s.set("d", { permissionMode: "plan" });
+    expect(s.ids()).toEqual(["p2", "p3", "p1", "d"]);
   });
 
   it("GH-1077: a question claim holds while its process runs; void after a crash, from before the boot, or with this process's reused pid", () => {

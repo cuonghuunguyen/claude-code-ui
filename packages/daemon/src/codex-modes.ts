@@ -71,3 +71,6 @@ const writes = (m: PermissionMode) => m !== "plan" && m !== "dontAsk";
 
 /** `now` allows less than `before`: what was started in `before` must not go on. */
 export const isStricter = (now: PermissionMode, before: PermissionMode) => WIDTH[now] < WIDTH[before] || (!writes(now) && writes(before));
+
+/** The one of both that allows less: one that does not write comes first. */
+export const stricterOf = (a: PermissionMode, b: PermissionMode): PermissionMode => (writes(a) !== writes(b) ? (writes(a) ? b : a) : WIDTH[b] < WIDTH[a] ? b : a);

@@ -1,8 +1,9 @@
-// The MCP servers and Skills dialogs of a Codex session (docs/spec.md "Config dialogs"). Codex reads and writes its own files; claude-ui writes only the user configuration.
+// The MCP servers and Skills dialogs of a Codex session (docs/spec.md "Config dialogs"); the Plugins dialog: codex-plugins.ts. Codex reads and writes its own files; claude-ui writes only the user configuration.
 // `config/read` answers with env values and headers in clear text: rows are built field by field, and no answer or parameter of these requests goes into a text or a log.
 import { isDeepStrictEqual } from "node:util";
 import type { ConfigCapabilities, ConfigKind, McpAddConfig, McpAuthResult, McpListResult, McpServerInfo, SkillRow, SkillsResult, SkillsSetStateResult } from "@claude-ui/protocol";
 import { isPage } from "./codex-account.ts";
+import { CODEX_PLUGIN_CONFIG, createCodexPlugins } from "./codex-plugins.ts";
 import { createCodexRedact } from "./codex-redact.ts";
 import { LONG, secretsOf } from "./codex-secrets.ts";
 import { CodexError, type CodexServer } from "./codex-server.ts";
@@ -15,14 +16,13 @@ const USER_ONLY = "Codex lets claude-ui change only your user configuration. Cha
 const NO_CLEAR = "Codex cannot clear a server's sign-in here. Run codex mcp logout <name>.";
 export const CODEX_CONFIG: ConfigCapabilities = {
   mcpScopes: ["user"],
-  pluginRemoveScopes: [],
   mcpTransports: ["stdio", "http"],
   skillStates: ["on", "off"],
-  plugins: false,
+  ...CODEX_PLUGIN_CONFIG,
   mcpListStarts: true,
   mcpAuthKnown: true,
   texts: { skillPrefix: "$" },
-  gaps: { mcpClearAuth: NO_CLEAR, mcpReadOnly: USER_ONLY, skillTokens: "Codex reports no token count per skill." },
+  gaps: { mcpClearAuth: NO_CLEAR, mcpReadOnly: USER_ONLY, skillTokens: "Codex reports no token count per skill.", ...CODEX_PLUGIN_CONFIG.gaps },
 };
 
 /** The longest a dialog waits for the servers to start. */
@@ -86,6 +86,20 @@ function hide(text: string, { own }: { own: string[] }): string {
 const pairs = (lines: string[], sep: string) => Object.fromEntries(lines.map((l) => [l.slice(0, l.indexOf(sep)).trim(), l.slice(l.indexOf(sep) + 1)]));
 const headersOf = (lines: string[]) => Object.fromEntries(Object.entries(pairs(lines, ":")).map(([name, value]) => [name, value.trim()]));
 
+/** What one `config/read` says about the servers, plugins and marketplaces of a folder. */
+export type Configured = {
+  servers: Record<string, Json>;
+  scopeOf(name: string): string;
+  taken: Set<string>;
+  version: string | undefined;
+  /** The entries of the user configuration. */
+  ownPlugins: Record<string, Json>;
+  /** The entries that count in the folder. */
+  plugins: Record<string, Json>;
+  marketplaces: Record<string, Json>;
+  pluginsOff: boolean;
+};
+
 export type CodexConfigContext = {
   /** The configuration changed: the dialogs of `cwd` ask again. */
   changed(kind: ConfigKind, cwd: string): void;
@@ -138,7 +152,7 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
   // ---- MCP servers
 
   /** The entries of every configuration file, the effective ones and where each is defined. */
-  async function configured(cwd: string) {
+  async function configured(cwd: string): Promise<Configured> {
     const r = await call("config/read", { cwd, includeLayers: true });
     const layers = (Array.isArray(r?.layers) ? r.layers : []) as Json[];
     const servers = (r?.config?.mcp_servers ?? {}) as Record<string, Json>;
@@ -150,8 +164,8 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
     const taken = new Set([...Object.keys(servers), ...layers.flatMap((l) => Object.keys(l.config?.mcp_servers ?? {}))]);
     learnSecrets(server, cwd, servers);
     // Of the file that is written: a profile has its own.
-    const version = layers.find((l) => l.name?.type === "user" && !l.name.profile)?.version as string | undefined;
-    return { servers, scopeOf, taken, version };
+    const user = layers.find((l) => l.name?.type === "user" && !l.name.profile);
+    return { servers, scopeOf, taken, version: user?.version, ownPlugins: user?.config?.plugins ?? {}, plugins: r?.config?.plugins ?? {}, marketplaces: r?.config?.marketplaces ?? {}, pluginsOff: r?.config?.features?.plugins === false };
   }
 
   async function ask(threadId: string): Promise<Json[]> {
@@ -214,30 +228,33 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
     return { servers: names.map((name) => rowOf(name, servers[name], servers[name] ? scopeOf(name) : "dynamic", byName.get(name), !rows)) };
   }
 
-  type Configured = Awaited<ReturnType<typeof configured>>;
   /** One write of a page after the other. */
   let writing: Promise<unknown> = Promise.resolve();
   /** `check` throws when the write must not be. Codex refuses it when the file is another one than the one that was checked: another program can write between the two. */
-  function write(cwd: string, name: string, key: string | undefined, value: unknown, check: (now: Configured) => void): Promise<void> {
+  function writeKey(cwd: string, path: string, value: unknown, check: (now: Configured) => void | Promise<void>, written: () => void): Promise<void> {
     const run = async () => {
       let r: Json | undefined;
       for (let n = 1; !r; n++) {
         const now = await configured(cwd);
-        check(now);
-        r = await call("config/batchWrite", { edits: [{ keyPath: keyPath(name, key), value, mergeStrategy: "replace" }], ...(now.version && { expectedVersion: now.version }), reloadUserConfig: true }).catch((err: Error) => {
+        await check(now);
+        r = await call("config/batchWrite", { edits: [{ keyPath: path, value, mergeStrategy: "replace" }], ...(now.version && { expectedVersion: now.version }), reloadUserConfig: true }).catch((err: Error) => {
           if (n < TRIES && STALE.test(err.message)) return undefined;
           throw err;
         });
       }
-      signInErrors.delete(name);
-      reads.clear();
-      tell("mcp");
+      written();
       if (r.status === "okOverridden") throw fail("config_overridden", `Saved, but another configuration of Codex has priority: ${firstLine(server.redact.text(String(r.overriddenMetadata?.message ?? "")))}`);
     };
     const done = writing.then(run);
     writing = done.catch(() => {});
     return done;
   }
+  const write = (cwd: string, name: string, key: string | undefined, value: unknown, check: (now: Configured) => void) =>
+    writeKey(cwd, keyPath(name, key), value, check, () => {
+      signInErrors.delete(name);
+      reads.clear();
+      tell("mcp");
+    });
   const known = ({ servers }: Configured, name: unknown): string => {
     if (typeof name !== "string" || !Object.hasOwn(servers, name)) throw fail("not_found", "Codex has no such MCP server.");
     return name;
@@ -297,6 +314,20 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
     setTimeout(done, SIGN_IN_MS).unref();
     return { authUrl: url, requiresUserAction: true };
   }
+
+  const plugins = createCodexPlugins({
+    server,
+    call,
+    configured,
+    hide,
+    firstLine,
+    write: writeKey,
+    changed() {
+      // A plugin brings MCP servers and skills.
+      reads.clear();
+      for (const kind of ["plugins", "skills", "mcp"] as const) tell(kind);
+    },
+  });
 
   // ---- Skills
 
@@ -358,9 +389,7 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
       tell("skills");
       return { ...(await skills(cwd)), confirmed: r?.effectiveEnabled === enabled };
     },
-    async plugins() {
-      throw fail("config_unsupported", "Plugins of Codex are not in claude-ui yet.");
-    },
+    plugins: async (msg, cwd) => (shown.add(cwd), plugins(msg, cwd)),
   };
 }
 
