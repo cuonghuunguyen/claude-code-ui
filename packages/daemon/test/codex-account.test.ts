@@ -310,14 +310,22 @@ it.each([
   ["acme", { responseTooManyFailedAttempts: { httpStatusCode: 401 } }, "The model provider refused the login of Codex (401)."],
 ])("a 401 of %s at the end of a turn names the way out, also after a restart", async (provider, codexErrorInfo, text) => {
   const error = { message: "unexpected status 401 Unauthorized, url: https://api.example.com/v1?k=1", codexErrorInfo };
-  const file = script([{ notify: true, method: "error", params: { error, willRetry: false } }], { failed: error });
+  const child = "00000000-0000-7000-8000-0000000000c1";
+  const agent = [
+    { notify: true as const, method: "item/completed", params: { item: { type: "subAgentActivity", id: "spawn", kind: "started", agentThreadId: child, agentPath: "/root/reader", startedAtMs: 1 } } },
+    { notify: true as const, method: "turn/started", params: { threadId: child, turn: { id: "ct" } } },
+    { notify: true as const, method: "turn/completed", params: { threadId: child, turn: { id: "ct", status: "failed", items: [], error } } },
+  ];
+  const file = script([...agent, { notify: true, method: "error", params: { error, willRetry: false } }], { failed: error });
   const env = { FAKE_CODEX_PROVIDER: provider, FAKE_CODEX_ACCOUNT: JSON.stringify({ account: { type: "apiKey" }, requiresOpenaiAuth: true }) };
   const d = await boot({ script: file, env });
   const id = await d.session();
   await d.prompt(id);
   await d.idle(id);
   const notices = (x: Daemon) => x.parts(id).filter((p) => p.type === "notice").map((p) => p.text);
+  const ofAgent = (x: Daemon) => x.parts(id).filter((p) => p.type === "tool_result").map((p) => [p.toolUseId, p.output]);
   expect(notices(d)).toEqual([text]);
+  expect(ofAgent(d)).toEqual([["spawn", text]]);
   d.close();
   const again = await boot({ root: d.root, env });
   await again.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });

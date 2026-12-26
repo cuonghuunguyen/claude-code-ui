@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { EFFORTS, gapReason, type Effort, type PermissionMode } from "@claude-ui/protocol";
 import { EngineError, isModel, type CatalogueContext, type EngineCatalogue } from "./engine-catalogue.ts";
 import { createCodexAccounts } from "./codex-account.ts";
-import { CHILD_KINDS, CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, EMPTY, FORKED, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, promptsOf, readTurns, type CodexEngine } from "./codex-engine.ts";
+import { CHILD_KINDS, CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, EMPTY, FORKED, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, promptsOf, readChildren, readTurns, type CodexEngine, type CodexHistory } from "./codex-engine.ts";
 import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
 import { CodexError, type CodexServer } from "./codex-server.ts";
 import { toolParams } from "./codex-tools.ts";
@@ -160,9 +160,10 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     const thread = await read(id);
     if (!thread || ctx.isRemoving(thread.cwd)) return undefined;
     const turns = await readTurns(server, id);
+    const history: CodexHistory = { turns, children: await readChildren(server, id, turns) };
     const saved = ctx.settings.get(id);
     const opts = ctx.sessionOpts({ model: isModel(saved?.model) ? saved.model : undefined, permissionMode: modeOf(saved?.permissionMode), effort: effortOf(saved?.effort) });
-    return ctx.track(Session.restore(id, thread.cwd, turns as never, { ...opts, engine, idleSince: thread.updatedAt * 1000 }));
+    return ctx.track(Session.restore(id, thread.cwd, history as never, { ...opts, engine, idleSince: thread.updatedAt * 1000 }));
   }
 
   /** Codex answered a list once. */

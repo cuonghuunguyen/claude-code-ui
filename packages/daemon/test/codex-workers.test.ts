@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { WORKER_ENGINES } from "@claude-ui/protocol";
-import { boot, script, THREAD, toolCall, until, type Line } from "./codex-boot.ts";
+import { boot, script, THREAD, TURN, toolCall, until, type Line } from "./codex-boot.ts";
 
 type Daemon = Awaited<ReturnType<typeof start>>;
 type Boot = NonNullable<Parameters<typeof boot>[0]>;
@@ -409,6 +409,95 @@ describe("a Codex worker", () => {
     expect((await c.call("worker_close", { name: "w1" })).error).toMatch(/still runs background work/);
     expect(await c.list()).toMatchObject({ live: true });
     expect(d.sent("thread/unsubscribe")).toEqual([]);
+  });
+
+  /** The turn is over, its subagent runs and asks; once answered it ends. */
+  const asksLater = (text: string) =>
+    script(
+      [
+        ...childRuns, note("item/completed", { item: { type: "agentMessage", id: "last", text } }), note("turn/completed", { turn: { id: TURN, status: "completed", items: [], error: null } }),
+        { method: "item/commandExecution/requestApproval", params: { threadId: child, itemId: "c1", command: "/bin/zsh -lc 'ls'" } },
+        note("turn/completed", { threadId: child, turn: { id: "ct", status: "completed", items: [], error: null } }),
+      ],
+      { open: true },
+    );
+  const childStops = (d: Daemon) => d.sent("turn/interrupt").filter((p) => p.threadId === child).length;
+
+  it("whose subagent runs on after its turn reports the turn at once and stays open; when that ends without a new turn, it is told as idle", async () => {
+    const d = await start({ orchestration: { closeFinished: true }, script: [asksLater("one"), say("two")] });
+    const c = await claude(d);
+    const w = await c.start();
+    const end = await c.event();
+    expect(end).toMatchObject({ type: "turn_end", result: "one" });
+    expect(end).not.toHaveProperty("closed");
+    await d.request({ type: "session.subscribe", sessionId: w.sessionId, sinceSeq: 0 });
+    const ask = await d.card(w.sessionId);
+    expect(await c.list()).toMatchObject({ state: "needs_input", live: true, waitingForUser: [{ kind: "permission" }] });
+    expect((await c.call("worker_remove", { name: "w1" })).error).toMatch(/still running or waiting for input/);
+    await d.respond(ask, "allow");
+    await until(() => d.parts(w.sessionId).some((p) => p.type === "subagent" && p.status === "done"));
+    expect([d.sent("thread/unsubscribe"), childStops(d)]).toEqual([[], 0]);
+    d.daemon.orchestration.sweep(Date.now() + 24 * 3600_000);
+    expect(await c.event()).toMatchObject({ type: "stalled", reason: "idle_waiting" });
+    expect(await c.call("worker_close", { name: "w1" })).toEqual({ name: "w1", closed: true });
+    expect(await c.list()).toMatchObject({ live: false });
+  });
+
+  it("is closed while its subagent asks after the turn: the request is declined and the subagent stopped", async () => {
+    const d = await start({ script: [asksLater("one")] });
+    const c = await claude(d);
+    const w = await c.start();
+    await c.event();
+    await d.request({ type: "session.subscribe", sessionId: w.sessionId, sinceSeq: 0 });
+    await d.card(w.sessionId);
+    expect(await c.call("worker_close", { name: "w1" })).toEqual({ name: "w1", closed: true });
+    expect(d.answers()).toEqual([{ decision: "decline" }]);
+    expect(childStops(d)).toBe(1);
+    expect(await c.list()).toMatchObject({ state: "idle", live: false });
+  });
+
+  it("an idle session without a tab is not released while a subagent runs, but after that one is stopped", async () => {
+    const runs = script([...childRuns, note("turn/completed", { turn: { id: TURN, status: "completed", items: [], error: null } })], { open: true });
+    const d = await start({ idleCloseMs: 300, script: [runs] });
+    const id: string = (await d.create()).result.session.id;
+    await d.prompt(id);
+    await until(() => d.log().some((l) => l.msg?.method === "turn/start"));
+    await new Promise((r) => setTimeout(r, 1200));
+    expect((await threads(d))[0]).toMatchObject({ state: "idle" });
+    expect((await threads(d))[0]).not.toHaveProperty("live");
+    expect(d.sent("thread/unsubscribe")).toEqual([]);
+    expect(await d.request({ type: "session.stopSubagent", sessionId: id, subagentId: "spawn" })).toMatchObject({ type: "reply" });
+    await until(() => d.sent("thread/unsubscribe").length === 1);
+    expect((await threads(d))[0]).toMatchObject({ live: false });
+  });
+
+  it("after a /clear its subagent runs on in the old session; close ends only the new one", async () => {
+    const runs = script([...childRuns, note("turn/completed", { turn: { id: TURN, status: "completed", items: [], error: null } })], { open: true });
+    const d = await start({ orchestration: { closeFinished: false }, script: [runs, say("two")] });
+    const c = await claude(d);
+    const { sessionId: old } = await c.start();
+    await c.event();
+    await d.request({ type: "session.subscribe", sessionId: old, sinceSeq: 0 });
+    const userMessageId = d.parts(old).find((p) => p.type === "user_text").id;
+    expect(await d.request({ type: "session.rewind", sessionId: old, userMessageId, mode: "conversation" })).toMatchObject({ type: "error", message: expect.stringContaining("Background work still runs") });
+    await d.prompt(old, "/clear");
+    await until(() => d.parts(old).some((p) => p.type === "session_cleared"));
+    expect(await c.call("worker_send", { name: "w1", text: "again" })).toMatchObject({ delivered: "new turn" });
+    expect(await c.event()).toMatchObject({ type: "turn_end", result: "two" });
+    expect(await c.call("worker_close", { name: "w1" })).toEqual({ name: "w1", closed: true });
+    expect([d.sent("thread/unsubscribe").some((p) => p.threadId === old), childStops(d)]).toEqual([false, 0]);
+    expect(d.parts(old).find((p) => p.type === "session_state")).toMatchObject({ state: "idle", working: true });
+  });
+
+  it("is not started by a subagent of its coordinator: the call is refused and shows under the subagent", async () => {
+    const tries = toolCall("orchestration", "worker_start", { name: "w1", cwd: "/work/proj", prompt: "go" }, "c1", { threadId: child });
+    const d = await start({ script: [script([...childRuns, ...tries, note("item/completed", { threadId: child, item: { type: "dynamicToolCall", id: "c1", namespace: "orchestration", tool: "worker_start", arguments: {}, status: "failed", success: false, contentItems: [{ type: "inputText", text: "refused" }] } })])] });
+    const id = await d.session("bypassPermissions");
+    await d.prompt(id);
+    await d.idle(id);
+    expect(d.answers()).toMatchObject([{ success: false, contentItems: [{ text: "A subagent cannot use the tools of claude-ui; let the main thread call them." }] }]);
+    expect(await threads(d)).toHaveLength(1);
+    expect(d.parts(id).find((p) => p.type === "tool_call" && p.id === "c1")).toMatchObject({ status: "error", parentId: "spawn" });
   });
 
   it("survives a daemon restart: worker_send resumes it in its mode, and its coordinator gets the result", async () => {

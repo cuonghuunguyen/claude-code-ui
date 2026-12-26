@@ -22,7 +22,7 @@
 // FAKE_CODEX_LOGOUT_MS: how long `account/logout` takes. FAKE_CODEX_CONFIG: a JSON object added to the config of `config/read`, or "error": the second read fails (the first one is of the new thread).
 // FAKE_CODEX_STDERR: printed before the exit of FAKE_CODEX_EXIT_ON. FAKE_CODEX_VERSION_ERROR: `--version` prints it on stderr and fails.
 // A server request of a script with `open: true` next to `msg` is not waited for: the lines after it come at once.
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
@@ -106,7 +106,13 @@ const readDb = () => {
     if (env.FAKE_CODEX_DATA) db = JSON.parse(readFileSync(env.FAKE_CODEX_DATA, "utf8"));
   } catch {}
 };
-const writeDb = () => env.FAKE_CODEX_DATA && writeFileSync(env.FAKE_CODEX_DATA, JSON.stringify(db));
+/** By rename: a test that reads the file meanwhile gets it whole. */
+const writeDb = () => {
+  if (!env.FAKE_CODEX_DATA) return;
+  const next = `${env.FAKE_CODEX_DATA}.${process.pid}`;
+  writeFileSync(next, JSON.stringify(db));
+  renameSync(next, env.FAKE_CODEX_DATA);
+};
 const cwds = new Map();
 /** Keeps what a played message says about the thread. */
 function store({ method, params }) {
@@ -263,7 +269,7 @@ function playedBy({ id, method, params, result }) {
     play.waits = undefined;
     const answer = play.lines.find((l) => l.from === "server" && !l.msg.method && l.msg.id === recorded);
     if (answer) play.lines.splice(play.lines.indexOf(answer), 1);
-    send({ id, result: answer ? put(answer.msg).result : {} });
+    send({ result: {}, ...(answer && put(answer.msg)), id });
     step();
     return true;
   }
@@ -355,7 +361,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return send({ id, result: s.result });
   }
   if (method === "thread/unsubscribe") released.add(params.threadId);
-  if (method === "thread/unsubscribe" || method === "turn/interrupt" || method === "thread/backgroundTerminals/clean") return send({ id, result: {} });
+  if (method === "thread/unsubscribe" || method === "turn/interrupt" || method === "thread/backgroundTerminals/clean" || method === "thread/inject_items") return send({ id, result: {} });
   // As the real one: the thread is unloaded, then deleted. Slow, and logged when done: a turn must wait for it.
   if (method === "thread/delete") {
     if (env.FAKE_CODEX_DELETE_ERROR) return send({ id, error: { code: -32600, message: env.FAKE_CODEX_DELETE_ERROR } });

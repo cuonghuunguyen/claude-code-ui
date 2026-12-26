@@ -183,6 +183,16 @@ describe("Codex rewind", () => {
     expect(d.sent("thread/delete")).toEqual([{ threadId: CHILD }]);
   });
 
+  it("keeps what a subagent of the turn before did after the prompt that is cut", async () => {
+    const late = [note("item/completed", { threadId: CHILD, item: { type: "agentMessage", id: "late", text: "late" } }), childDone];
+    const d = await boot({ script: [script([spawned, childTurn]), script(late)].join() });
+    const id = await d.session();
+    const [, second] = await run(d, id, "one", "two");
+    const at = d.events(id).length;
+    expect((await rewind(d, id, second!)).type).toBe("reply");
+    expect(d.events(id).slice(at).filter((p) => p.type === "assistant_text" || p.type === "tool_result").map((p) => [p.id, p.parentId])).toEqual([["late", "spawn"], ["spawn:result", undefined]]);
+  });
+
   it("cuts after a restart too; a subagent of the cut turn that is reported later is interrupted", async () => {
     const a = await boot({ script: "plain,plain", allowBypass: true });
     // In this mode nothing is stopped for its rights.
