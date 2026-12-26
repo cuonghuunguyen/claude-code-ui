@@ -428,7 +428,7 @@ async function worktreeList(cwd: string): Promise<Worktree[] | null> {
 
 // ---- Worktree create / remove (docs/spec.md "Worktrees") ----
 
-export type WorktreeErrorCode = "not_git" | "cwd_not_allowed" | "bad_name" | "bad_base" | "exists" | "not_worktree" | "not_removable" | "has_sessions_running" | "git_failed" | "local_changes" | "bad_request" | "not_found" | "too_large" | "busy" | "stale" | "remote_not_allowed" | "pr_other_repo" | "pr_not_found" | "pr_unsupported" | "cancelled" | "not_a_file" | "timeout" | "generate_failed" | "generate_auth";
+export type WorktreeErrorCode = "not_git" | "cwd_not_allowed" | "bad_name" | "bad_base" | "exists" | "not_worktree" | "not_removable" | "has_sessions_running" | "git_failed" | "local_changes" | "bad_request" | "not_found" | "too_large" | "busy" | "stale" | "remote_not_allowed" | "pr_other_repo" | "pr_not_found" | "pr_unsupported" | "cancelled" | "not_a_file" | "timeout" | "generate_failed" | "generate_auth" | "no_access";
 export class WorktreeError extends Error {
   constructor(readonly code: WorktreeErrorCode, message: string, readonly size?: number) {
     super(message);
@@ -1749,7 +1749,7 @@ export async function gitOperationOf(cwd: string, allowed: (p: string) => boolea
   });
 }
 
-export type GitDiffOptions = { base: unknown; ref?: unknown; allowed: (p: string) => boolean; ignoreSubmodules?: boolean };
+export type GitDiffOptions = { base: unknown; ref?: unknown; allowed: (p: string) => boolean; ignoreSubmodules?: boolean; /** Pathspecs of the tracked and untracked files. */ paths?: readonly string[] };
 /** The working tree (staged, unstaged, untracked) against HEAD or a merge base (docs/spec.md "Layout", changes tab); null outside a git work tree. */
 export async function gitDiff(cwd: string, o: GitDiffOptions): Promise<GitDiff | null> {
   if (o.base !== "head" && o.base !== "branch" && o.base !== "commit") throw bad("Invalid base");
@@ -1782,8 +1782,8 @@ export async function gitDiff(cwd: string, o: GitDiffOptions): Promise<GitDiff |
   const target = base ?? EMPTY_TREE[format];
   const pre = ["diff", "-M", "-z", "--no-ext-diff", "--no-textconv", "--no-color"];
   const [tracked, others, unmerged] = await Promise.all([
-    g(top, [...pre, submoduleFlag(o.ignoreSubmodules), "--no-abbrev", "--raw", "--numstat", target, "--"]),
-    g(top, ["ls-files", "--others", "--exclude-standard", "-z", "--full-name"]),
+    g(top, [...pre, submoduleFlag(o.ignoreSubmodules), "--no-abbrev", "--raw", "--numstat", target, "--", ...(o.paths ?? [])]),
+    g(top, ["ls-files", "--others", "--exclude-standard", "-z", "--full-name", "--", ...(o.paths ?? [])]),
     g(top, ["ls-files", "-u", "-z"]),
   ]);
   const parsed = parseRawNumstat(tracked);
@@ -2097,17 +2097,88 @@ export function gitAheadBehind(cwd: string, allowed: (p: string) => boolean): Pr
   });
 }
 
+/** One form for every letter case, Unicode form and separator of a path. */
+const folded = (p: string) => p.normalize("NFD").toLowerCase().toUpperCase().normalize("NFD").replaceAll("\\", "/").replace(/\/+$/, "");
+/** Whether `p` is `dir` or inside it by name, whatever the letter case and Unicode form: two folders that differ by that only count as one. */
+export const holdsPath = (dir: string, p: string) => `${folded(p)}/`.startsWith(`${folded(dir)}/`);
+/** Every path `p` can stand for: as given, and with the links of each leading part resolved (a later part may be a link that was put there afterwards, or be gone). */
+export async function pathsOf(p: string): Promise<string[]> {
+  const out = new Set([p]);
+  for (let d = p, rest = ""; ; rest = join(basename(d), rest), d = dirname(d)) {
+    out.add(join(await realLoose(d), rest));
+    if (dirname(d) === d) return [...out];
+  }
+}
+
+/** Every path of the index and of HEAD (folded). Throws when git cannot say. */
+async function heldNames(cwd: string, allowed: (p: string) => boolean): Promise<string[]> {
+  return pinScope(async () => {
+    const top = await topIn(cwd, allowed);
+    if (!top) throw new WorktreeError("not_git", "Not a git repository");
+    // Not `--name-only`: the output is trimmed, and a first name may start with a space.
+    const index = await g(top, ["ls-files", "--stage", "-z"]);
+    const head = await g(top, ["ls-tree", "-r", "--full-tree", "-z", "HEAD"]).catch(async (e) => {
+      // No commit yet is the only failure that means "no names": the branch HEAD names does not exist.
+      if (await g(top, ["for-each-ref", "--format=%(refname)", await g(top, ["symbolic-ref", "-q", "HEAD"])])) throw e;
+      return "";
+    });
+    return [index, head].flatMap((z) => z.split("\0").filter(Boolean).map((r) => folded(r.slice(r.indexOf("\t") + 1))));
+  });
+}
+
+/**
+ * The first of `folders` that lies in the repository of `cwd`, by its name or by what the disk makes of it: inside the work tree, the main checkout or a linked worktree
+ * (also one that is gone from the disk), or a checkout of the same git dir. A folder may be gone or replaced by a link. A folder that is gone, or that is a link to a Project
+ * with access (`alias`), counts only when the index or HEAD holds its name, or when git cannot say. undefined: none, or no repository.
+ */
+export async function inRepository<T extends { path: string; alias?: boolean }>(cwd: string, folders: readonly T[], allowed: (p: string) => boolean): Promise<T | undefined> {
+  const r = await repoOf0(cwd);
+  if (!r) return undefined;
+  const dirs = [r.top, r.common, ...(basename(r.common) === ".git" ? [dirname(r.common)] : [])];
+  for (const n of await readdir(join(r.common, "worktrees")).catch(() => [])) {
+    const own = join(r.common, "worktrees", n);
+    const pointer = (await readFile(join(own, "gitdir"), "utf8").catch(() => "")).trim();
+    if (pointer) dirs.push(...(foreignPointer(pointer, own) ? [dirname(pointer)] : await pathsOf(dirname(resolve(own, pointer)))));
+  }
+  // Device and inode: a path has more than one spelling (letter case, macOS firmlinks).
+  const idOf = async (p: string) => stat(p, { bigint: true }).then((s) => `${s.dev}:${s.ino}`, () => undefined);
+  const id = await idOf(r.common);
+  let names: Promise<string[] | undefined> | undefined;
+  for (const f of folders) {
+    const gone = await lstat(f.path).then(() => false, (e: NodeJS.ErrnoException) => e.code === "ENOENT" || e.code === "ENOTDIR");
+    const target = f.alias ? await realAsync(f.path) : undefined;
+    for (const p of await pathsOf(f.path)) {
+      const holders = dirs.filter((d) => holdsPath(d, p));
+      const top = await gitTopOf(p);
+      const common = top && (await gitDirsOfAsync(top))?.common;
+      if (common && id !== undefined && (await idOf(common)) === id) {
+        // The top as `p` spells it: `p` may reach it through a link.
+        let d = p;
+        while ((await realAsync(d)) !== top && dirname(d) !== d) d = dirname(d);
+        holders.push(d);
+      }
+      if (!holders.length || p === target) continue;
+      if (!gone && !f.alias) return f;
+      const held = await (names ??= heldNames(cwd, allowed).catch(() => undefined));
+      // "" (no name matches): a linked worktree that is gone. Its files are in no other checkout's index.
+      const rels = holders.map((d) => folded(p).slice(folded(d).length + 1));
+      if (!held || rels.some((rel) => held.some((n) => n === rel || n.startsWith(`${rel}/`)))) return f;
+    }
+  }
+  return undefined;
+}
+
 /**
  * The text of the work tree's diff (the Assistant's git_diff): staged and unstaged changes of tracked files against HEAD, or only the staged ones with `staged`;
- * `path` limits it to one file (relative to the top). No external diff or textconv program runs. `patch` is cut at `max` characters. null outside a work tree.
+ * `paths` are pathspecs that limit it. The user's diff config has no say in what is shown: no external diff or textconv program runs, a submodule is one line (its content belongs to
+ * another repository). `patch` is cut at `max` characters. null outside a work tree.
  */
-export function gitPatch(cwd: string, o: { allowed: (p: string) => boolean; path?: string; staged?: boolean; max: number }): Promise<{ patch: string; truncated: boolean } | null> {
+export function gitPatch(cwd: string, o: { allowed: (p: string) => boolean; paths?: readonly string[]; staged?: boolean; max: number }): Promise<{ patch: string; truncated: boolean } | null> {
   return pinScope(async () => {
     const top = await topIn(cwd, o.allowed);
     if (!top) return null;
-    const p = o.path === undefined ? undefined : repoPath(o.path);
     const head = await gok(top, "rev-parse", "--verify", "-q", "HEAD");
-    const out = await g(top, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", ...(o.staged ? ["--cached"] : head ? ["HEAD"] : []), "--", ...(p ? [p] : [])]);
+    const out = await g(top, ["diff", "-M", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", NO_SUBMODULE_STATUS, "--src-prefix=a/", "--dst-prefix=b/", ...(o.staged ? ["--cached"] : head ? ["HEAD"] : []), "--", ...(o.paths ?? [])]);
     return { patch: out.slice(0, o.max), truncated: out.length > o.max };
   });
 }

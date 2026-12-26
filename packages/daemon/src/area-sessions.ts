@@ -11,6 +11,8 @@ import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
 import type { ArtifactAsset } from "./artifact-preview.ts";
 import { checkCarry, checkPoint, newPoint, openOf, pointFrame, total as discussionsTotal } from "./discussions.ts";
 import { coldDecide, skipsColdCheck, type ColdBase, type ColdOffer } from "./cold-cache.ts";
+import { ToolError } from "./daemon-mcp.ts";
+import { readSession } from "./session-text.ts";
 import { checkSet, find as findMark, total as marksTotal, upsert as upsertMark } from "./back-marks.ts";
 import { transcriptFile } from "./claude-catalogue.ts";
 import { searchTranscripts } from "./content-search.ts";
@@ -710,6 +712,20 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
   const idsOf = async (_msg: Msg<"session.ids">, r: Respond) => {
     return r.reply({ ids: await sessionIds() } satisfies SessionIdsResult);
   };
+  const readText = async (msg: Msg<"session.read">, r: Respond) => {
+    const int = (v: unknown, min: number, max: number) => v === undefined || (Number.isInteger(v) && (v as number) >= min && (v as number) <= max);
+    if (typeof msg.sessionId !== "string" || !int(msg.lastN, 1, 200) || !int(msg.offset, 0, Number.MAX_SAFE_INTEGER) || (msg.part !== undefined && typeof msg.part !== "string")) return r.fail("bad_request", "sessionId, lastN 1 to 200, part, offset");
+    const link = settings.get(msg.sessionId);
+    if (link?.assistant || link?.ownerId) return r.fail("unknown_session", `no session ${msg.sessionId}`);
+    const s = await find(r, msg.sessionId, true); // background: does not hold the CLI
+    if (!s) return;
+    try {
+      return r.reply(readSession(s, msg));
+    } catch (e) {
+      if (e instanceof ToolError) return r.fail("bad_request", e.message);
+      throw e;
+    }
+  };
   const projectOpen = async (msg: Msg<"project.open">, r: Respond) => {
     const cwd = allowed(msg.cwd);
     if (!cwd || !statSync(cwd).isDirectory()) return r.fail("cwd_not_allowed", `not a directory inside the allowlisted roots: ${msg.cwd}`);
@@ -1140,6 +1156,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     "models.list": modelsList,
     "session.list": listSessions,
     "session.ids": idsOf,
+    "session.read": readText,
     "project.open": projectOpen,
     "project.remove": projectRemove,
     "back.set": back,

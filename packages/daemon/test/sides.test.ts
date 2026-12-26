@@ -1239,6 +1239,22 @@ describe("call", () => {
     expect(await (await make()).call("wsl:Ubuntu", { type: "sessions.search", query: "q", reqId: "r" } as never)).toMatchObject({ type: "sessions.search.result", sessionId: "a" });
   });
 
+  it("an abort after the answer sends no second close frame", { tags: ["regression"] }, async () => {
+    let sent = "";
+    const s = createSides({ targets: [wslSide("Ubuntu")], discoverMs: 0, discover: async () => [], spawn: () => {
+      const side = scriptedSide(() => ({}));
+      side.stdin.on("data", (d) => (sent += d));
+      return side;
+    } });
+    await s.refresh();
+    await s.start("wsl:Ubuntu");
+    const ctl = new AbortController();
+    await s.call("wsl:Ubuntu", { type: "session.list", reqId: "r" } as never, 1000, undefined, ctl.signal);
+    ctl.abort();
+    await new Promise((r) => setImmediate(r));
+    expect(sent.split("\n").filter((l) => l && (JSON.parse(l) as { x?: number }).x === 1)).toHaveLength(1);
+  });
+
   it("a side that is not ready answers side_not_ready; one that stays silent answers side_timeout", async () => {
     const s = createSides({ targets: [wslSide("Ubuntu")], discoverMs: 0, discover: async () => [], spawn: () => silentSide() });
     await s.refresh();
