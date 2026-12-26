@@ -2092,6 +2092,8 @@ export function createDaemon(opts: {
     return at && { ...at, live };
   }
 
+  /** The upload folder of a session, by its name. */
+  const uploadOwnerOf = (id: string) => settings.get(id)?.uploads ?? sessions.get(id)?.uploadOwner ?? id;
   /** A live session whose CLI reads the folder of `id` (itself or, after /clear, its parent's folder). */
   const folderInUse = (id: string) => [...sessions.values()].some((s) => s.uploadOwner === id);
 
@@ -2151,6 +2153,8 @@ export function createDaemon(opts: {
     }
     caches.delete(id);
     // The folder of a session whose CLI a /clear heir still uses stays with the heir.
+    const attached = settings.get(id)?.uploads;
+    if (attached) await uploads.remove(attached).catch((e) => console.error(`session ${id}: removing its uploads failed:`, e));
     if (!folderInUse(id)) await uploads.remove(id).catch((e) => console.error(`session ${id}: removing its uploads failed:`, e));
     if (settings.get(id)) saveSettings(() => settings.delete([id]));
     briefs.delete(id);
@@ -2821,6 +2825,7 @@ export function createDaemon(opts: {
     fsOps,
     replaceUndo,
     uploads,
+    uploadOwnerOf,
     terminals,
     config,
     plugins,
@@ -3003,7 +3008,7 @@ export function createDaemon(opts: {
   const sweepMs = opts.uploadSweepMs ?? UPLOAD_SWEEP_MS;
   const sweepUploads = () =>
     uploads
-      .sweep(async (id) => sessions.has(id) || (isCodexId(id) && !!settings.get(id)) || restoring.has(id) || uploads.hasDraftId(id) || folderInUse(id) || (await history.getSessionInfo(id).catch(() => true)) !== undefined)
+      .sweep(async (id) => sessions.has(id) || (isCodexId(id) && !!settings.get(id)) || settings.entries().some(([, l]) => l.uploads === id) || restoring.has(id) || uploads.hasDraftId(id) || folderInUse(id) || (await history.getSessionInfo(id).catch(() => true)) !== undefined)
       .then((gone) => gone.length && console.log(`uploads: removed ${gone.length} orphaned folder(s)`))
       .catch((e) => console.error("uploads: sweep failed:", e));
   const firstSweep = sweepMs > 0 ? setTimeout(() => void sweepUploads(), opts.uploadSweepFirstMs ?? 60_000).unref() : undefined;

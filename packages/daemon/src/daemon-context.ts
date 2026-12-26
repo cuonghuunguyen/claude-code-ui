@@ -89,6 +89,7 @@ export type DaemonContext = {
   replaceUndo: ReturnType<typeof createReplaceUndo>;
   /** The upload folders; `fs.read` also reads a visualize file there. */
   uploads: ReturnType<typeof createUploads>;
+  uploadOwnerOf(id: string): string;
   /** Draft and `once` keys of a first send, for an idempotent retry (first-send.ts). */
   firstSend: FirstSend;
   terminals: ReturnType<typeof createTerminals>;
