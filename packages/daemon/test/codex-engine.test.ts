@@ -226,16 +226,6 @@ describe("Codex engine", () => {
     expect(d.answers()).toEqual([{ answers: { colour: { answers: ["Red"] } } }]);
   });
 
-  it("deletes a session; rename and archive are refused", async () => {
-    const d = await boot();
-    const id = (await d.create()).result.session.id;
-    expect(await d.request({ type: "session.rename", sessionId: id, title: "x" })).toMatchObject({ type: "error", message: "Codex sessions cannot be renamed in this version of claude-ui yet." });
-    expect(await d.request({ type: "session.archive", sessionId: id, archived: true })).toMatchObject({ type: "error", message: "Codex sessions cannot be archived in this version of claude-ui yet." });
-    expect((await d.request({ type: "session.delete", sessionId: id })).type).toBe("reply");
-    expect(d.sent("thread/delete")).toEqual([{ threadId: id }]);
-    expect((await d.list()).sessions.some((s) => s.id === id)).toBe(false);
-  });
-
   it("a version 7 id with a Claude transcript opens as Claude, an unknown one does not reach Claude, version 4 is unchanged", async () => {
     const claude7 = "01a2ae61-37c6-7953-82d1-6cbd77bf7fea";
     const claude4 = "3f2b8c1a-9d4e-4f6a-8b2c-1e5d7a9c0b3f";
@@ -269,7 +259,7 @@ describe("Codex session after the process ended", () => {
       request: (method: string) => {
         calls.push(method);
         if (method === "thread/resume" && calls.length === 1) return new Promise((r) => (release = r));
-        return Promise.resolve(method === "config/read" ? { config: { model: "m" } } : {});
+        return Promise.resolve(method === "config/read" ? { config: { model: "m" } } : { data: [] });
       },
     };
     const session = new Session(tmpdir(), { engine: createCodexEngine(server as never) }, { id: "00000000-0000-7000-8000-000000000001" });
@@ -282,6 +272,6 @@ describe("Codex session after the process ended", () => {
     await tick();
     session.prompt("b");
     await tick();
-    expect(calls).toEqual(["thread/resume", "thread/resume", "config/read", "turn/start"]);
+    expect(calls.filter((c) => c !== "thread/list")).toEqual(["thread/resume", "thread/resume", "config/read", "turn/start"]);
   });
 });

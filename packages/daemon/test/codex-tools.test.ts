@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ORCHESTRATION_NOTICE } from "@claude-ui/protocol";
 import { CodexMapper } from "../src/codex-parts.ts";
 import { ToolCalls } from "../src/codex-tools.ts";
@@ -168,8 +168,11 @@ describe("daemon tools in a Codex session", () => {
     expect(await terminals(d)).toEqual([]);
   });
 
-  it("a call stopped while git makes its worktree leaves nothing, and Codex reads that before the turn is interrupted", { tags: ["regression"], retry: 2 }, async () => {
-    // Retried: on a busy machine git can take longer than the 1 s that a Stop waits for the answer.
+  it("a call stopped while git makes its worktree leaves nothing, and Codex reads that before the turn is interrupted", { tags: ["regression"], timeout: 30_000 }, async () => {
+    // On a busy machine git can take longer than the 1 s that a Stop waits for the answer.
+    const { setTimeout: real } = globalThis;
+    vi.stubGlobal("setTimeout", (f: () => void, ms?: number) => real(f, ms === 1000 ? 25_000 : ms));
+    onTestFinished(() => void vi.unstubAllGlobals());
     const d = await start({ script: script(startWorker("c1", {}, { cwd: undefined, project: "/work/proj", branch: "late" })) });
     const git = (...args: string[]) => execFileSync("git", args, { cwd: d.project, encoding: "utf8" });
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "one");

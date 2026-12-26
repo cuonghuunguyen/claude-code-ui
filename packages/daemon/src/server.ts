@@ -1811,7 +1811,7 @@ export function createDaemon(opts: {
           },
         },
       }),
-      ...(opts.codex ? [createCodexCatalogue(catalogueCtx, createCodexServer({ ...opts.codex, path: () => catalogueCtx.appSettings.get().codex.path, version: opts.buildInfo?.version }))] : []),
+      ...(opts.codex ? [createCodexCatalogue(catalogueCtx, createCodexServer({ ...opts.codex, path: () => catalogueCtx.appSettings.get().codex.path, version: opts.buildInfo?.version }), (id) => catalogues.ownerOf(id)?.engine.name === "codex")] : []),
     ],
   );
   /** The Assistant (assistant/index.ts): its sessions' own MCP server, user settings scope and notes; its tool slices read `deps`. */
@@ -1985,7 +1985,8 @@ export function createDaemon(opts: {
     const all2 = [...byId.values()];
     // Entries of sessions deleted outside this daemon (CLI, file removed): no stored data and not live (session-settings.ts prune).
     // Each Engine keeps the entries of what it listed, or of what it did not ask about.
-    saveSettings(() => settings.prune((id) => sessions.has(id) || lists.some((l) => l.keep(id))));
+    // Without the Codex engine nobody knows its sessions: their modes stay for the next run with it.
+    saveSettings(() => settings.prune((id) => sessions.has(id) || lists.some((l) => l.keep(id)) || (!opts.codex && isCodexId(id))));
     // Assistant sessions list whatever the Project list (the folder is no Project).
     const topIds = new Set(all2.filter((s) => shown.has(trim(s.cwd)) || s.assistant).map((s) => s.id));
     return {

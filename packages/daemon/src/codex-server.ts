@@ -49,6 +49,8 @@ export type ThreadHandler = {
 export type CodexServer = {
   /** The messages of the thread and of its children go to `h`; the returned function ends that. */
   attach(threadId: string, h: ThreadHandler): () => void;
+  /** Names the parent of a stored child thread: its messages go to the parent's session. */
+  adopt(threadId: string, parentId: string): void;
   /** Starts the process when needed. Rejects with CodexError. */
   request<T>(method: string, params: unknown): Promise<T>;
   running(): boolean;
@@ -120,7 +122,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
   }
 
   /** A child's turn names the turn of the session it works for. After a Stop that is the only thing that ties it: Codex then sends no item about the spawn. */
-  function adopt(threadId: string, rootTurnId: unknown) {
+  function adoptByTurn(threadId: string, rootTurnId: unknown) {
     if (typeof rootTurnId !== "string" || owner(threadId)) return;
     for (const [id, h] of handlers) if (h.ran(rootTurnId)) return void parents.set(threadId, id);
   }
@@ -148,7 +150,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
       if (id === undefined) {
         learn(method, params);
         const threadId = params.threadId ?? params.thread?.id;
-        if (method === "turn/started") adopt(threadId, params.turn?.rootTurnId);
+        if (method === "turn/started") adoptByTurn(threadId, params.turn?.rootTurnId);
         const h = owner(threadId);
         if (h) h.notify(method, params, threadId);
         else if (method === "turn/started") orphans.set(threadId, params);
@@ -359,6 +361,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
       handlers.set(threadId, h);
       return () => void (handlers.get(threadId) === h && handlers.delete(threadId));
     },
+    adopt: (threadId, parentId) => void (!owner(threadId) && threadId !== parentId && parents.set(threadId, parentId)),
     request: async <T>(method: string, params: unknown) => ask<T>(await ensure(), method, params),
     running: () => !!proc?.ready,
     async check() {

@@ -56,7 +56,7 @@
   const options = $derived.by<Option[]>(() => {
     if (!token || !suggest) return [];
     return token.stage === "name"
-      ? suggest.filterNames(token.query).map((k) => ({ id: k, label: `@${k}`, desc: suggest!.filterDesc(k) }))
+      ? suggest.filterNames(token.query).map((k) => ({ id: k, label: `@${k}`, desc: suggest!.filterDesc(k, values().engines) }))
       : suggest.filterValues(token.key, token.query, suggest.valueContext(values()), tags).map((v) => ({ id: v.value, label: v.label }));
   });
   const open = $derived(options.length > 0 && closed !== `${text}|${caret}`);
