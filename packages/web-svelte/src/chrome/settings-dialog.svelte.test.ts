@@ -191,6 +191,20 @@ describe("Settings dialog", () => {
     await vi.waitFor(() => expect(sets(calls)).toEqual([{ inlineTask: { model: "sonnet" } }, { inlineTask: { openCodeModel: "p/m" } }]));
   });
 
+  it("the Codex model of inline tasks shows while Codex is on, and saves its own patch", async () => {
+    const off = await render();
+    off.pick("sessions");
+    expect(off.q("settings-inlineTask-codexModel")).toBeNull();
+    unmount(app!);
+    document.body.innerHTML = "";
+    const { q, pick, calls } = await render({ codex: { path: "", enabled: true } });
+    pick("sessions");
+    const field = q("settings-inlineTask-codexModel") as HTMLInputElement;
+    type(field, "mock-code");
+    blur(field);
+    await vi.waitFor(() => expect(sets(calls)).toEqual([{ inlineTask: { codexModel: "mock-code" } }]));
+  });
+
   it("Enter in a field commits it and is default-prevented, so it cannot activate the Back button the focus falls to on a phone", async () => {
     const { q, pick } = await render();
     pick("orchestration");

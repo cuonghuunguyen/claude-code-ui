@@ -11,6 +11,8 @@ export type Scenario = {
   /** The support-table feature the scenario proves; none = every adapter must pass it. */
   feature?: Feature;
   fixtures: Fixtures;
+  /** Adapters that have the feature but not this part of it, with the reason; their test is skipped. */
+  without?: Partial<Record<AdapterName, string>>;
   /** The scenario answers permission requests itself (see OpenOptions). */
   manual?: boolean;
   /** The files a rewind restores, as the runtime reports them (see OpenOptions). */
@@ -152,24 +154,22 @@ SCENARIOS.push(
   {
     name: "inline task with child tool calls",
     feature: "inlineTask",
-    fixtures: { claude: "hand-inline-call", claudeInline: "rec-inline", opencode1: "hand-inline-call,rec-inline", opencode2: "hand-inline-call,rec-inline" },
+    fixtures: { claude: "hand-inline-call", claudeInline: "rec-inline", opencode1: "hand-inline-call,rec-inline", opencode2: "hand-inline-call,rec-inline", codex: "inline-call,shell" },
     async play(run) {
-      // The parent turn is a call of the `inline_task` tool that waits for its result (a stand-in for the daemon tool, which has no recording: hand-inline-call); the run is the recorded one.
+      // The parent turn is a call of the `inline_task` tool that waits for its result (a stand-in for the daemon tool, which has no recording: hand-inline-call); the run is the recorded one. Codex: the recorded call itself runs it.
       run.start("use an inline task to read notes.txt");
       await run.waitFor("the inline_task call", (p) => p.type === "tool_call" && p.tool.endsWith("inline_task") && p.status === "running");
       const result = await run.inline(INLINE_PROMPT);
       if (result.status !== "done") throw new Error(`the inline task ended ${result.status}: ${result.error ?? result.text}`);
-      await run.session.interrupt();
+      if (run.adapter !== "codex") await run.session.interrupt();
       await run.settle();
     },
     expected: [
-      { kind: "user_text", child: false },
-      { kind: "tool", tool: "mcp__claude-ui__inline_task", child: false },
-      { kind: "tool", tool: "Read", status: "done", child: true },
-      { kind: "tool_result", error: false, child: true },
-      { kind: "assistant_text", child: true },
+      { adapters: ["claude", "opencode1", "opencode2"], steps: [{ kind: "user_text", child: false }, { kind: "tool", tool: "mcp__claude-ui__inline_task", child: false }, { kind: "tool", tool: "Read", status: "done", child: true }, { kind: "tool_result", error: false, child: true }, { kind: "assistant_text", child: true }] },
+      // Codex reads files with commands, and its recorded turn ends with the answer.
+      { adapters: ["codex"], steps: [{ kind: "user_text", child: false }, { kind: "tool", tool: "mcp__claude-ui__inline_task", status: "done", child: false }, { kind: "assistant_text", child: true }, { kind: "tool", tool: "Bash", status: "done", child: true }, { kind: "tool_result", error: false, child: true }, { kind: "assistant_text", child: true }, { kind: "tool_result", error: false, child: false }, { kind: "assistant_text", child: false }] },
     ],
-    optional: ["thinking", "interrupted"],
+    optional: ["thinking", "interrupted", { kind: "tool", tool: "Bash", status: "done", child: true }],
   },
 );
 
@@ -262,6 +262,7 @@ SCENARIOS.push(
   {
     name: "inline task whose run starts before its call shows",
     feature: "inlineTask",
+    without: { codex: "Codex sends the item of a call before the call." },
     fixtures: { claude: "hand-inline-call", claudeInline: "rec-inline", opencode1: "hand-inline-slow,hand-inline-call", opencode2: "hand-inline-slow,hand-inline-call" },
     async play(run) {
       // The run's turn is the first script (hand-inline-slow: rec-inline with a pause), the parent's the second. The run starts and runs on after the engine gave up waiting for the call (about a second): its first steps are held and shown under the call when it appears.
@@ -347,6 +348,7 @@ SCENARIOS.push(
 SCENARIOS.push({
   name: "background inline task ends with the call's final result and a notice",
   feature: "inlineTask",
+  without: { codex: "An inline task of a Codex session runs in the foreground only." },
   fixtures: { claude: "hand-inline-bg-call", claudeInline: "rec-inline", opencode1: "hand-inline-bg-call,rec-inline,inline-notice", opencode2: "hand-inline-bg-call,rec-inline" },
   async play(run) {
     run.start("use an inline task to read notes.txt");

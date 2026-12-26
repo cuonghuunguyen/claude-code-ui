@@ -13,10 +13,12 @@ type Card = {
   text?: string;
   /** A turn of its thread began: that one ends the card. */
   ran?: true;
+  /** Of an inline task: the tool call shows the run, only its steps are shown under it. */
+  hidden?: true;
 };
 
-/** A stored child thread; without `turns` they could not be read. `call`: it is the Fork run of that call. */
-export type StoredChild = { id: string; parent: string; turns?: Json[]; call?: string };
+/** A stored child thread; without `turns` they could not be read. `call`: it is the Fork run of that call, with `inline` its inline task. */
+export type StoredChild = { id: string; parent: string; turns?: Json[]; call?: string; inline?: true };
 
 const NAME_MAX = 80;
 const UNREAD = "The steps of this subagent could not be read.";
@@ -83,6 +85,12 @@ export class CodexAgents {
     if (card) this.cards.set(threadId, card);
   }
 
+  /** The thread that runs for an `inline_task` call. */
+  inlined(threadId: string, parent: string, callId: string) {
+    this.adopt(threadId, parent);
+    this.cards.set(threadId, { hidden: true, part: { type: "subagent", id: callId, toolUseId: callId, description: "", status: "running", startedAt: Date.now() } });
+  }
+
   /** The turn of the calls ended: so did each fork. */
   endForks(): Part[] {
     return [...this.forks.values()].flatMap((c) => (c.part.status === "running" ? this.close(c, "stopped", c.text ?? "", Date.now()) : []));
@@ -125,6 +133,7 @@ export class CodexAgents {
     const { endedAt: _, ...part } = card.part;
     card.part = { ...part, status, endedAt: Math.max(at, part.startedAt) };
     const { id, parentId } = part;
+    if (card.hidden) return [];
     const isError = status === "error" || status === "denied";
     return [card.part, { type: "tool_result", id: `${id}:result`, toolUseId: id, output: isError ? this.redact(output) : output, isError, ...(parentId && { parentId }) }];
   }
@@ -138,7 +147,7 @@ export class CodexAgents {
     if (known?.part.status === "running") return [];
     const { endedAt: _, ...part } = card.part;
     card.part = { ...part, status: "running" };
-    return [card.part];
+    return card.hidden ? [] : [card.part];
   }
 
   /** `turn` of the child ended just now: a later read of the thread leaves it out. */
@@ -178,16 +187,17 @@ export class CodexAgents {
   /** `parts` of the stored turns of the session, with the stored steps of each subagent right after its card: a page of the history holds both. */
   history(parts: Part[], children: StoredChild[]): Part[] {
     const left = new Map(children.map((c) => [c.id, c]));
-    for (const c of children) c.call ? this.forked(c.id, c.parent, c.call) : this.adopt(c.id, c.parent);
+    for (const c of children) !c.call ? this.adopt(c.id, c.parent) : c.inline ? this.inlined(c.id, c.parent, c.call) : this.forked(c.id, c.parent, c.call);
     /** Fork cards with the end of their own turn: the answer of the call says the same. */
     const ended = new Set<string>();
     const expand = (list: Part[]): Part[] =>
       list.flatMap((p): Part[] => {
         if (p.type === "tool_result" && ended.has(p.id)) return [];
-        const threadId = p.type === "subagent" ? this.threadOf(p.id) : undefined;
+        const threadId = p.type === "subagent" || p.type === "tool_call" ? this.threadOf(p.id) : undefined;
         if (!threadId) return [p];
         const child = left.get(threadId);
         left.delete(threadId);
+        if (child?.inline) return [p, ...(child.turns?.length ? steps(child, child.turns) : [])];
         if (child?.turns?.length) {
           if (child.call) ended.add(`${p.id}:result`);
           return steps(child, child.turns);
@@ -203,7 +213,7 @@ export class CodexAgents {
       const last = turns.at(-1)!;
       const at = Math.max((last.completedAt ?? last.startedAt ?? 0) * 1000, ...(last.items ?? []).map((i: Json) => i.completedAtMs ?? 0));
       const [card, result] = this.end(id, last, at);
-      return [card!, ...inner, result!];
+      return card ? [card, ...inner, result!] : inner;
     };
     const out = expand(parts);
     // Used again since. A child without a card was started in a turn that a rewind cut.

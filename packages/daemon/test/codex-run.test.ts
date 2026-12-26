@@ -335,6 +335,21 @@ describe("delete of a Codex session with Fork runs", () => {
     expect(threads(d).map((t) => t.id)).toEqual(before);
   });
 
+  it.each([["goes", false], ["stays when another Codex used it", true]])("the session is gone from Codex and its fork is not: after the next list the fork %s", async (_, used) => {
+    const { d: live, id } = await start(works);
+    await live.idle(id);
+    live.close();
+    change(live, (rows) => {
+      rows.splice(rows.findIndex((t) => t.id === id), 1);
+      if (used) rows[0].turns.push({ id: "cli", status: "completed", items: [] });
+    });
+    const d = await boot({ root: live.root, script: "plain" });
+    await d.list();
+    await until(() => !JSON.parse(readFileSync(join(d.root, "sessions.json"), "utf8"))[id]);
+    expect(threads(d)).toHaveLength(used ? 1 : 0);
+    expect((await d.list()).sessions).toEqual([]);
+  });
+
   it("is refused while another Codex has the session open, and the forks stay", async () => {
     const { d: live, id } = await ran();
     const d = await again(live, id, (rows) => void (rows.find((t) => t.id === id).locked = true));

@@ -248,7 +248,7 @@ describe("daemon tools in a Codex session", () => {
     for (const t of params.dynamicTools) expect(t.description.length).toBeLessThanOrEqual(1024);
     const [workersOf, terminalsOf] = params.dynamicTools.map((t: any) => t.tools);
     expect(workersOf.map((t: any) => t.name)).toContain("worker_start");
-    expect(terminalsOf.map((t: any) => t.name).sort()).toEqual(["fork", "terminal_close", "terminal_list", "terminal_open", "terminal_read", "terminal_run"]);
+    expect(terminalsOf.map((t: any) => t.name).sort()).toEqual(["fork", "inline_task", "terminal_close", "terminal_list", "terminal_open", "terminal_read", "terminal_run"]);
     expect(workersOf[0]).toMatchObject({ type: "function", description: expect.any(String), inputSchema: { type: "object", properties: { name: expect.any(Object) } } });
     expect(params.developerInstructions).toMatch(/^Answer in Latin\.\n\nTools to start and drive worker sessions\.[^]*terminal_list/);
   });

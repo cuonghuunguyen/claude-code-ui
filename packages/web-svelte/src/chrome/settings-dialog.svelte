@@ -160,7 +160,7 @@
   const rk = (sec: string, key: string, part: "label" | "hint") => t(`settings.row.${sec}.${key}.${part}` as Key);
   /** The select option's text: its catalog key, or the value itself for a setting value of VS Code's Git extension (true, subFolders, openEditors). */
   const optionLabel = (o?: { value: string; label?: Key }) => o && (o.label ? t(o.label) : o.value);
-  const known = (r: Row) => !!settings?.[r.sec];
+  const known = (r: Row) => !!settings?.[r.sec] && (r.key !== "codexModel" || !!settings.codex?.enabled || !!daemon?.codexForced);
   const jiraOverridden = $derived((["url", "email", "template", "jql"] as const).filter((k) => overrides.jira?.[k]).map((k) => t(`jira.${k}` as Key)).join(", "));
 
   // One entry per group, in list order; `category` puts it under a heading. A group holds one or more sections.

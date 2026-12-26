@@ -224,6 +224,14 @@ const SCENARIOS: Record<string, (r: Run) => Promise<unknown>> = {
     const thread = await r.start({ dynamicTools: [{ type: "namespace", name: "claude_ui", description: "Tools of claude-ui.", tools: [fork] }] });
     await r.turn(thread.id, 'mock: tool claude_ui/fork {"description":"read the notes","prompt":"Read notes.txt and reply with its first line."}\nmock: say The fork read it.');
   },
+  // The turn of a session that calls the daemon's `inline_task` tool; the turn of the run itself is any other recording.
+  "inline-call": async (r) => {
+    const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    r.answers["item/tool/call"] = () => ({ success: true, contentItems: [{ type: "inputText", text: JSON.stringify({ status: "done", text: "The first line is read.", model: "mock-model", turns: 2, tokens, filesChanged: [], durationMs: 1 }) }] });
+    const inline = { type: "function", name: "inline_task", description: "Runs a task.", inputSchema: { type: "object", properties: { prompt: { type: "string" } } } };
+    const thread = await r.start({ dynamicTools: [{ type: "namespace", name: "claude_ui", description: "Tools of claude-ui.", tools: [inline] }] });
+    await r.turn(thread.id, 'mock: tool claude_ui/inline_task {"prompt":"Read notes.txt and reply with its first line."}\nmock: say The task read it.');
+  },
   bash: async (r) => {
     const thread = await r.start();
     await r.request("thread/shellCommand", { threadId: thread.id, command: "echo from the user" });

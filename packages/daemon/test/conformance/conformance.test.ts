@@ -40,7 +40,7 @@ const until = async (what: string, done: () => boolean) => {
 
 describe.each(DRIVERS)("$label", (driver) => {
   for (const scenario of SCENARIOS) {
-    const gap = scenario.feature && gapReason(driver.support[scenario.feature]);
+    const gap = (scenario.feature && gapReason(driver.support[scenario.feature])) ?? scenario.without?.[driver.adapter];
     (gap ? it.skip : it)(gap ? `${scenario.name} (gap: ${gap})` : scenario.name, async () => {
       const run = await driver.open(scenario.fixtures, { manual: scenario.manual, changed: scenario.changed });
       try {

@@ -1396,7 +1396,7 @@ export type ProjectOverrides = {
   mode?: (typeof SESSION_MODES)[number];
   /** `""` = Default, `"cli"`, or a Claude account id. Hub-local: never sent to a Side. */
   account?: string;
-  inlineTask?: { model?: string; openCodeModel?: string };
+  inlineTask?: { model?: string; openCodeModel?: string; codexModel?: string };
   /** Commit message generator of the Project (GH-984); a field not set inherits `git.commitMessage*`. */
   commitMessage?: { engine?: Engine; model?: string; openCodeModel?: string };
   history?: { enabled?: boolean };
@@ -1423,8 +1423,8 @@ export type Settings = { orchestration: { enabled: boolean; /** Live workers of 
   chat: { visualize: boolean };
   /** Agent terminal access (GH-709): the session's agent may list, read and run commands in the open terminals of its project (the claude-ui MCP server's terminal tools). Read at each query start. */
   terminalAccess: { enabled: boolean };
-  /** Inline tasks (GH-734): the claude-ui MCP server's `inline_task` tool runs a mid-size task on a small model with minimized context. `model`: Claude model (alias or id); `openCodeModel`: `provider/model`, "" = OpenCode's small model, else the session's model. A run has no turn limit unless the call sets `maxTurns`. Enabled is read at each query start. */
-  inlineTask: { enabled: boolean; model: string; openCodeModel: string };
+  /** Inline tasks (GH-734): the claude-ui MCP server's `inline_task` tool runs a mid-size task on a small model with minimized context. `model`: Claude model (alias or id); `openCodeModel`: `provider/model`, "" = OpenCode's small model, else the session's model; `codexModel`: a Codex model, "" = the session's. A run has no turn limit unless the call sets `maxTurns`. Enabled is read at each query start. */
+  inlineTask: { enabled: boolean; model: string; openCodeModel: string; codexModel: string };
   /** Fork subagents (GH-718), Claude sessions only: the agent may start a subagent as a fork (it inherits the conversation, only its result returns). On sets the CLI's fork gate and the fork guidance (the claude-ui MCP server's `fork` group); off turns both off. Read at each query start. */
   fork: { enabled: boolean };
   /** Claude account (GH-615): `""` = Default (the Daemon's environment), `"cli"` = the CLI login (no CLAUDE_CODE_OAUTH_TOKEN), else the id of a token account. Hub-local. */

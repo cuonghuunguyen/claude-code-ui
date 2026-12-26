@@ -2,7 +2,7 @@
 // @module-tag slow
 // Workers on Codex (docs/spec.md "Orchestration", "Codex engine"): a real daemon and the fake `codex` binary.
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { WORKER_ENGINES } from "@claude-ui/protocol";
@@ -59,6 +59,29 @@ const threads = async (d: Daemon) => (await d.list()).sessions.filter((s) => s.e
 const answer = (d: Daemon, n: number) => d.answers()[n].contentItems[0].text as string;
 
 describe("a Codex worker", () => {
+  it.each([
+    ["all of it was made here: it goes", ["t1"], "t1"],
+    ["another Codex used it: it stays, as a session", ["t1", "cli"], "t1"],
+    ["Codex knows no thread of it (another CODEX_HOME): its link stays", [], undefined],
+  ])("whose session another Codex deleted is removed; the thread of its inline task: %s", async (_, turns, linked) => {
+    const RUN = "00000000-0000-7000-8000-0000000000c1";
+    const a = await start({ script: [say("done")] });
+    const before = await claude(a);
+    const { sessionId } = await before.start();
+    await before.event();
+    a.daemon.close();
+    writeFileSync(join(a.root, "threads.json"), JSON.stringify(linked ? [{ id: RUN, cwd: a.project, updatedAt: 1, turns: turns.map((id) => ({ id, status: "completed", items: [] })) }] : []));
+    const file = join(a.root, "sessions.json");
+    const saved = () => JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...saved(), [sessionId]: { ...saved()[sessionId], codexForks: { [RUN]: { callId: "i1", turns: ["t1"], inline: true } } } }));
+    const d = await start({ root: a.root, transcripts: [before.id] });
+    expect(await tools(d, before.id).call("worker_remove", { name: "w1" })).toMatchObject({ removed: true });
+    expect(saved()[sessionId]).toEqual(linked ? undefined : { codexForks: { [RUN]: { callId: "i1", turns: ["t1"], inline: true } }, saved: expect.any(Number) });
+    // The first list does not wait for Codex.
+    await vi.waitFor(async () => expect((await threads(d)).map((s) => s.id)).toEqual(turns.length > 1 ? [RUN] : []));
+    expect(JSON.parse(readFileSync(join(d.root, "threads.json"), "utf8"))).toHaveLength(turns.length > 1 ? 1 : 0);
+  });
+
   it("of a Claude coordinator runs in a new worktree with its mode, model and effort, and its result comes as an event", async () => {
     const d = await start({ script: [say("RESULT: succeeded")] });
     const c = await claude(d, "acceptEdits");
