@@ -1,13 +1,20 @@
 // @module-tag contract
 // @module-tag slow
 // What a Codex session may do without asking (docs/spec.md "Codex engine"): a real daemon, the fake `codex` binary replaying recordings, and the wire to it.
-import { describe, expect, it } from "vitest";
+import { tmpdir } from "node:os";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createCodexEngine } from "../src/codex-engine.ts";
+import type { ThreadHandler } from "../src/codex-server.ts";
+import { Session } from "../src/session.ts";
 import { boot, script, until } from "./codex-boot.ts";
 
 const workspace = { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
 const START = { sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user" };
 
 const command = (params: object = {}) => ({ method: "item/commandExecution/requestApproval", params: { itemId: "c1", command: "touch x", ...params } });
+
+const STRICTER = "Permission mode changed: it applies from the next turn. A message you send now waits for that turn. Stop the turn to apply it now.";
+const WIDER = "Permission mode changed: it applies from the next turn. A message you send now joins the running turn, with its mode.";
 
 const denied = (parts: any[]) => parts.filter((p) => p.type === "tool_call" && p.status === "denied");
 
@@ -127,7 +134,7 @@ describe("Codex permissions", () => {
     await d.prompt(id);
     const first = await d.card(id);
     await d.request({ type: "session.setPermissionMode", sessionId: id, mode: "dontAsk" });
-    expect(d.parts(id).find((p) => p.type === "notice")?.text).toBe("Permission mode changed: it applies from the next prompt. Stop the turn to apply it now.");
+    expect(d.parts(id).find((p) => p.type === "notice")?.text).toBe(STRICTER);
     expect(d.sent("thread/settings/update")).toEqual([]);
     await d.respond(first, "allow");
     await d.idle(id);
@@ -136,12 +143,79 @@ describe("Codex permissions", () => {
   });
 
   it("allow always is sent as a plain accept", async () => {
-    const d = await boot({ script: script([command()]) });
+    // The second one leaves the sandbox: accepted for the session, Codex runs it unasked in plan and dontAsk too.
+    const d = await boot({ script: script([command(), command({ itemId: "c2", command: "touch ../x", reason: "It writes outside the folder." })]) });
     const id = await d.session();
     await d.prompt(id);
     await d.respond(await d.card(id), "allow_always");
+    await d.respond(await d.card(id, 2), "allow_always");
     await d.idle(id);
-    expect(d.answers()).toEqual([{ decision: "accept" }]);
+    expect(d.answers()).toEqual([{ decision: "accept" }, { decision: "accept" }]);
+  });
+
+  it.each([
+    ["bypassPermissions", "default", { type: "dangerFullAccess" }],
+    ["bypassPermissions", "plan", { type: "dangerFullAccess" }],
+    ["bypassPermissions", "dontAsk", { type: "dangerFullAccess" }],
+    ["acceptEdits", "default", workspace],
+  ])("a message sent after a change from %s to %s does not join the running turn; it starts the next one in the new mode", async (from, to, sandbox) => {
+    const d = await boot({ script: `${script([command()])},plain`, allowBypass: true });
+    const id = await d.session(from);
+    await d.prompt(id, "first");
+    const card = await d.card(id);
+    await d.request({ type: "session.setPermissionMode", sessionId: id, mode: to });
+    await d.prompt(id, "second");
+    expect(d.parts(id).filter((p) => p.type === "notice").map((p) => p.text)).toEqual([STRICTER]);
+    await d.respond(card, "allow");
+    await until(() => d.sent("turn/start").length === 2);
+    const [first, second] = d.sent("turn/start");
+    expect(first).toMatchObject({ sandboxPolicy: sandbox, input: [{ text: "first" }] });
+    expect(second).toMatchObject({ approvalPolicy: to === "default" ? "untrusted" : "on-request", sandboxPolicy: to === "default" ? workspace : { type: "readOnly", networkAccess: false }, input: [{ text: "second" }] });
+    expect(d.sent("turn/steer")).toEqual([]);
+  });
+
+  it("Stop applies a stricter mode at once: the message that waited for it runs in the new mode", async () => {
+    const d = await boot({ script: `${script([command()])},plain`, allowBypass: true });
+    const id = await d.session("bypassPermissions");
+    await d.prompt(id, "first");
+    await d.card(id);
+    await d.request({ type: "session.setPermissionMode", sessionId: id, mode: "default" });
+    await d.prompt(id, "second");
+    await d.request({ type: "session.interrupt", sessionId: id });
+    await until(() => d.parts(id).some((p) => p.type === "assistant_text"));
+    expect(d.sent("turn/start")[1]).toMatchObject({ approvalPolicy: "untrusted", sandboxPolicy: workspace, input: [{ text: "second" }] });
+    expect(d.sent("turn/steer")).toEqual([]);
+    expect(d.parts(id).filter((p) => p.type === "notice").map((p) => p.text)).toEqual([STRICTER]);
+  });
+
+  it("a message that waited for a stricter mode joins the turn when the mode is set back", async () => {
+    const d = await boot({ script: script([command()]) });
+    const id = await d.session("acceptEdits");
+    await d.prompt(id, "first");
+    await d.card(id);
+    await d.request({ type: "session.setPermissionMode", sessionId: id, mode: "default" });
+    await d.prompt(id, "second");
+    expect(d.sent("turn/steer")).toEqual([]);
+    await d.request({ type: "session.setPermissionMode", sessionId: id, mode: "acceptEdits" });
+    await until(() => d.sent("turn/steer").length === 1);
+    expect(d.sent("turn/start")).toHaveLength(1);
+  });
+
+  it("a message sent after a change to a wider mode joins the turn and changes no policy", async () => {
+    const d = await boot({ script: script([command(), command({ itemId: "c2" })]), allowBypass: true });
+    const id = await d.session();
+    await d.prompt(id, "first");
+    const card = await d.card(id);
+    await d.request({ type: "session.setPermissionMode", sessionId: id, mode: "bypassPermissions" });
+    await d.prompt(id, "second");
+    await until(() => d.sent("turn/steer").length === 1);
+    expect(Object.keys(d.sent("turn/steer")[0]).sort()).toEqual(["clientUserMessageId", "expectedTurnId", "input", "threadId"]);
+    expect(d.parts(id).filter((p) => p.type === "notice").map((p) => p.text)).toEqual([WIDER]);
+    // The turn still asks.
+    await d.respond(card, "deny");
+    expect(await d.card(id, 2)).toMatchObject({ settled: false });
+    expect(d.sent("turn/start")).toHaveLength(1);
+    expect(d.sent("thread/settings/update")).toEqual([]);
   });
 
   it("a retry without sandbox is a second card with Codex's reason", async () => {
@@ -208,5 +282,240 @@ describe("Codex permissions", () => {
     expect(d.answers()).toEqual([{ action: "decline", content: null, _meta: null }, { answers: {} }]);
     expect(d.parts(id).filter((p) => p.type === "notice").map((p) => p.text)).toEqual(["The MCP server probe asked for input; claude-ui cannot show it yet.", "Codex asked for a secret; claude-ui does not collect secrets."]);
     expect(d.events(id).filter((p) => p.type === "question")).toEqual([]);
+  });
+});
+
+describe("Codex reports a turn late", () => {
+  // `turn/start` during a running turn joins it, with its old rights: a stubbed server, because the order of the messages and the daemon's 10 s count.
+  const T = "00000000-0000-7000-8000-000000000001";
+  const CHILD = "00000000-0000-7000-8000-0000000000c1";
+  function open() {
+    let handler!: ThreadHandler;
+    const calls: { method: string; params: any; resolve: (v: unknown) => void; reject: (e: Error) => void }[] = [];
+    const server = {
+      attach: (_: string, h: never) => ((handler = h), () => {}),
+      running: () => true,
+      request: (method: string, params: object) =>
+        method === "config/read" ? Promise.resolve({ config: { model: "m" } })
+        : /\/list$/.test(method) ? Promise.resolve({ data: [] }) // no stored subagent, and no turn of another Codex
+        : new Promise((resolve, reject) => void calls.push({ method, params, resolve, reject })),
+    };
+    const session = new Session(tmpdir(), { engine: createCodexEngine(server as never), allowBypass: true, permissionMode: "bypassPermissions" }, { id: T });
+    const parts: any[] = [];
+    session.subscribe(0, (e) => parts.push(e.part));
+    const raw = (method: string, p: object, threadId = T) => handler.notify(method, { threadId, ...p }, threadId);
+    const notify = (method: string, turnId: string, status?: string) => raw(method, { turn: { id: turnId, status } });
+    const child = (rootTurnId: string) => raw("turn/started", { turn: { id: "child-turn", rootTurnId } }, CHILD);
+    const childAsks = () => handler.ask("item/commandExecution/requestApproval", { threadId: CHILD, itemId: "i", command: "touch x" }, () => {}, CHILD, 7);
+    const interrupted = () => calls.filter((c) => c.method === "turn/interrupt").map((c) => c.params.turnId);
+    /** Codex answers what it is asked about the child, one request after the other. */
+    const settleChild = async () => {
+      for (let i = 0; i < 4; i++) {
+        for (const c of calls) if (c.params.threadId === CHILD) c.resolve({});
+        await vi.advanceTimersByTimeAsync(0);
+      }
+    };
+    return { session, calls, settleChild, raw, notify, child, childAsks, interrupted, of: (m: string) => calls.filter((c) => c.method === m), notices: () => parts.filter((p) => p.type === "notice").map((p) => p.text), flush: () => vi.advanceTimersByTimeAsync(0) };
+  }
+  type Stub = ReturnType<typeof open>;
+  /** Turn `id` runs the prompt. */
+  async function begin(s: Stub, id: string, text = "first") {
+    s.session.prompt(text);
+    await s.flush();
+    s.notify("turn/started", id);
+    s.of("turn/start").at(-1)!.resolve({ turn: { id } });
+    await s.flush();
+  }
+  const texts = (s: Stub) => s.of("turn/start").map((c) => c.params.input[0].text);
+  const unread = (text: string) => `Codex did not read "${text}" before the turn ended. Send it again.`;
+  const TIMEOUT = new Error("Codex did not answer turn/start in 20 s");
+  const STILL = "Codex still ran the stopped turn; it was stopped again. Send the prompt again.";
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it("is stopped again, and the next prompt is not sent into it; once it ended, prompts run", async () => {
+    const s = open();
+    s.session.prompt("a");
+    await s.flush();
+    s.notify("turn/started", "old");
+    s.of("turn/start")[0]!.resolve({ turn: { id: "old" } });
+    void s.session.interrupt();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await s.session.setPermissionMode("default");
+    s.session.prompt("b");
+    await s.flush();
+    expect(s.of("turn/interrupt").map((c) => c.params.turnId)).toEqual(["old", "old"]);
+    s.of("turn/interrupt")[1]!.resolve({});
+    await s.flush();
+    expect(s.of("turn/start")).toHaveLength(1);
+    expect(s.notices().at(-1)).toBe(STILL);
+    expect(s.session.currentState()).toBe("idle");
+    // Its end comes while the next prompt is prepared: that one goes on.
+    s.session.prompt("c");
+    s.notify("turn/completed", "old", "interrupted");
+    await s.flush();
+    expect(s.session.currentState()).toBe("running");
+    expect(s.of("turn/start")[1]!.params).toMatchObject({ approvalPolicy: "untrusted", input: [{ text: "c" }] });
+  });
+
+  it("does not block prompts when Codex says that no turn runs", async () => {
+    const s = open();
+    s.session.prompt("a");
+    await s.flush();
+    s.notify("turn/started", "old");
+    s.of("turn/start")[0]!.resolve({ turn: { id: "old" } });
+    void s.session.interrupt();
+    await vi.advanceTimersByTimeAsync(10_000);
+    s.session.prompt("b");
+    await s.flush();
+    s.of("turn/interrupt")[1]!.reject(new Error("Codex refused the request: no active turn to interrupt"));
+    await s.flush();
+    expect(s.of("turn/start")).toHaveLength(2);
+  });
+
+  it("is stopped when Codex named it too late and the next prompt joined it", async () => {
+    const s = open();
+    s.session.prompt("a");
+    await s.flush();
+    void s.session.interrupt();
+    await vi.advanceTimersByTimeAsync(10_000);
+    s.session.prompt("b");
+    await s.flush();
+    // Codex answers both only now: the second `turn/start` joined the first turn.
+    for (const c of s.of("turn/start")) c.resolve({ turn: { id: "old" } });
+    s.notify("turn/started", "old");
+    await s.flush();
+    expect(s.of("turn/interrupt").map((c) => c.params.turnId)).toContain("old");
+    expect(s.notices().at(-1)).toBe(STILL);
+    s.notify("turn/completed", "old", "interrupted");
+    expect(s.session.currentState()).toBe("idle");
+  });
+
+  it("a message Codex refuses after Stop is named in a notice and starts no turn", async () => {
+    const s = open();
+    await begin(s, "t1");
+    s.session.prompt("second");
+    void s.session.interrupt();
+    s.of("turn/steer")[0]!.reject(new Error("Codex refused the request: no active turn to steer"));
+    await s.flush();
+    s.notify("turn/completed", "t1", "interrupted");
+    await s.flush();
+    expect(texts(s)).toEqual(["first"]);
+    expect(s.notices()).toEqual([unread("second")]);
+    expect(s.session.currentState()).toBe("idle");
+  });
+
+  it.each([false, true])("a turn that starts when its prompt was given up is interrupted (Stop pressed: %s)", async (stop) => {
+    const s = open();
+    s.session.prompt("a");
+    await s.flush();
+    if (stop) {
+      void s.session.interrupt();
+      await vi.advanceTimersByTimeAsync(10_000);
+    }
+    s.of("turn/start")[0]!.reject(TIMEOUT);
+    await s.flush();
+    expect(s.session.currentState()).toBe("idle");
+    s.notify("turn/started", "late");
+    expect(s.interrupted()).toEqual(["late"]);
+    // So is what it spawned.
+    s.child("late");
+    await s.flush();
+    expect(s.interrupted()).toEqual(["late", "child-turn"]);
+  });
+
+  it("a prompt that joined the late turn of the prompt before is seen by that prompt's id, and the turn is stopped", async () => {
+    const s = open();
+    s.session.prompt("a");
+    await s.flush();
+    s.of("turn/start")[0]!.reject(TIMEOUT);
+    await s.flush();
+    await s.session.setPermissionMode("default");
+    await begin(s, "late", "b");
+    expect(s.interrupted()).toEqual([]);
+    const user = (n: number) => s.raw("item/started", { turnId: "late", item: { type: "userMessage", id: `u${n}`, clientId: s.of("turn/start")[n]!.params.clientUserMessageId, content: [] } });
+    user(0);
+    user(1);
+    expect(s.interrupted()).toEqual(["late"]);
+    expect(s.notices().at(-1)).toBe(STILL);
+    // What it spawned has the wide mode of the first prompt.
+    s.child("late");
+    s.notify("turn/completed", "late", "interrupted");
+    await s.settleChild();
+    expect(s.of("thread/delete").map((c) => c.params.threadId)).toEqual([CHILD]);
+    const before = s.interrupted();
+    await begin(s, "t3", "c");
+    user(2);
+    expect(s.interrupted()).toEqual(before);
+    expect(s.of("turn/start")[2]!.params).toMatchObject({ approvalPolicy: "untrusted" });
+  });
+
+  it("the late error and end of the old turn do not count for the next one, which has no id yet", async () => {
+    const s = open();
+    await begin(s, "old");
+    void s.session.interrupt();
+    await vi.advanceTimersByTimeAsync(10_000);
+    s.session.prompt("b");
+    await s.flush();
+    s.of("turn/interrupt")[1]!.reject(new Error("Codex refused the request: no active turn to interrupt"));
+    await s.flush();
+    const before = s.notices();
+    s.raw("error", { turnId: "old", willRetry: false, error: { message: "old failure" } });
+    s.notify("turn/completed", "old", "interrupted");
+    await s.flush();
+    expect(s.session.currentState()).toBe("running");
+    s.of("turn/start")[1]!.resolve({ turn: { id: "new" } });
+    s.notify("turn/started", "new");
+    s.notify("turn/completed", "new", "completed");
+    expect(s.session.currentState()).toBe("idle");
+    expect(s.notices()).toEqual(before);
+  });
+
+  it.each(["default", "bypassPermissions"] as const)("a subagent of the stopped turn that is reported when the next turn runs in %s is interrupted, and deleted when it is wider", async (mode) => {
+    const s = open();
+    await begin(s, "t1");
+    await s.session.setPermissionMode(mode);
+    if (mode === "default") s.session.prompt("second");
+    void s.session.interrupt();
+    await s.flush();
+    s.notify("turn/completed", "t1", "interrupted");
+    if (mode !== "default") s.session.prompt("second");
+    await s.flush();
+    expect(texts(s)).toEqual(["first", "second"]);
+    s.raw("thread/started", { thread: { id: CHILD, parentThreadId: T } }, CHILD);
+    s.child("t1");
+    await s.flush();
+    expect(s.interrupted()).toContain("child-turn");
+    await s.settleChild();
+    expect(s.of("thread/delete").map((c) => c.params.threadId)).toEqual(mode === "default" ? [CHILD] : []);
+  });
+
+  it("a subagent of the running turn is not taken for one of the stopped turn", async () => {
+    const s = open();
+    await begin(s, "t1");
+    void s.session.interrupt();
+    s.notify("turn/completed", "t1", "interrupted");
+    await begin(s, "t2", "second");
+    s.child("t2");
+    await s.flush();
+    expect(s.interrupted()).toEqual(["t1"]);
+  });
+
+  it("the waiting message starts the next turn only when the card of a subagent is settled", async () => {
+    const s = open();
+    await begin(s, "t1");
+    s.child("t1");
+    s.childAsks();
+    await s.session.setPermissionMode("acceptEdits");
+    s.session.prompt("second");
+    s.notify("turn/completed", "t1", "completed");
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(texts(s)).toEqual(["first"]);
+    expect(s.session.takesQueued()).toBe(false);
+    expect(() => s.session.prompt("third")).toThrow("Answer the open request of the subagent first");
+    s.session.interruptPending();
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(texts(s)).toEqual(["first", "second"]);
+    expect(s.session.currentState()).toBe("running");
   });
 });

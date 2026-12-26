@@ -1,8 +1,8 @@
 // The Codex catalogue (docs/spec.md "Codex engine"): creates, lists, restores, renames, archives and deletes the threads of the daemon's app-server, also those of the Codex CLI.
 import { existsSync } from "node:fs";
-import type { PermissionMode } from "@claude-ui/protocol";
+import { EFFORTS, type Effort, type PermissionMode } from "@claude-ui/protocol";
 import { EngineError, isModel, type CatalogueContext, type EngineCatalogue } from "./engine-catalogue.ts";
-import { CODEX_CAPABILITIES, createCodexEngine, GONE, LOCKED, pages, readTurns } from "./codex-engine.ts";
+import { CODEX_CAPABILITIES, createCodexEngine, defaults, GONE, levelsOf, LOCKED, pages, readTurns } from "./codex-engine.ts";
 import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
 import { CodexError, type CodexServer } from "./codex-server.ts";
 import { Session, type SessionOpts, type SessionSettings } from "./session.ts";
@@ -55,6 +55,8 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
   const titleOf = (t: Thread) => t.name || t.preview?.split("\n").find((l) => l.trim())?.trim().slice(0, 80) || NEW;
   /** The saved mode when this daemon offers it, else `default`: never a wider one. */
   const modeOf = (saved: string | undefined): PermissionMode => engine.permissionModes({ allowBypass: ctx.allowBypass }).find((m) => m === saved) ?? "default";
+  /** A level that the model lacks is told and dropped by the next prompt. */
+  const effortOf = (saved: string | undefined): Effort => EFFORTS.find((e) => e === saved) ?? "default";
 
   async function forget(id: string) {
     // One without a turn has no file: an app-server started since does not know it.
@@ -79,7 +81,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     if (!thread || ctx.isRemoving(thread.cwd)) return undefined;
     const turns = await readTurns(server, id);
     const saved = ctx.settings.get(id);
-    const opts = ctx.sessionOpts({ model: isModel(saved?.model) ? saved.model : undefined, permissionMode: modeOf(saved?.permissionMode) });
+    const opts = ctx.sessionOpts({ model: isModel(saved?.model) ? saved.model : undefined, permissionMode: modeOf(saved?.permissionMode), effort: effortOf(saved?.effort) });
     return ctx.track(Session.restore(id, thread.cwd, turns as never, { ...opts, engine, idleSince: thread.updatedAt * 1000 }));
   }
 
@@ -133,7 +135,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     entry: () => ({ engine: engine.name, capabilities: CODEX_CAPABILITIES, permissionModes: engine.permissionModes({ allowBypass: ctx.allowBypass }) }),
     startMode: async () => "default",
     create: async (cwd, initial) => {
-      // The mode goes with each turn; an effort of the request has no meaning yet.
+      // The mode, the model and the effort go with each turn.
       const result = await call<{ thread?: { id?: unknown } }>("thread/start", { cwd, ...START_POLICY, config: THREAD_CONFIG });
       const id = result?.thread?.id;
       if (typeof id !== "string" || !isCodexId(id)) throw new EngineError("codex_failed", "Codex started a thread without an id claude-ui knows");
@@ -159,7 +161,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
         items: rows.filter((r) => meta.has(r.id)).map((r) => {
           const saved = linked.get(r.id);
           const open = ctx.session(r.id);
-          const info = open?.info() ?? { id: r.id, cwd: r.cwd, state: "closed" as const, model: saved?.model ?? "default", permissionMode: modeOf(saved?.permissionMode), effort: "default" as const, permissionModes: engine.permissionModes({ allowBypass: ctx.allowBypass }), capabilities: CODEX_CAPABILITIES, engine: engine.name };
+          const info = open?.info() ?? { id: r.id, cwd: r.cwd, state: "closed" as const, model: saved?.model ?? "default", permissionMode: modeOf(saved?.permissionMode), effort: effortOf(saved?.effort), permissionModes: engine.permissionModes({ allowBypass: ctx.allowBypass }), capabilities: CODEX_CAPABILITIES, engine: engine.name };
           return { ...info, title: r.title, lastActivity: r.updated, archived: r.archived, transcript: true, ...(!open?.live() && { live: false as const }), ...links(r.id) };
         }),
         // A list of folders proves no delete.
@@ -198,13 +200,19 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     quickCompact: unavailable,
     commands: async () => [],
     agents: async () => ({ agents: [] }),
-    models: async () => {
+    models: async (cwd) => {
       const { data } = await call<{ data: { model: string; displayName: string; description: string; hidden: boolean; isDefault: boolean }[] }>("model/list", {});
       const shown = data.filter((m) => !m.hidden);
       const usual = shown.find((m) => m.isDefault)?.displayName;
+      const effort = (row?: object) => {
+        const levels = levelsOf(row);
+        return levels.length ? { supportsEffort: true, supportedEffortLevels: levels } : {};
+      };
+      // The configured model can be another than Codex's own default.
+      const configured = await defaults(server, cwd).then((d) => data.find((m) => m.model === d.model), () => undefined);
       return [
-        { value: "default", displayName: usual ? `Default (${usual})` : "Default", description: "The model of Codex's configuration.", supportsAutoMode: true },
-        ...shown.map((m) => ({ value: m.model, displayName: m.displayName, description: m.description, supportsAutoMode: true })),
+        { value: "default", displayName: usual ? `Default (${usual})` : "Default", description: "The model of Codex's configuration.", supportsAutoMode: true, ...effort(configured) },
+        ...shown.map((m) => ({ value: m.model, displayName: m.displayName, description: m.description, supportsAutoMode: true, ...effort(m) })),
       ];
     },
     requests: { "codex.status": async (_msg, reply) => reply(await server.check()) },

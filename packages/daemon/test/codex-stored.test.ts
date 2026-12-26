@@ -50,9 +50,10 @@ describe("Codex stored sessions", () => {
     expect((await open(d, elsewhere)).result.session).toMatchObject({ cwd: d.root, engine: "codex" });
   });
 
-  it("opens after a restart with the same parts and without a resume; the first prompt resumes read-only and runs in the saved mode", async () => {
+  it("opens after a restart with the same parts and without a resume; the first prompt resumes read-only and runs in the saved mode and effort", async () => {
     const a = await boot({ script: "edit" });
     const id = await a.session("acceptEdits");
+    expect(await a.request({ type: "session.setEffort", sessionId: id, effort: "low" })).toMatchObject({ type: "reply" });
     await a.prompt(id, "Edit it.");
     await a.idle(id);
     const shown = (d: Daemon) => d.parts(id).filter((p) => ["user_text", "assistant_text", "thinking", "tool_call", "tool_result"].includes(p.type)).map(({ type, id, text, tool, input, output, status }) => ({ type, id, text, tool, input, output, status }));
@@ -60,16 +61,16 @@ describe("Codex stored sessions", () => {
     a.close();
 
     const d = await boot({ root: a.root, script: "plain" });
-    expect(await listed(d, id)).toMatchObject({ title: "Edit it.", permissionMode: "acceptEdits" });
+    expect(await listed(d, id)).toMatchObject({ title: "Edit it.", permissionMode: "acceptEdits", effort: "low" });
     const since = d.log().length;
-    expect((await open(d, id)).result.session).toMatchObject({ state: "idle", permissionMode: "acceptEdits" });
+    expect((await open(d, id)).result.session).toMatchObject({ state: "idle", permissionMode: "acceptEdits", effort: "low" });
     await until(() => shown(d).length === before.length);
     expect(shown(d)).toEqual(before);
     expect(methods(d).slice(since)).not.toContain("thread/resume");
     await d.prompt(id);
     await until(() => d.state(id) === "idle" && d.sent("turn/start").length === 2);
     expect(d.sent("thread/resume")).toEqual([expect.objectContaining({ threadId: id, sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user" })]);
-    expect(d.sent("turn/start")[1]).toMatchObject({ approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWrite" } });
+    expect(d.sent("turn/start")[1]).toMatchObject({ approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWrite" }, collaborationMode: { settings: { reasoning_effort: "low" } } });
   });
 
   it.each([
@@ -355,7 +356,7 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
     };
     const records = o.records && { get: () => o.records!.saved, set: (_: string, v: unknown) => void (o.records!.saved = v) };
     const session = Session.restore(CLI, tmpdir(), [], { engine: createCodexEngine(server as never, undefined, records as never), permissionMode: o.mode, allowBypass: true } as never);
-    const say = (method: string, id: string, threadId = CHILD) => handler.notify(method, { turn: { id, status: "completed" } }, threadId);
+    const say = (method: string, id: string, threadId = CHILD) => handler.notify(method, { turn: { id, status: "completed", rootTurnId: "own" } }, threadId);
     return { calls, session, handler: () => handler, say };
   };
   const tick = () => new Promise((r) => setTimeout(r, 30));
@@ -459,5 +460,19 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
     await tick();
     expect(b.calls).toContain("turn/start");
     expect(b.calls).not.toContain("thread/delete");
+  });
+
+  it("a subagent that is reported after its turn ended is saved with the mode of that turn, not with the one of now", async () => {
+    const saves: any[] = [];
+    const records = { set saved(v: any) { saves.push(v); }, get saved() { return saves.at(-1); } };
+    const b = stub(() => Promise.resolve({ data: [] }), { records, mode: "bypassPermissions" });
+    b.session.prompt("a");
+    await tick();
+    b.say("turn/completed", "own", CLI);
+    await b.session.setPermissionMode("default");
+    b.say("turn/started", "late");
+    await tick();
+    expect(saves[0][CHILD].modes).toContain("bypassPermissions");
+    expect(b.calls).toContain("thread/delete");
   });
 });

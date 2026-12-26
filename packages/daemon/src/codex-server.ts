@@ -40,6 +40,8 @@ export type ThreadHandler = {
   notify(method: string, params: Json, threadId: string): void;
   /** A request of the server. False = not handled: it is refused. `reply` answers it, at most once. */
   ask(method: string, params: Json, reply: (result: unknown) => void, threadId: string, requestId: number | string): boolean;
+  /** The thread ran, or runs, this turn. */
+  ran(turnId: string): boolean;
   /** The process ended or was stopped: a resume is needed before the next turn. */
   ended(err: CodexError): void;
 };
@@ -119,6 +121,12 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     else if (params.item?.type === "subAgentActivity") child(params.item.agentThreadId, params.threadId);
   }
 
+  /** A child's turn names the turn of the session it works for. After a Stop that is the only thing that ties it: Codex then sends no item about the spawn. */
+  function adoptByTurn(threadId: string, rootTurnId: unknown) {
+    if (typeof rootTurnId !== "string" || owner(threadId)) return;
+    for (const [id, h] of handlers) if (h.ran(rootTurnId)) return void parents.set(threadId, id);
+  }
+
   /** The answer to a request nobody handles: always a no, never an accept. */
   function refuse(p: Proc, id: number | string, method: string) {
     const result =
@@ -140,6 +148,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
       if (id === undefined) {
         learn(method, params);
         const threadId = params.threadId ?? params.thread?.id;
+        if (method === "turn/started") adoptByTurn(threadId, params.turn?.rootTurnId);
         const h = owner(threadId);
         if (h) h.notify(method, params, threadId);
         else if (method === "turn/started") orphans.set(threadId, params);

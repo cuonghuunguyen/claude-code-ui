@@ -177,6 +177,29 @@ describe("Stop and a stricter mode reach what runs", () => {
     await until(() => d.sent("turn/interrupt").some((p) => p.threadId === CHILD));
   });
 
+  it("a subagent nothing but its turn names is interrupted after Stop", async () => {
+    // Codex sends no item about a spawn that a Stop cut.
+    const d = await boot({ script: script([ask({ command: "x" }), note("turn/started", { threadId: CHILD, turn: { id: "child-turn", rootTurnId: TURN } })], { open: true }) });
+    const id = await d.session();
+    await d.prompt(id);
+    await d.card(id);
+    await d.request({ type: "session.interrupt", sessionId: id });
+    await until(() => d.sent("turn/interrupt").some((p) => p.threadId === CHILD));
+    expect(d.sent("turn/interrupt")).toContainEqual({ threadId: CHILD, turnId: "child-turn" });
+  });
+
+  it.each([undefined, "a-turn-of-nobody"])("a subagent whose turn names no known turn (%s) belongs to no session until its parent names it", async (rootTurnId) => {
+    const turn = note("turn/started", { threadId: CHILD, turn: { id: "child-turn", ...(rootTurnId && { rootTurnId }) } });
+    const d = await boot({ script: [script([turn]), script([spawned])].join() });
+    const id = await d.session();
+    await d.prompt(id);
+    await d.idle(id);
+    expect(lastState(d, id).working).toBeUndefined();
+    await d.prompt(id);
+    await until(() => d.parts(id).filter((p) => p.type === "turn_result").length === 2);
+    expect(lastState(d, id)).toMatchObject({ state: "idle", working: true });
+  });
+
   it("a subagent's turn that comes before the parent names the subagent counts", async () => {
     const d = await boot({ script: script([childTurn, spawned]) });
     const id = await d.session();
