@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ClientMessage, ServerMessage } from "@claude-ui/protocol";
 import { createRouter, createSides, dockerSide, type SideProcess } from "../src/sides.ts";
 import { createListVersions } from "../src/list-versions.ts";
+import { DEFAULTS } from "../src/settings.ts";
 
 const LOCAL = "11111111-1111-4111-8111-111111111111";
 const A1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -919,6 +920,58 @@ describe("hub session list versions (GH-767)", () => {
   });
 });
 
+describe("Codex of a side", () => {
+  /** A Hub of a Side that was started by it: `settings` = the Side's own, `refuse` = its answer to the first patch with a switch. */
+  async function synced(settings: object, codex: object, refuse?: string, daemon?: object) {
+    const patches: any[] = [];
+    let refused = false;
+    const a = fakeSide((m) => {
+      if (m.type === "settings.get") return { settings };
+      if (m.type !== "settings.set") return m.type === "session.list" ? EMPTY : null;
+      patches.push(m.patch);
+      if (!refuse || refused || !m.patch.codex) return null;
+      refused = true;
+      a.out({ type: "error", reqId: m.reqId, code: refuse, message: "A Codex session is running. Stop it first." });
+      return undefined;
+    });
+    const hub = { ...DEFAULTS, sessions: { ...DEFAULTS.sessions, engine: "codex" }, codex };
+    const t = await setup(a, undefined, undefined, { router: { resyncMs: 40, localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: { settings: hub, daemon } }) } });
+    vi.spyOn(t.sides, "attachStarted").mockReturnValue(true);
+    await t.req({ type: "settings.set", patch: {} });
+    return { patches, t };
+  }
+  const known = { app: { name: "", icon: "" }, labels: { projects: {}, sides: {} } };
+
+  it("the switch of the Hub reaches a Side that has one, never the path; an older Side gets nothing of Codex", async () => {
+    const { patches } = await synced({ ...known, codex: { path: "/side/codex", enabled: false } }, { path: "/hub/codex", enabled: true });
+    expect(patches).toEqual([expect.objectContaining({ codex: { enabled: true }, sessions: expect.objectContaining({ engine: "codex" }) })]);
+    const forced = await synced({ ...known, codex: { path: "", enabled: false } }, { path: "", enabled: false }, undefined, { codexForced: true });
+    expect(forced.patches[0].codex, "on by the Hub's environment").toEqual({ enabled: true });
+    const old = await synced(known, { path: "/hub/codex", enabled: true });
+    expect(JSON.stringify(old.patches)).not.toContain("codex");
+    expect(old.patches).toHaveLength(1);
+  });
+
+  it("a Side where a Codex session runs takes the other settings at once and turns Codex off later", async () => {
+    const { patches, t } = await synced({ ...known, codex: { path: "", enabled: true } }, { path: "", enabled: false }, "codex_busy");
+    expect(patches.map((p) => p.codex)).toEqual([{ enabled: false }, undefined]);
+    expect(patches[1].orchestration).toEqual(DEFAULTS.orchestration);
+    await vi.waitFor(() => expect(patches.map((p) => p.codex)).toEqual([{ enabled: false }, undefined, { enabled: false }]));
+    t.router.close();
+  });
+
+  it.each([
+    ["codex_missing", 'Codex is not installed or not on PATH. Install it with "npm install -g @openai/codex", or set its path in Settings › Engines.', 'Docker: a: Codex is not installed or not on PATH. Install it with "npm install -g @openai/codex" there.'],
+    ["models_failed", "Only the Windows Codex was found (C:/x); it cannot run for this WSL distro. Install Codex inside the distro with \"npm\", or set its Linux path in Settings › Engines.", 'Docker: a: Only the Windows Codex was found (C:/x); it cannot run for this WSL distro. Install Codex inside the distro with "npm" there.'],
+    ["codex_signed_out", "Codex is not signed in. Sign in in Settings › Engines › Codex.", "Docker: a: Codex is not signed in. Sign in in Settings › Engines › Codex."],
+    ["bad_cwd", "No such folder", "No such folder"],
+  ])("an error names the machine whose Codex it is about: %s", async (code, message, shown) => {
+    const a = fakeSide((m) => (m.type === "session.create" ? void a.out({ type: "error", reqId: m.reqId, code, message }) : null));
+    const t = await setup(a);
+    expect(await t.req({ type: "session.create", cwd: "/a", side: "docker:a" })).toEqual([expect.objectContaining({ code, message: shown })]);
+  });
+});
+
 describe("GH-771: daemon_hello and snapshot refs through the hub", () => {
   it("a side's daemon_hello is not relayed to the browser", async () => {
     const a = fakeSide();
@@ -929,15 +982,22 @@ describe("GH-771: daemon_hello and snapshot refs through the hub", () => {
     expect(t.sent.filter((m) => m.type === "daemon_hello")).toEqual([]);
   });
 
-  it("a side's plan_usage, account_usage, engine_usage and codex.account are not relayed: the Hub shows its own accounts", async () => {
+  it("a side's plan_usage and account_usage are not relayed; the login and the limits of its Codex are, named, without anything else in them", async () => {
     const a = fakeSide();
     const t = await setup(a);
+    const later = { type: "codex.account", account: { state: "stopped" }, login: { id: "l1", ok: false, error: "expired", url: "https://auth.example.com/x", code: "ABCD-1234" }, url: "https://auth.example.com/x" };
     a.out({ type: "plan_usage", usage: null });
     a.out({ type: "account_usage", key: "", usage: null });
     a.out({ type: "engine_usage", engine: "codex", usage: null });
-    a.out({ type: "codex.account", account: { state: "signedOut" } });
+    a.out(later);
+    // Of a Side of that Side: not its own.
+    a.out({ type: "engine_usage", engine: "codex", usage: null, side: "docker:b" });
+    a.out({ type: "codex.account", account: { state: "signedOut" }, side: "docker:b" });
     await t.settle();
-    expect(t.sent.filter((m) => m.type === "plan_usage" || m.type === "account_usage" || m.type === "engine_usage" || m.type === "codex.account")).toEqual([]);
+    expect(t.sent.filter((m) => m.type === "plan_usage" || m.type === "account_usage" || m.type === "engine_usage" || m.type === "codex.account")).toEqual([
+      { type: "engine_usage", side: "docker:a", engine: "codex", usage: null },
+      { type: "codex.account", side: "docker:a", account: { state: "stopped" }, login: { id: "l1", ok: false, error: "expired" } },
+    ]);
   });
 
   it("session.subscribe known reaches the owning side unchanged; a reply with refs passes and is relayed whole", async () => {

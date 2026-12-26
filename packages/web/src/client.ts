@@ -48,13 +48,13 @@ export function connect(opts: {
   /** Plan usage of one Claude account (`key`: `""` Default, `"cli"`, a token account id), on connect and on each change; the meter of a Project that overrides the account reads it (GH-900). */
   onAccountUsage?: (key: string, u: PlanUsage | null) => void;
   /** Plan usage of the login of an Engine other than Claude, on connect and on each change; null = none to show. */
-  onEngineUsage?: (engine: Engine, u: PlanUsage | null) => void;
+  onEngineUsage?: (engine: Engine, u: PlanUsage | null, side?: string) => void;
   /** A config write (e.g. an MCP server added) in a project: an open config dialog of it refreshes. */
   onConfigChanged?: (m: Extract<ServerMessage, { type: "config.changed" }>) => void;
   /** OpenCode read a changed provider set (login, logout): its model list is stale. */
   onProvidersChanged?: (engine: Engine) => void;
   /** The login of Codex changed, or a sign-in of it ended. */
-  onCodexAccount?: (r: CodexAccountResult) => void;
+  onCodexAccount?: (r: CodexAccountResult, side?: string) => void;
   /** Another client changed the app settings. */
   onSettingsChanged?: (m: Extract<ServerMessage, { type: "settings_changed" }>) => void;
   /** A newer claude-ui and the update under way (update.tsx). */
@@ -165,11 +165,11 @@ export function connect(opts: {
     if (m.type === "sessions.changed") return opts.onSessionsChanged?.(m), false;
     if (m.type === "plan_usage") return opts.onPlanUsage?.(m.usage), false;
     if (m.type === "account_usage") return opts.onAccountUsage?.(m.key, m.usage), false;
-    if (m.type === "engine_usage") return opts.onEngineUsage?.(m.engine, m.usage), false;
+    if (m.type === "engine_usage") return opts.onEngineUsage?.(m.engine, m.usage, m.side), false;
     if (m.type === "config.changed") return opts.onConfigChanged?.(m), false;
     if (m.type === "settings_changed") return opts.onSettingsChanged?.(m), false;
     if (m.type === "opencode.providersChanged") return opts.onProvidersChanged?.("opencode"), false;
-    if (m.type === "codex.account") return opts.onCodexAccount?.({ account: m.account, login: m.login }), false;
+    if (m.type === "codex.account") return opts.onCodexAccount?.({ account: m.account, login: m.login }, m.side), false;
     if (m.type === "update_available" || m.type === "update_state") return opts.onUpdate?.(m), false;
     if (m.type === "daemon_stale") return opts.onStale?.(m.note), false;
     if (m.type === "daemon_slept") return opts.onSlept?.(m), false;

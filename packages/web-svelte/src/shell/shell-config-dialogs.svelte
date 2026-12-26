@@ -196,6 +196,7 @@
     onShortcuts: () => ((cmds.settingsOpen = false), (cmds.shortcutsOpen = true)),
     onAddons: () => ((cmds.settingsOpen = false), (cmds.addonsOpen = true)),
     onProvidersChanged: app.conn.catalogue.providersChanged,
-    codexAccount: app.conn.codexAccount,
+    codexAccounts: app.conn.codexAccounts,
+    sideEngines: app.conn.sideEngines,
   }}
 />
