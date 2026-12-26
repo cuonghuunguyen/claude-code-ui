@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { flushSync } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ModelInfo, ProjectOverrides, Settings } from "@claude-ui/protocol";
+import type { Engine, ModelInfo, ProjectOverrides, Settings } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
 import { jiraOf, jiraOriginOf } from "@web/project-settings.ts";
 import ProjectSettingsDialog from "./project-settings-dialog.svelte";
@@ -16,7 +16,7 @@ const MODELS: ModelInfo[] = [
   { value: "deepseek/v4", displayName: "DeepSeek V4", description: "", group: "DeepSeek" },
 ];
 
-async function setup({ side = "local", overrides = {}, refuse, tokens, hold, refuseWhen, projectPatch }: { projectPatch?: boolean; side?: string; overrides?: Settings["projects"]["overrides"]; refuse?: string; tokens?: string[]; hold?: string; refuseWhen?: string } = {}) {
+async function setup({ side = "local", overrides = {}, refuse, tokens, hold, refuseWhen, projectPatch, engines = ["claude", "opencode"] }: { engines?: Engine[]; projectPatch?: boolean; side?: string; overrides?: Settings["projects"]["overrides"]; refuse?: string; tokens?: string[]; hold?: string; refuseWhen?: string } = {}) {
   let release = () => {};
   const held = new Promise<void>((r) => (release = r));
   let saved = tokens;
@@ -48,7 +48,7 @@ async function setup({ side = "local", overrides = {}, refuse, tokens, hold, ref
   });
   const loadModels = vi.fn();
   view?.unmount();
-  view = render(ProjectSettingsDialog, { open: true, cwd: "/p", name: "proj", side, engines: ["claude", "opencode"], modelsOf: () => MODELS, loadModels, request, onClose: () => {} });
+  view = render(ProjectSettingsDialog, { open: true, cwd: "/p", name: "proj", side, engines, modelsOf: () => MODELS, loadModels, request, onClose: () => {} });
   await settle();
   const requests = (type: string) => calls.filter((c) => c.type === type);
   const patches = () => calls.filter((c) => c.type === "settings.set" && (c as { patch: { projects?: unknown } }).patch.projects).map((c) => (c as { patch: { projects: Settings["projects"] } }).patch.projects.overrides);
@@ -178,6 +178,15 @@ it("a text field saves on Enter, empty unsets it, the placeholder is the global 
   typeInto(input, "");
   await enter("project-inline-model-input");
   expect(patches()[1]).toEqual({});
+});
+
+it("the Codex model of inline tasks has a row where Codex is on", async () => {
+  await setup();
+  expect(q("project-inline-codex-input")).toBeNull();
+  const { patches } = await setup({ engines: ["claude", "codex"] });
+  typeInto(q<HTMLInputElement>("project-inline-codex-input")!, "mock-code");
+  await enter("project-inline-codex-input");
+  expect(patches()).toEqual([{ local: { "/p": { inlineTask: { codexModel: "mock-code" } } } }]);
 });
 
 it("a Project on another Side keys its entry by the Side and has no account row", async () => {

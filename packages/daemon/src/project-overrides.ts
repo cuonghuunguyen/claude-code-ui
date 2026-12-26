@@ -52,7 +52,7 @@ export function projectOverridesOfFile(settings: Settings, file: string): Projec
 /** Settings `inlineTask` with the models of the parent Session's Project over the global ones. */
 export function inlineTaskSettings(settings: Settings, cwd: string): Settings["inlineTask"] {
   const o = projectOverrides(settings, cwd).inlineTask;
-  return { ...settings.inlineTask, ...(o?.model && { model: o.model }), ...(o?.openCodeModel && { openCodeModel: o.openCodeModel }) };
+  return { ...settings.inlineTask, ...(o?.model && { model: o.model }), ...(o?.openCodeModel && { openCodeModel: o.openCodeModel }), ...(o?.codexModel && { codexModel: o.codexModel }) };
 }
 
 /** Settings `history` for one file: `enabled` of the file's Project over the global one. */

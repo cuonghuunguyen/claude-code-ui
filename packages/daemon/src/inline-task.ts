@@ -27,6 +27,11 @@ Keep for yourself or a subagent the tasks where choosing what matters is the wor
 
 Set run_in_background for runs of minutes (tests, build, e2e) when you have other work: the result arrives as a notice, do not poll. inline_task_output reads progress, inline_task_stop stops it.`;
 
+/** Codex sessions: a run has no background, and commands are its only way to read. */
+export const INLINE_INSTRUCTIONS_CODEX = INLINE_INSTRUCTIONS.replace(/\n\nSet run_in_background[^]*$/, `
+
+A run gets no instructions of the project and nothing of this conversation: put what it needs into the prompt. Read, Grep and Glob let it run commands in a read-only sandbox without network. Bash lets it run commands with the rights of this session, also ones that change files. Write or Edit let it change files. The call waits for the result; there is no run_in_background.`);
+
 /** Bytes of `files` appended to the prompt. Assumption: the smallest default run context is 200k tokens; minus output, system and tools, and at 2-3 bytes per token for dense input (minified JSON, base64), 250,000 bytes stay inside it. A file that does not fit is not appended; the run reads it with Read or Grep. */
 export const INLINE_FILES_BUDGET_BYTES = 250_000;
 export const PROMPT_MAX = 20_000;
@@ -91,7 +96,8 @@ function readUpTo(path: string, max: number) {
 
 const withReadGrep = (tools: InlineBuiltin[], left: boolean): InlineBuiltin[] => (left ? [...tools, ...(["Read", "Grep"] as const).filter((t) => !tools.includes(t))] : tools);
 
-export function createInlineTask(deps: InlineTaskDeps): DaemonToolGroup {
+/** The group of Claude and OpenCode sessions, or the one of Codex sessions: only the tool itself, without background runs. */
+export function createInlineTask(deps: InlineTaskDeps, engine?: "codex"): DaemonToolGroup {
   const real = deps.real ?? ((p: string) => p);
   const running = new Map<string, number>();
 
@@ -143,6 +149,7 @@ export function createInlineTask(deps: InlineTaskDeps): DaemonToolGroup {
     alwaysLoad: true,
     permission: "allow",
     async run({ sessionId, cwd, signal, toolUseId }: DaemonToolCtx, a: Args) {
+      if (engine === "codex" && a.run_in_background) throw new ToolError("A Codex session cannot run an inline task in the background. Call inline_task again without run_in_background: the call waits for the result.");
       const mcp = a.mcp ?? [];
       checkMcp(mcp);
       const { parts: files, left } = readFiles(cwd, a.files ?? []);
@@ -219,5 +226,10 @@ export function createInlineTask(deps: InlineTaskDeps): DaemonToolGroup {
     },
   } satisfies DaemonTool<typeof idShape>;
 
+  if (engine === "codex") {
+    // The parameter stays: without it a call with it would wait, untold.
+    const codexShape = { ...shape, model: shape.model.describe("Model of the run. Default: the Inline tasks setting, else the model of this session."), run_in_background: shape.run_in_background.describe("Not available in this session: true is refused.") };
+    return { id: "inline-codex", engines: ["codex"], enabled: deps.enabled, instructions: INLINE_INSTRUCTIONS_CODEX, tools: [{ ...inlineTask, description: inlineTask.description.replace(/ A small model does the steps;.*$/, " It starts with a small context and returns only the result."), shape: codexShape }], timeoutMs: INLINE_TIMEOUT_MS + 60_000 };
+  }
   return { id: "inline", enabled: deps.enabled, instructions: INLINE_INSTRUCTIONS, tools: [inlineTask, inlineTaskOutput, inlineTaskStop], timeoutMs: INLINE_TIMEOUT_MS + 60_000 };
 }

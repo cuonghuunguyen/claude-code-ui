@@ -10,7 +10,7 @@ const GIT = { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["nod
 const file = () => join(mkdtempSync(join(tmpdir(), "settings-")), "settings.json");
 
 it("defaults with no file: orchestration off, cap 4, coordinator does not answer permissions (the user opts in)", () => {
-  expect(createSettings({ file: file() }).get()).toEqual({ orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "always" }, opencode: { path: "", autoModel: "", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask", autoModeLog: true, autoModeLogMaxMB: 20 }, codex: { path: "", enabled: false }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: GIT, launcher: DEFAULTS.launcher, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" }, workspaces: { list: [] } });
+  expect(createSettings({ file: file() }).get()).toEqual({ orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "always" }, opencode: { path: "", autoModel: "", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask", autoModeLog: true, autoModeLogMaxMB: 20 }, codex: { path: "", enabled: false }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "", codexModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: GIT, launcher: DEFAULTS.launcher, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" }, workspaces: { list: [] } });
 });
 
 it("set persists; a new store (daemon process) reads the same values", () => {
@@ -386,10 +386,11 @@ it("editor: defaults empty; accepts a command and a name; refuses newline, NUL, 
 
 it("inlineTask defaults, saves and refuses bad values (GH-734)", () => {
   const s = createSettings({ file: file() });
-  expect(s.get().inlineTask).toEqual({ enabled: true, model: "haiku", openCodeModel: "" });
-  expect(s.set({ inlineTask: { model: "sonnet", openCodeModel: "deepseek/flash" } }).inlineTask).toEqual({ enabled: true, model: "sonnet", openCodeModel: "deepseek/flash" });
+  expect(s.get().inlineTask).toEqual({ enabled: true, model: "haiku", openCodeModel: "", codexModel: "" });
+  expect(s.set({ inlineTask: { model: "sonnet", openCodeModel: "deepseek/flash", codexModel: "mock-code" } }).inlineTask).toEqual({ enabled: true, model: "sonnet", openCodeModel: "deepseek/flash", codexModel: "mock-code" });
   expect(() => s.set({ inlineTask: { model: "" } })).toThrow("Inline task model must be");
   expect(() => s.set({ inlineTask: { openCodeModel: "nomodel" } })).toThrow("Inline task OpenCode model must be");
+  expect(() => s.set({ inlineTask: { codexModel: "two words" } })).toThrow("Inline task Codex model must be");
   expect(() => s.set({ inlineTask: { enabled: 1 as never } })).toThrow("Inline tasks must be on or off");
 });
 
@@ -595,6 +596,13 @@ it("codex.path: empty or absolute; a Side gets neither it nor the default engine
   const side = sideSettings(s.set({ sessions: { engine: "codex" } }), "ssh:box") as Record<string, Record<string, unknown>>;
   expect(side.codex).toBeUndefined();
   expect(side.sessions).toEqual({ defaultMode: "auto", coldCacheCompact: "always" });
+});
+
+it("the Codex model of inline tasks is not sent to a Side: a daemon that does not know it refuses the whole patch", () => {
+  const s = createSettings({ file: file() });
+  const side = sideSettings(s.set({ inlineTask: { codexModel: "m" }, projects: { overrides: { "ssh:box": { "/p": { inlineTask: { codexModel: "m", model: "sonnet" } }, "/q": { inlineTask: { codexModel: "m" } } } } } }), "ssh:box");
+  expect(side.inlineTask).toEqual({ enabled: true, model: "haiku", openCodeModel: "" });
+  expect(side.projects).toEqual({ overrides: { local: { "/p": { inlineTask: { model: "sonnet" } } } } });
 });
 
 it("a Project override with engine codex is sent to a Side without its engine, model and effort", { tags: ["regression"] }, () => {
