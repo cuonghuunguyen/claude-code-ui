@@ -365,6 +365,36 @@ describe("a background inline task of a Codex session", () => {
     expect(told(after)).toEqual(["stopped"]);
   });
 
+  it("a queued message that Codex refuses does not hold its end", { tags: ["regression"] }, async () => {
+    const account = { account: { type: "chatgpt", email: "a@example.com", planType: "plus" }, requiresOpenaiAuth: true };
+    const first = { ...held, params: { ...held.params, itemId: "w0" } };
+    const signedOut = { notify: true as const, method: "account/updated", params: { authMode: null, planType: null } };
+    const { d, id } = await background(works, { env: { FAKE_CODEX_PROVIDER: "openai", FAKE_CODEX_ACCOUNT: JSON.stringify(account) }, call: calls([first, signedOut, held]) });
+    const card = await d.card(id);
+    await ended(d, id);
+    await d.request({ type: "session.enqueue", sessionId: id, text: "queued" });
+    await d.respond(card, "deny");
+    await d.respond(await d.card(id, 2), "deny");
+    await until(() => turns(d, id).length === 2 && !working(d, id).working && d.state(id) === "idle");
+    expect(turns(d, id)).toEqual(["go", "notice"]);
+  });
+
+  it("a fork keeps the end of a stopped one after its first prompt and a restart", { tags: ["regression"] }, async () => {
+    const { d, id } = await background(hangs, { next: ["plain", "plain"] });
+    await until(() => steps(d, id).length === 1);
+    await d.idle(id);
+    await stopAgent(d, id);
+    await ended(d, id, "stopped");
+    const copy = (await d.request({ type: "session.fork", sessionId: id })).result.session.id;
+    await d.request({ type: "session.subscribe", sessionId: copy, sinceSeq: 0 });
+    await d.prompt(copy, "more");
+    await d.idle(copy);
+    const after = await again(d, copy);
+    await ended(after, copy, "stopped");
+    expect(final(after, copy)).toMatchObject({ text: "Looking.", model: "mock-model" });
+    expect(final(after, copy)).not.toHaveProperty("orphan");
+  });
+
   it("Stop of the turn while its end waits: no turn, the model reads it with the next one", async () => {
     const { d, id } = await background(works, { call: calls([], { open: true }) });
     await ended(d, id);

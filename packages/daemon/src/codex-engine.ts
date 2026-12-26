@@ -467,7 +467,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     if (this.rewinding) throw new Error("Rewinding; send again in a moment");
     if (this.command(text, images)) return undefined;
     // A notice of the daemon waits for the answer: nothing would send it again.
-    if (!this.turn && !isNotice({ text }) && ((!this.finishing && this.session.currentState() !== "idle") || this.session.pendingCount())) throw new Error("Answer the open request of the subagent first");
+    if (!this.turn && !isNotice({ text }) && ((!this.finishing && this.session.currentState() !== "idle") || this.session.pendingCount())) throw new Error("Answer the open request first");
     const id = randomUUID();
     this.mapper.own.add(id);
     this.session.emit({ type: "user_text", id, text, images, at: Date.now() });
@@ -533,7 +533,11 @@ class CodexSession implements EngineSession, ThreadHandler {
   private nextNotice(): Message | undefined {
     // A turn for the end of a subagent can begin in this moment: a request would join it.
     if (!this.notices.length || this.rewinding || this.clearing || this.closed || this.expecting) return undefined;
-    if (this.server.off()) return void this.tellNotices();
+    if (this.server.off()) {
+      const working = this.working();
+      this.tellNotices();
+      return void this.refresh(working);
+    }
     if (!this.opts.promptQueued?.(this.id)) return this.notices.shift();
     clearTimeout(this.later);
     this.later = setTimeout(() => this.pump(), QUEUE_WAIT_MS);
@@ -565,8 +569,8 @@ class CodexSession implements EngineSession, ThreadHandler {
       this.untold.unshift(...notices);
       return console.error("telling Codex about the end of an inline task failed:", (err as Error).message);
     }
-    // Codex shows no item of it.
-    for (const { task } of notices) this.keepEnd(task!, { ...this.taskEnds?.get(this.id)?.[task!], told: true });
+    // Codex shows no item of it. In a fork the end is still that of its source, which can go.
+    for (const { task } of notices) this.keepEnd(task!, { ...this.taskEnds?.all()[task!], ...this.taskEnds?.get(this.id)?.[task!], told: true });
   }
 
   private keepEnd(callId: string, end?: BackgroundEnd) {
@@ -1045,8 +1049,8 @@ class CodexSession implements EngineSession, ThreadHandler {
       default: {
         if (p.item?.type === "userMessage") {
           this.joining.delete(p.item.clientId);
-          // The prompt before, in the turn that this one took for its own: Codex started it late.
-          if (turn?.sent && !turn.stopped && this.last?.message && p.item.clientId === this.last.message.id) void this.joinedOld(turn);
+          // The prompt before, in the turn that this one took for its own: Codex started it late. The end of an inline task can be sent again: then both have it.
+          if (turn?.sent && !turn.stopped && this.last?.message && this.last.message !== turn.message && p.item.clientId === this.last.message.id) void this.joinedOld(turn);
         }
         // Its start only: the end of an earlier command can come after its turn, when the next one was sent.
         if (method === "item/started" && p.item.source === "userShell") {
@@ -1625,6 +1629,7 @@ class CodexSession implements EngineSession, ThreadHandler {
       if (!isStricter(this.mode, turn.mode)) for (const m of this.waiting.splice(0)) this.joining.set(m.id, m);
       turn.stopped = true;
     }
+    const working = this.working();
     // Before the cards go: the last one lets the next message start.
     if (!turn) for (const m of this.takeNotices()) this.unread(m);
     if (!turn) this.tellNotices();
@@ -1633,7 +1638,6 @@ class CodexSession implements EngineSession, ThreadHandler {
     const calls = this.tools.endAll();
     // First: a request answered after the turn ended is not sent. A child's can wait while no turn runs.
     this.session.interruptPending();
-    const working = this.working();
     this.endExpecting();
     const children = this.stopChildren();
     if (!turn) {
@@ -1660,6 +1664,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.ends++;
     this.loaded = false;
     this.codexTurn = undefined;
+    if (this.next?.message?.task) this.untold.push(this.next.message);
     this.next = undefined;
     this.forgetRules();
     this.spawning.clear();
