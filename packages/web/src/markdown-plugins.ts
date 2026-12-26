@@ -111,7 +111,8 @@ function withBackslashDelimiters(base: typeof mathPlugin): typeof mathPlugin {
 }
 
 const loaders: { [K in Need]: () => Promise<NonNullable<MarkdownPlugins[K]>> } = {
-  code: () => import("@streamdown/code").then((m) => m.code),
+  // The painter of long code in user messages comes with the plugin: a chunk asked for later, with the daemon down, would reload the page (preload-reload.ts).
+  code: () => Promise.all([import("@streamdown/code"), import("./user-code-paint.ts")]).then(([m]) => m.code),
   // The KaTeX stylesheet comes with the plugin: without it the MathML copy shows beside the formula and the fonts are missing.
   math: () => Promise.all([import("katex/dist/katex.min.css"), import("@streamdown/math")]).then(([, m]) => withBackslashDelimiters(m.math)),
   mermaid: () => import("@streamdown/mermaid").then((m) => m.mermaid),
