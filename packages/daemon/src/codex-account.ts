@@ -106,7 +106,8 @@ export function createCodexAccounts(server: CodexServer, emit: (r: CodexAccountR
       .request<Json>("account/read", {})
       .then((r) => {
         const account = stateOf(r);
-        if (reading !== run) return account;
+        // Older than a change: a prompt must not be refused for it after the sign-in sent everything again.
+        if (reading !== run) return current();
         known = account;
         const was = out;
         out = account.state === "signedOut";

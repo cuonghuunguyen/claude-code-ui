@@ -160,6 +160,35 @@ it("a signed-out prompt is refused with the way out and stays with the user; aft
   expect(own.sent("turn/start")).toHaveLength(1);
 });
 
+it("a prompt whose account answer is older than the sign-in is not refused", { tags: ["regression"] }, async () => {
+  const on = new Map<string, () => void>();
+  const answers: ((r: object) => void)[] = [];
+  const signedIn = vi.fn();
+  const server = {
+    redact: createCodexRedact(),
+    running: () => true,
+    onGlobal: (method: string, f: () => void) => void on.set(method, f),
+    onEnd: () => {},
+    env: () => ({}),
+    request: (method: string) => (method === "account/read" ? new Promise((r) => answers.push(r)) : Promise.resolve({ config: {} })),
+  };
+  const accounts = createCodexAccounts(server as never, () => {}, () => false, signedIn);
+  accounts.learn("t1", "openai");
+  const out = { account: null, requiresOpenaiAuth: true };
+  const first = accounts.check("t1", "/work/proj");
+  await vi.waitFor(() => expect(answers).toHaveLength(1));
+  answers[0]!(out);
+  await expect(first).rejects.toThrow(SIGNED_OUT);
+  const second = accounts.check("t1", "/work/proj");
+  await vi.waitFor(() => expect(answers).toHaveLength(2));
+  on.get("account/updated")!();
+  await vi.waitFor(() => expect(answers).toHaveLength(3));
+  answers[2]!({ account: { type: "apiKey" }, requiresOpenaiAuth: true });
+  await vi.waitFor(() => expect(signedIn).toHaveBeenCalledTimes(1));
+  answers[1]!(out);
+  await expect(second).resolves.toBeUndefined();
+});
+
 it("a command with an image is a message: refused like one while Codex is signed out", { tags: ["regression"] }, async () => {
   const d = await on([{}], { FAKE_CODEX_PROVIDER: "openai" });
   const id = await d.session();

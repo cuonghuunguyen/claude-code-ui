@@ -298,13 +298,15 @@ describe("Codex reports a turn late", () => {
     const server = {
       attach: (_: string, h: never) => ((handler = h), () => {}),
       adopt: () => {},
-      running: () => true,
+      up: true,
+      running: () => server.up,
       request: (method: string, params: object) =>
         method === "config/read" ? Promise.resolve({ config: { model: "m" } })
         : /\/list$/.test(method) && !(method === "thread/turns/list" && (params as { threadId: string }).threadId === T) ? Promise.resolve({ data: method === "thread/list" && !(params as { archived?: boolean }).archived ? kids : [] }) // no turn of another Codex
         : new Promise((resolve, reject) => void calls.push({ method, params, resolve, reject })),
     };
-    const session = new Session(tmpdir(), { engine: createCodexEngine(server as never), allowBypass: true, permissionMode: "bypassPermissions" }, { id: T });
+    const liveChanges: boolean[] = [];
+    const session: Session = new Session(tmpdir(), { engine: createCodexEngine(server as never), allowBypass: true, permissionMode: "bypassPermissions", onLiveChange: () => void liveChanges.push(session.live()) }, { id: T });
     const parts: any[] = [];
     session.subscribe(0, (e) => parts.push(e.part));
     const raw = (method: string, p: object, threadId = T) => handler.notify(method, { threadId, ...p }, threadId);
@@ -323,7 +325,7 @@ describe("Codex reports a turn late", () => {
         await vi.advanceTimersByTimeAsync(0);
       }
     };
-    return { session, parts, calls, settleChild, raw, notify, child, spawn, childAsks, interrupted, of: (m: string) => calls.filter((c) => c.method === m), notices: () => parts.filter((p) => p.type === "notice").map((p) => p.text), flush: () => vi.advanceTimersByTimeAsync(0) };
+    return { server, session, liveChanges, parts, calls, settleChild, raw, notify, child, spawn, childAsks, interrupted, of: (m: string) => calls.filter((c) => c.method === m), notices: () => parts.filter((p) => p.type === "notice").map((p) => p.text), flush: () => vi.advanceTimersByTimeAsync(0) };
   }
   type Stub = ReturnType<typeof open>;
   /** Turn `id` runs the prompt. */
@@ -948,5 +950,152 @@ describe("Codex reports a turn late", () => {
       expect(texts(s)).toEqual(user ? ["first", "mine"] : ["first"]);
       expect(s.session.currentState()).toBe(user ? "running" : "idle");
     }
+  });
+
+  it("lets go of its thread only when nothing runs and nothing waits; the next prompt waits for that and resumes it", { tags: ["contract"] }, async () => {
+    const s = open();
+    const refuses = (error: string | RegExp) => {
+      expect(s.session.releaseQuery()).toBe(false);
+      expect(() => s.session.restartQuery()).toThrow(error);
+      expect(s.session.live()).toBe(true);
+    };
+    // A thread without a turn is not stored: Codex would lose it.
+    expect(s.session.live()).toBe(false);
+    s.session.restartQuery();
+    expect(s.session.releaseQuery()).toBe(false);
+    await begin(s, "t1");
+    refuses("session is running");
+    // Not while the end of the turn is told: a message that waits starts the next turn right after it.
+    const during: boolean[] = [];
+    const off = s.session.subscribe(s.session.seq(), (e) => void (e.part.type === "session_state" && during.push(s.session.releaseQuery())));
+    s.notify("turn/completed", "t1", "completed");
+    off();
+    expect(during).toEqual([false]);
+    // The card of a subagent whose turn Codex did not name.
+    s.childAsks();
+    refuses("session is busy");
+    s.session.interruptPending();
+    s.child("t1");
+    refuses("Background work");
+    s.raw("turn/completed", { turn: { id: "child-turn", status: "completed" } }, CHILD);
+    expect(s.session.releaseQuery()).toBe(true);
+    expect(s.session.live()).toBe(false);
+    expect(s.session.releaseQuery()).toBe(false);
+    expect(s.of("thread/unsubscribe").map((c) => c.params)).toEqual([{ threadId: T }]);
+    // The turn counts from its prompt on, also while Codex must start first.
+    s.server.up = false;
+    s.session.prompt("again");
+    expect(s.session.live()).toBe(true);
+    s.server.up = true;
+    await s.flush();
+    expect(s.of("thread/resume")).toEqual([]);
+    s.of("thread/unsubscribe")[0]!.reject(new Error("gone"));
+    await s.flush();
+    expect(s.of("thread/resume")).toHaveLength(1);
+    s.of("thread/resume")[0]!.resolve({});
+    await s.flush();
+    expect(texts(s)).toEqual(["first", "again"]);
+    expect(s.session.live()).toBe(true);
+  });
+
+  it("keeps its thread and counts as live during a rewind, also while the thread is loaded for it", { tags: ["contract"] }, async () => {
+    const s = await two();
+    expect(s.session.releaseQuery()).toBe(true);
+    s.of("thread/unsubscribe")[0]!.resolve({});
+    const refuses = () => {
+      expect(s.session.live()).toBe(true);
+      expect(s.session.releaseQuery()).toBe(false);
+      expect(() => s.session.restartQuery()).toThrow("session is busy");
+    };
+    const cut = s.rewind(1);
+    refuses();
+    await s.flush();
+    s.of("thread/resume")[0]!.resolve({});
+    await s.flush();
+    refuses();
+    await s.read();
+    expect(s.of("thread/revert")).toHaveLength(1);
+    refuses();
+    s.of("thread/revert")[0]!.resolve({});
+    expect(await cut).toBe("ok");
+    expect(s.session.live()).toBe(true);
+    expect(s.session.releaseQuery()).toBe(true);
+    // The thread cannot be loaded: nothing is held.
+    const failed = s.rewind(0);
+    refuses();
+    s.of("thread/unsubscribe")[1]!.resolve({});
+    await s.flush();
+    s.liveChanges.length = 0;
+    s.of("thread/resume")[1]!.reject(new Error("disk full"));
+    expect(await failed).toBe("disk full");
+    expect(s.session.live()).toBe(false);
+    expect(s.liveChanges).toEqual([false]);
+  });
+
+  it("a session closed while a rewind loads its thread cuts nothing and lets go of the thread", { tags: ["contract"] }, async () => {
+    const s = await two();
+    s.session.releaseQuery();
+    s.of("thread/unsubscribe")[0]!.resolve({});
+    const cut = s.rewind(1);
+    await s.flush();
+    await s.session.close();
+    s.of("thread/resume")[0]!.resolve({});
+    expect(await cut).toBe("The session was closed");
+    expect(s.of("thread/revert")).toEqual([]);
+    expect(s.of("thread/unsubscribe")).toHaveLength(2);
+    expect(s.session.live()).toBe(false);
+  });
+
+  it("keeps its thread while Codex can still do a cut without an answer, for one minute at most", { tags: ["contract"] }, async () => {
+    const lose = async (s: Awaited<ReturnType<typeof two>>) => {
+      const lost = s.rewind(1);
+      await s.read();
+      s.of("thread/revert")[0]!.reject(TIMEOUT);
+      await s.read();
+      expect(await lost).toBe(TIMEOUT.message);
+      expect(s.session.live()).toBe(true);
+      expect(s.session.releaseQuery()).toBe(false);
+      expect(() => s.session.restartQuery()).toThrow("session is busy");
+    };
+    const done = await two();
+    await lose(done);
+    done.stored.pop();
+    done.raw("thread/reverted", {});
+    await done.read();
+    expect(done.shown()).toEqual(["first"]);
+    expect(done.session.releaseQuery()).toBe(true);
+    // Codex says nothing: the thread goes after a minute; the next prompt still finds the cut.
+    const silent = await two();
+    await lose(silent);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(silent.session.releaseQuery()).toBe(true);
+    silent.stored.pop();
+    void silent.session.sync();
+    await silent.read();
+    expect(silent.shown()).toEqual(["first"]);
+  });
+
+  it("keeps its thread and counts as live during a /compact, also while the thread is loaded for it", { tags: ["contract"] }, async () => {
+    const s = await two();
+    s.session.releaseQuery();
+    s.of("thread/unsubscribe")[0]!.resolve({});
+    const refuses = () => {
+      expect(s.session.live()).toBe(true);
+      expect(s.session.releaseQuery()).toBe(false);
+      expect(() => s.session.restartQuery()).toThrow("session is running");
+    };
+    s.session.prompt("/compact");
+    refuses();
+    await s.flush();
+    s.of("thread/resume")[0]!.resolve({});
+    await s.flush();
+    refuses();
+    s.of("thread/compact/start")[0]!.resolve({});
+    s.notify("turn/started", "compact");
+    await s.flush();
+    refuses();
+    s.notify("turn/completed", "compact", "completed");
+    expect(s.session.live()).toBe(true);
+    expect(s.session.releaseQuery()).toBe(true);
   });
 });

@@ -262,6 +262,8 @@ export function createConn(app: App): ConnSlice {
    */
   function rescueDraft(id: string, cwd: string | undefined, shown: boolean): boolean {
     flushDrafts();
+    // A box saves its images in an effect.
+    flushSync();
     const text = loadDraft(id);
     const images = loadDraftImages(id);
     if (!text && !images.length) return false;

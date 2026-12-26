@@ -130,12 +130,14 @@
   // GH-503: kept in memory per draft key, so docking (a remount) keeps the attachments.
   // A new key (the /clear handover) moves the images: the old key is dropped, like the draft rune does for the text.
   let imagesKey = untrack(() => draftKey);
+  let savedImages: string[] | undefined;
   $effect(() => {
     const key = draftKey;
     const list = images;
     if (imagesKey && imagesKey !== key) saveDraftImages(imagesKey, []);
     imagesKey = key;
     if (key) saveDraftImages(key, list);
+    savedImages = list;
   });
   let selected = $state(0);
   let dismissed = $state(false);
@@ -155,7 +157,9 @@
     const key = draftKey;
     if (!key) return;
     const sync = () => {
-      images = loadDraftImages(key);
+      // Only images that another writer stored: a change of this box can be not saved yet.
+      const kept = loadDraftImages(key);
+      if (kept.length && kept !== savedImages) images = kept;
       const d = loadDraft(key);
       if (d === untrack(() => stored)) return;
       const p = collapsePasted(d);
