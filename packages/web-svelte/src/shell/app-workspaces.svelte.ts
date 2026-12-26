@@ -1,8 +1,8 @@
 // `app.workspaces` = which projects show; `app.ws` = the Workspace layout (tabs), one per workspace.
 import { isStandalone, ownerOf } from "@web/pane-ref.ts";
 import { hashTab } from "@web/app-shell.ts";
-import { FOCUS_TAB, NEW_TAB } from "@web/tabs.ts";
-import { loadSaved, savedLayouts, seed } from "@web/workspace-tabs.ts";
+import { FOCUS_TAB, NEW_TAB, runFromHash } from "@web/tabs.ts";
+import { loadSaved, savedLayouts, saveSaved, seed } from "@web/workspace-tabs.ts";
 import type { SettingsResult, Workspace } from "@claude-ui/protocol";
 import { ALL, joined, loadCached, loadCurrent, memberOf, projectsOf, saveCached, saveCurrent, workspaceFor } from "@web/workspaces.ts";
 import { t } from "@/lib/runes/i18n.svelte";
@@ -28,8 +28,11 @@ export function createWorkspaces(app: App): WorkspacesSlice {
   let held = !app.popup && loadSaved(atLoad) ? atLoad : ALL;
   // A link to a session that the workspace has no tab for (page load): it may belong to another workspace. Handled once.
   const heldAtLoad = held;
+  // Read before the layout store writes the link into the held workspace: a link to another workspace changes nothing here.
+  const storedAtLoad = app.popup ? undefined : loadSaved(held)!;
+  const hashAtLoad = location.hash;
   const hash = app.popup ? undefined : hashTab();
-  let link = hash && hash !== FOCUS_TAB && hash !== NEW_TAB && !loadSaved(held)!.tabs.includes(hash) ? hash : undefined;
+  let link = hash && hash !== FOCUS_TAB && hash !== NEW_TAB && !storedAtLoad!.tabs.includes(hash) ? hash : undefined;
 
   /** The stored tabs of workspaces that are not shown change in a lazy chunk; a Popup window never writes them. */
   let edits = $state.raw(0);
@@ -37,14 +40,19 @@ export function createWorkspaces(app: App): WorkspacesSlice {
     if (!app.popup) void import("@web/workspace-edit.ts").then((m) => (f(m), edits++));
   };
 
-  /** The folder of the tab's session and of its coordinator (a worker shows below it); undefined: an unknown session. */
+  /** The folders of the tab's session and of its coordinators (a worker shows below any of them); undefined: an unknown session. */
   function cwdsOf(tab: string) {
     const id = ownerOf(tab);
     const session = app.ws.sessionOf(id);
     if (!session) return undefined;
-    const boss = app.conn.list.find((s) => s.id === id)?.coordinatorId;
-    const coordinator = boss ? app.ws.sessionOf(boss) : undefined;
-    return coordinator ? [session.cwd, coordinator.cwd] : [session.cwd];
+    const cwds = [session.cwd];
+    const bossOf = (x: string) => app.conn.list.find((s) => s.id === x)?.coordinatorId;
+    // The depth limit of the sidebar's nesting.
+    for (let boss = bossOf(id), depth = 0; boss && depth < 20; boss = bossOf(boss), depth++) {
+      const coordinator = app.ws.sessionOf(boss);
+      if (coordinator) cwds.push(coordinator.cwd);
+    }
+    return cwds;
   }
 
   /** app.ws takes the tabs of workspace `to`; `open` is shown. */
@@ -59,7 +67,9 @@ export function createWorkspaces(app: App): WorkspacesSlice {
       saved = seed(held === ALL ? app.ws.store.get() : loadSaved(ALL)!, member);
     }
     // An Undo of closed tabs would put them into the other workspace.
-    if (app.ui.toast?.action) app.ui.closeToast();
+    app.tabs.closeUndo();
+    // The panes of the tabs left here stay mounted.
+    app.ws.keep(app.ws.store.get().tabs);
     held = to;
     app.ws.store.dispatch({ type: "workspace", saved, open });
     app.conn.error = undefined;
@@ -96,9 +106,13 @@ export function createWorkspaces(app: App): WorkspacesSlice {
       link = undefined;
       const cwds = cwdsOf(tab);
       if (!cwds) return;
-      if (!reachFor(cwds, tab) && held !== heldAtLoad && !app.ws.tabs.includes(tab)) app.ws.store.dispatch({ type: "open", id: tab });
-      // The load added it to the workspace that was open then: it does not stay there.
-      if (held !== heldAtLoad) edit((m) => m.unlink(heldAtLoad, tab));
+      reachFor(cwds, tab);
+      if (held === heldAtLoad) return;
+      // The load put the link into the workspace that was open then: its stored tabs, split and active tab go back.
+      saveSaved(heldAtLoad, storedAtLoad!);
+      // The switch replaced the hash: a subagent view comes back with it.
+      history.replaceState(null, "", hashAtLoad);
+      app.ws.store.dispatch({ type: "url", tab, run: runFromHash(hashAtLoad) });
     },
   );
 

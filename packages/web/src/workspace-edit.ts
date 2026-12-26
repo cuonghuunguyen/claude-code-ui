@@ -34,9 +34,6 @@ export const renameTab = (from: string, to: string) =>
 /** A first message sent from workspace `id` got its session while the window showed another. */
 export const placeSession = (id: string, session: string) => editSaved(id, (s) => ({ ...s, tabs: replaceTab(s.tabs, NEW_TAB, session), active: session }));
 
-/** A link added `tab` to a workspace it does not belong to. */
-export const unlink = (id: string, tab: string) => editSaved(id, (s) => without(s, (t) => t !== tab));
-
 /** The stored tabs of workspaces that are not in `ids` (deleted) go. */
 export function keepSaved(ids: string[]) {
   for (const id of savedIds())

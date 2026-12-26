@@ -3,8 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem, Workspace } from "@claude-ui/protocol";
 import { DEFAULTS } from "../../../daemon/src/settings.ts";
-import { clearDrafts } from "@web/drafts.ts";
-import { renderApp, replies, resetFakeDaemon, sent, sessionsChanged, settingsChanged, settle, tabIds, toast } from "./app-test-utils.svelte.ts";
+import { clearDrafts, saveDraftImages } from "@web/drafts.ts";
+import { emit, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, settingsChanged, settle, tabIds, toast } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
@@ -498,5 +498,201 @@ describe("workspaces: UI test findings", { tags: ["regression"] }, () => {
     closers[by]();
     await vi.waitFor(() => expect(q("workspace-dialog")).toBeNull());
     await vi.waitFor(() => expect((document.activeElement as HTMLElement).dataset.testid).toBe("workspace-button"), { timeout: 2000 });
+  });
+});
+
+/** GH-157 part B review and UI test: what a switch must not lose. */
+describe("workspaces: a switch loses nothing", { tags: ["regression"] }, () => {
+  const [API2, APP2] = ["dddddddd-dddd-dddd-dddd-dddddddddddd", "cccccccc-cccc-cccc-cccc-cccccccccccc"];
+  const read = (key: string) => JSON.parse(localStorage.getItem(key) ?? "null") as never;
+  const useTabs = (tabs: string[]) => localStorage.setItem("claude-ui.tabs", JSON.stringify(tabs));
+  const save = (id: string, tabs: string[], active = tabs[0]!) => (localStorage.setItem(`claude-ui.tabs:${id}`, JSON.stringify(tabs)), localStorage.setItem(`claude-ui.active-tab:${id}`, active));
+  const activeTab = () => page.el.querySelector<HTMLElement>('[data-testid="tab-strip"] [data-testid="tab"] [role="tab"][aria-selected="true"]')?.closest<HTMLElement>('[data-testid="tab"]')?.dataset.tabId;
+  const hashTo = async (hash: string) => {
+    history.replaceState(null, "", hash);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await settle();
+  };
+  const three = () => ({ sessions: [item(APP, "/work/app"), item(API, "/work/api"), item(API2, "/work/api")], projects: [...projects] });
+  const inPane = <T extends HTMLElement = HTMLTextAreaElement>(id: string, selector = "textarea") => page.el.querySelector<T>(`[data-session-id="${id}"] ${selector}`)!;
+  const newBox = () => page.el.querySelector<HTMLTextAreaElement>('[data-testid="new-session-tab"] textarea')!;
+  const write = async (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+    el.value = value;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
+  };
+  const key = async (el: HTMLElement, k: string) => {
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    await settle();
+  };
+  const away = async () => {
+    await pick("be");
+    await pick("all");
+    await settle();
+  };
+  beforeEach(() => history.replaceState(null, "", location.pathname));
+
+  it("the first switch stores the split and active tab the workspace started with", async () => {
+    useTabs([API, API2, APP]);
+    localStorage.setItem("claude-ui.split", JSON.stringify({ dir: "row", ids: [API, API2], at: 1, ratio: 0.5 }));
+    extra = { "session.list": three };
+    await start();
+    await hashTo(`#${API2}`);
+    await pick("be");
+    await pick("all");
+    await pick("be");
+    expect(activeTab()).toBe(API2);
+    expect(read("claude-ui.split:be")).toMatchObject({ ids: [API, API2] });
+  });
+
+  it("the active tab alone is stored by the first switch too", async () => {
+    useTabs([API, API2, APP]);
+    extra = { "session.list": three };
+    await start();
+    await hashTo(`#${API2}`);
+    await away();
+    expect(localStorage.getItem("claude-ui.active-tab:be")).toBe(API2);
+  });
+
+  it("a link at page load leaves the split and active tab of the workspace it leaves", async () => {
+    useTabs([]);
+    save("be", [API, API2], API2);
+    const split = JSON.stringify({ dir: "row", ids: [API, API2], at: 1, ratio: 0.5 });
+    localStorage.setItem("claude-ui.split:be", split);
+    sessionStorage.setItem("claude-ui.workspace", "be");
+    extra = { "session.list": three };
+    history.replaceState(null, "", `#${APP}`);
+    await start();
+    expect(q("workspace-button")!.textContent).toContain("All");
+    expect(activeTab()).toBe(APP);
+    expect(read("claude-ui.tabs:be")).toEqual([API, API2]);
+    expect(localStorage.getItem("claude-ui.split:be")).toBe(split);
+    expect(localStorage.getItem("claude-ui.active-tab:be")).toBe(API2);
+  });
+
+  it("a link or Back to a subagent view outside the workspace keeps the subagent view", async () => {
+    useTabs([API]);
+    await start();
+    await pick("be");
+    await hashTo(`#${APP}/agent/run1`);
+    expect(q("workspace-button")!.textContent).toContain("All");
+    expect(location.hash).toBe(`#${APP}/agent/run1`);
+  });
+
+  it("the same link at page load keeps the subagent view", async () => {
+    useTabs([]);
+    save("be", [API]);
+    sessionStorage.setItem("claude-ui.workspace", "be");
+    history.replaceState(null, "", `#${APP}/agent/run1`);
+    await start();
+    expect(q("workspace-button")!.textContent).toContain("All");
+    expect(location.hash).toBe(`#${APP}/agent/run1`);
+  });
+
+  it("a first message that fails after a switch comes back with its images and says why", async () => {
+    useTabs([APP]);
+    const image = "data:image/png;base64,AAAA";
+    saveDraftImages("new", [image]);
+    let fail!: (e: Error) => void;
+    extra = { "session.create": () => new Promise((_, r) => (fail = r)) };
+    await start();
+    await pick("be");
+    q("tab-new")!.click();
+    await settle();
+    await write(newBox(), "my long message");
+    await key(newBox(), "Enter");
+    await pick("all");
+    fail(new Error("spawn failed"));
+    await settle(200);
+    expect(toast(page.el)!.textContent).toContain("spawn failed");
+    await pick("be");
+    expect(newBox().value).toBe("my long message");
+    expect(page.el.querySelector(`[data-testid="new-session-tab"] img[src="${image}"]`)).not.toBeNull();
+    expect(page.el.querySelector('[data-testid="new-session-tab"]')!.textContent).toContain("spawn failed");
+  });
+
+  it("a message in a session tab that fails after a switch comes back with its error", async () => {
+    useTabs([API, APP]);
+    save("be", [API]);
+    let fail!: (e: Error) => void;
+    extra = { "session.prompt": () => new Promise((_, r) => (fail = r)) };
+    await start();
+    await hashTo(`#${APP}`);
+    await write(inPane(APP), "follow up");
+    await key(inPane(APP), "Enter");
+    await pick("be");
+    fail(new Error("socket gone"));
+    await settle();
+    await pick("all");
+    expect(inPane(APP).value).toBe("follow up");
+    expect(inPane(APP).closest("[data-session-id]")!.textContent).toContain("socket gone");
+  });
+
+  it("a half-typed bash command survives a switch", async () => {
+    useTabs([API, APP]);
+    save("be", [API]);
+    await start();
+    await hashTo(`#${APP}`);
+    await key(inPane(APP), "!");
+    await write(inPane(APP), "npm run deploy -- --all");
+    await away();
+    expect(inPane(APP).value).toBe("npm run deploy -- --all");
+  });
+
+  it("a half-filled question and permission feedback survive a switch", async () => {
+    useTabs([API, APP, APP2]);
+    save("be", [API]);
+    extra = { "session.list": () => ({ sessions: [item(APP, "/work/app"), item(APP2, "/work/app"), item(API, "/work/api")], projects: [...projects] }) };
+    await start();
+    await hashTo(`#${APP2}`);
+    await hashTo(`#${APP}`);
+    emit({ type: "event", sessionId: APP, seq: 1, part: { type: "question", id: "q1", requestId: "q1", toolUseId: "t1", settled: false, questions: [{ question: "Which?", header: "Pick", multiSelect: true, options: [{ label: "npm", description: "" }, { label: "pnpm", description: "" }] }] } });
+    emit({ type: "event", sessionId: APP2, seq: 1, part: { type: "permission_request", id: "p1", requestId: "r1", toolUseId: "t2", tool: "Bash", input: { command: "touch x" }, suggestions: [], settled: false } });
+    await settle();
+    const box = () => inPane<HTMLInputElement>(APP, '[data-testid="question-panel"] input[type="checkbox"]');
+    const feedback = () => inPane<HTMLInputElement>(APP2, '[data-testid="permission-panel"] input:not([type="checkbox"])');
+    box().click();
+    await write(feedback(), "use a temp folder");
+    await away();
+    expect(box().checked).toBe(true);
+    expect(feedback().value).toBe("use a temp folder");
+  });
+
+  it("a closed tab is not kept mounted", async () => {
+    useTabs([API, APP]);
+    save("be", [API]);
+    await start();
+    await hashTo(`#${APP}`);
+    await away();
+    page.el.querySelector<HTMLElement>(`[data-testid="tab"][data-tab-id="${APP}"] [data-testid^="tab-close"]`)!.click();
+    await settle();
+    expect(inPane(APP)).toBeNull();
+  });
+
+  it("a worker shown below its coordinator's coordinator opens without a switch", async () => {
+    extra = { "session.list": () => ({ sessions: [item(API, "/work/api"), { ...item(APP, "/work/app"), coordinatorId: API, workerName: "impl" }, { ...item(APP2, "/work/app"), coordinatorId: APP, workerName: "rev" }], projects: [...projects] }), "session.subscribe": (m: { sessionId: string }) => ({ logEpoch: "e1", session: item(m.sessionId, m.sessionId === API ? "/work/api" : "/work/app") }) };
+    useTabs([]);
+    await start();
+    await pick("be");
+    await hashTo(`#${APP2}`);
+    expect(q("workspace-button")!.textContent).toContain("Backend");
+  });
+
+  it("a switch keeps a message that is no Undo of closed tabs", async () => {
+    extra = { "terminal.list": () => ({ terminals: [] }), "terminal.create": () => new Promise(() => {}) };
+    useTabs([API, APP]);
+    save("be", [API]);
+    localStorage.setItem("claude-ui.dockedSessions", JSON.stringify({ [APP]: "side" }));
+    await start();
+    await hashTo(`#${API}`);
+    q("terminal-toggle")!.click();
+    await settle();
+    q("dock-menu-bottom")!.click();
+    await settle();
+    q("dock-reset")!.click();
+    await settle();
+    const message = toast(page.el)!.textContent;
+    await pick("be");
+    expect(toast(page.el)?.textContent).toBe(message);
   });
 });

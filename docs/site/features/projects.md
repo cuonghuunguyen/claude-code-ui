@@ -51,7 +51,7 @@ A **workspace** is a named set of projects. Use it to see only the projects of o
 2. Type a name, optionally an emoji, tick the projects and click **Save**.
 3. Switch with the same button, with <kbd>Ctrl/Cmd+Alt+O</kbd>, or with **Switch workspace…** in the [command palette](palette).
 
-Each workspace also has its own tabs: a switch shows the tabs, splits and pins you left there, and closes nothing. When you open a session from a notification, the Focus page or a link and its project is not in the open workspace, the app switches to one that has it (or to All).
+Each workspace also has its own tabs: a switch shows the tabs, splits and pins you left there, and closes nothing. Text you typed and answers you started stay in their tabs. When you open a session from a notification, the Focus page or a link and its project is not in the open workspace, the app switches to one that has it (or to All).
 
 A project can be in several workspaces. **All** shows every project. A workspace changes the sidebar and the projects offered for a new session; sessions of other workspaces keep running and still show on the Focus page and in notifications. A project you open, create or clone joins the open workspace. **Edit *name*…** in the menu changes or deletes it; deleting keeps the projects and sessions and removes the saved tabs of that workspace. Workspaces are saved in the daemon and apply to every browser.
 

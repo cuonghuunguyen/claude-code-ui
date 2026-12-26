@@ -8,7 +8,7 @@ import { cancelFlight } from "@web/flight.ts";
 import { areaOf, loadLayout, type PaneId } from "@web/layout.ts";
 import { phaseOf } from "@web/lifecycle.ts";
 import { pendingKey } from "@web/optimistic.ts";
-import { isItem, isStandalone, kindOf, ownerOf, parseRef, pathOf } from "@web/pane-ref.ts";
+import { isItem, isPaneRef, isStandalone, kindOf, ownerOf, parseRef, pathOf } from "@web/pane-ref.ts";
 import { showsSkeleton } from "@web/session-loading.ts";
 import { displayTitle } from "@web/sessions.ts";
 import { isSession } from "@web/split.ts";
@@ -56,6 +56,11 @@ export function createWs(app: App): WsSlice {
 
   let scrollKeys = $state.raw<Record<string, number>>({});
   let refocus: string | undefined;
+  // Session and New session tabs of the workspaces left in this page: their panes stay mounted (hidden), so typed text (a bash command too), a
+  // half-filled answer and the text of a send that fails later survive a switch. Closing the tab ends it.
+  let kept = $state.raw<string[]>([]);
+  const keep = (ids: string[]) => void (kept = [...new Set([...kept, ...ids.filter((id) => !isPaneRef(id))])]);
+  const unkeep = (gone: (id: string) => boolean) => void (kept.some(gone) && (kept = kept.filter((id) => !gone(id))));
 
   const tabs = $derived(lay.tabs);
   const pinned = $derived(lay.pinned);
@@ -158,6 +163,7 @@ export function createWs(app: App): WsSlice {
   function closeTabs(gone: Set<string>) {
     if (!gone.size) return;
     if (gone.has(ownerOf(hashTab() ?? ""))) openUi(undefined);
+    unkeep((id) => gone.has(ownerOf(id)));
     store.dispatch({ type: "dropOwners", owners: [...gone] });
     app.workspaces.edit((m) => m.forgetOwners(gone));
   }
@@ -171,6 +177,7 @@ export function createWs(app: App): WsSlice {
       if (app.panels.editors.get().tabs[pathOf(id)!]?.item) app.panels.editors.discard([pathOf(id)!]);
     }
     const before = store.get().active;
+    unkeep((x) => x === id);
     store.dispatch({ type: "close", id });
     afterOpen(before);
   }
@@ -206,13 +213,16 @@ export function createWs(app: App): WsSlice {
   $effect(() => {
     const onPop = () => {
       const tab = hashTab();
+      const hash = location.hash;
+      const run = runFromHash(hash);
       if (tab) {
         openUi(tab);
         // A link to a session: it opens at the bottom, also when its tab is open and scrolled up (like a notification click).
         bumpScroll(tab);
-        app.workspaces.reach(tab);
+        // The switch replaced the hash: a subagent view comes back with it.
+        if (app.workspaces.reach(tab)) history.replaceState(null, "", hash);
       }
-      store.dispatch({ type: "url", tab, run: runFromHash(location.hash) });
+      store.dispatch({ type: "url", tab, run });
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -332,6 +342,11 @@ export function createWs(app: App): WsSlice {
     afterOpen,
     close,
     closeTabs,
+    get kept() {
+      return kept;
+    },
+    keep,
+    unkeep,
     follow,
     openRun,
     sessionOf,

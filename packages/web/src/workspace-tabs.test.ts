@@ -2,7 +2,7 @@
 // @vitest-environment jsdom
 // The tabs of each Workspace in this browser: one never overwrites another, and All keeps the keys the user's tabs are under.
 import { beforeEach, describe, expect, it } from "vitest";
-import { forgetOwners, keepSaved, placeSession, renameTab, unlink } from "./workspace-edit.ts";
+import { forgetOwners, keepSaved, placeSession, renameTab } from "./workspace-edit.ts";
 import { type SavedTabs, loadSaved, persistFor, saveSaved, savedIds, savedLayouts, seed } from "./workspace-tabs.ts";
 import { loadWorkspace } from "./workspace-layout.ts";
 
@@ -68,8 +68,6 @@ describe("saved tabs", () => {
     expect(savedLayouts().map((s) => s.tabs)).toEqual([[C], [C]]);
     placeSession("be", B);
     expect(loadSaved("be")).toMatchObject({ tabs: [C, B], active: B });
-    unlink("be", B);
-    expect(loadSaved("be")).toMatchObject({ tabs: [C], active: C });
     keepSaved([]);
     expect(savedIds()).toEqual([]);
     expect(loadSaved("all")!.tabs).toEqual([C]);

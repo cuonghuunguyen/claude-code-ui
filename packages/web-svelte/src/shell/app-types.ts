@@ -116,7 +116,9 @@ export interface WsSlice { // S1, app-workspace.svelte.ts
   scrollKeys: Record<string, number>; bumpScroll(id: string): void;
   refocus: string | undefined;
   open(id: string | undefined, keepHash?: boolean): void; openUi(id: string | undefined): void; afterOpen(before: string | undefined): void;
-  close(id: string): boolean | void; closeTabs(gone: Set<string>): void; follow(from: string, to: string): void; openRun(sessionId: string, id?: string): Promise<void>;
+  close(id: string): boolean | void; closeTabs(gone: Set<string>): void;
+  /** Tabs of left workspaces whose panes stay mounted. */
+  readonly kept: string[]; keep(ids: string[]): void; unkeep(gone: (id: string) => boolean): void; follow(from: string, to: string): void; openRun(sessionId: string, id?: string): Promise<void>;
   sessionOf(id: string): SessionInfo | undefined; cwdOfOwner(o: string): string | undefined; ownerTitle(o: string): string; isCoordinator(id: string): boolean;
   viewOf(id: string): SessionView | undefined; loadingTab(id: string): boolean; existsTab(id: string): boolean;
   focusShownPrompt(id?: string): void;
@@ -155,7 +157,7 @@ export interface TabsSlice { // S2, app-tabs.svelte.ts
   readonly seen: Record<string, Seen>; readonly unread: ReadonlySet<string>; readonly used: Record<string, number>;
   revealSeq: number;
   groupOfTab(id: string): string; tabInfo(id: string): TabInfo; paneTitle(ref: string): string; tabLabel(id: string): string;
-  closeFromList(id: string): void; closeGroup(ids: string[], asked?: boolean): { id: string; at: number }[];
+  closeFromList(id: string): void; closeUndo(): void; closeGroup(ids: string[], asked?: boolean): { id: string; at: number }[];
   closeSeveral(ids: string[], message?: (n: number, title: string | undefined) => string, onUndo?: () => void): void;
   requestCloseGroup(key: string, ids: string[]): void;
   closingGroup: { ids: string[]; name: string } | undefined; readonly lastClosingGroup: { ids: string[]; name: string };

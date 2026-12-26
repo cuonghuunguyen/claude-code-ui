@@ -229,7 +229,8 @@ function onStrip(d: Draft, f: (strip: string[]) => string[]) {
 
 function switchWorkspace(d: Draft, saved: SavedTabs, open: string | undefined) {
   const before = d.s.tabs;
-  let next = open ?? saved.active;
+  // A docked session shows in its dock: the workspace keeps its own active tab.
+  let next = open && !(d.s.wide && d.s.docked[open]) ? open : saved.active;
   let tabs = open && open !== FOCUS_TAB ? openTab(saved.tabs, open) : saved.tabs;
   if (next !== FOCUS_TAB && !(next && tabs.includes(next))) next = tabs[0];
   // Nothing to show: the New session tab, as in a new browser window.

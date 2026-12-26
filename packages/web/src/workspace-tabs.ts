@@ -3,7 +3,7 @@
 import { type ClosedTab, loadClosed, saveClosed } from "./closed-tabs.ts";
 import { type Split, loadSplit, saveSplit } from "./split.ts";
 import { loadPinned, loadTabs, savePinned, saveTabs } from "./tabs.ts";
-import { type Persist, persistToStorage } from "./workspace-layout.ts";
+import { type Persist, type WorkspaceState, persistToStorage } from "./workspace-layout.ts";
 import { ALL } from "./workspaces.ts";
 
 export type SavedTabs = { tabs: string[]; pinned: string[]; split: Split | undefined; closed: ClosedTab[]; active: string | undefined };
@@ -45,12 +45,18 @@ export function saveSaved(id: string, s: SavedTabs) {
 }
 
 /** Writes what a layout step changed, under the workspace the layout holds (`held`), never under the one the window is about to show. */
-export const persistFor = (held: () => string): Persist => (prev, next) => {
-  const at = suffix(held());
-  persistToStorage(prev, next, at);
-  // No tab shown (a load without a hash): the stored active tab stays for the next switch.
-  if (prev.active !== next.active) writeActive(at, next.active);
-};
+export function persistFor(held: () => string): Persist {
+  let last = suffix(held());
+  return (prev, next) => {
+    const at = suffix(held());
+    // The first write under another workspace stores everything: what it starts with may equal what the window showed before.
+    const base = at === last ? prev : ({ docked: prev.docked } as WorkspaceState);
+    last = at;
+    persistToStorage(base, next, at);
+    // No tab shown (a load without a hash): the stored active tab stays for the next switch.
+    if (base.active !== next.active) writeActive(at, next.active);
+  };
+}
 
 /** The first switch to a workspace in this browser: the tabs of All that belong to it. */
 export function seed(all: SavedTabs, member: (tab: string) => boolean): SavedTabs {

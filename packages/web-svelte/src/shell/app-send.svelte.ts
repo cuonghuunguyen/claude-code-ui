@@ -129,9 +129,9 @@ export function createSend(app: App): SendSlice {
   );
   // A closed or replaced new-session tab starts with the defaults next time.
   watch(
-    () => app.ws.tabs.includes(NEW_TAB),
+    () => app.ws.tabs.includes(NEW_TAB) || app.ws.kept.includes(NEW_TAB),
     () => {
-      if (!app.ws.tabs.includes(NEW_TAB)) pick = NEW_DRAFT;
+      if (!app.ws.tabs.includes(NEW_TAB) && !app.ws.kept.includes(NEW_TAB)) pick = NEW_DRAFT;
     },
   );
   // A /clear that ended without moving the tab (it failed, or was a no-op): the queued prompts go to the session they were typed in.
@@ -359,6 +359,8 @@ export function createSend(app: App): SendSlice {
       const { [NEW_TAB]: h, ...rest } = hist;
       app.panels.paneHist = { ...rest, [session.id]: h };
     }
+    // The box of a left workspace starts empty next time.
+    app.ws.unkeep((id) => id === NEW_TAB);
     // The user switched meanwhile: the session opens in the workspace the message was sent from, and the user stays. That workspace deleted: All.
     const to = app.workspaces.list.some((w) => w.id === from) ? from : ALL;
     if (to !== app.workspaces.stored) {
@@ -378,6 +380,8 @@ export function createSend(app: App): SendSlice {
     if (status() !== "connected") throw new Error(`the daemon is ${status()}`);
     const key = pendingKey();
     const from = app.workspaces.stored;
+    // The box keeps this project through a switch: the error of a failed send stays with its text.
+    draftCwd = cwd;
     const perfMarks = firstSendMarks();
     // A retry is a new send: only its own failure may say the daemon took the message (the auto-open below waits for that).
     unprompted.sent = undefined;
@@ -412,11 +416,14 @@ export function createSend(app: App): SendSlice {
       // The new-session card shows again after this render; its prompt box got the text back.
       requestAnimationFrame(() => newPrompt?.focus());
       // Silence from the daemon: check the socket now (a dead one is redialed) and say what happened.
+      let error = e;
       if (e instanceof Error && e.message === "timed out") {
         app.conn.client?.probe();
-        throw new Error(t("app.firstSend.noAnswer"));
+        error = new Error(t("app.firstSend.noAnswer"));
       }
-      throw e;
+      // The box is not on screen after a switch: say it now.
+      if (from !== app.workspaces.stored) app.ui.setToast(t("app.main.promptNotSent", { message: (error as Error).message }));
+      throw error;
     } finally {
       void app.conn.refreshList();
       // The marks are reported once per first send, with the ones reached; the tab mark waits for the frame that shows the session tab.

@@ -143,6 +143,11 @@ describe("a switch of Workspace", () => {
     expect(r.effects).toEqual([{ type: "background", id: A }, { type: "background", id: B }, { type: "show", id: C }, { type: "show", id: D }, { type: "url", hash: `#${C}` }]);
   });
 
+  it("an opened docked session shows in its dock; the workspace keeps its own active tab", { tags: ["regression"] }, () => {
+    const r = run(ws({ tabs: [A], active: A, docked: { [D]: "side" } }), to({ tabs: [B, C, D], active: C }, D));
+    expect(r.state.active).toBe(C);
+  });
+
   it("opens the given tab; a missing active tab is the first; an empty layout is the New session tab", () => {
     expect(run(ws(), to({ tabs: [A], active: A }, B)).state).toMatchObject({ tabs: [A, B], active: B });
     expect(run(ws(), to({ tabs: [A, B], active: C })).state.active).toBe(A);
