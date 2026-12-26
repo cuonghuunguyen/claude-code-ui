@@ -46,14 +46,34 @@
   /** The sign-in the user cancelled: its end is no failure. */
   let cancelled: string | undefined;
 
-  /** Runs `change`; the focus goes to the first of `ids` that is there then, when it was in this block. */
-  async function moving(ids: string[], change: () => void) {
-    const at = document.activeElement;
-    const mine = !at || at === document.body || !!root?.contains(at);
-    change();
-    if (!mine) return;
+  /** Sign-in and account can come in two messages: how long the page waits for the second one. */
+  const LOADING_MS = 10_000;
+  /** Codex took the sign-in at this time, but still names no account. */
+  let accepted: number | undefined;
+
+  const signedIn = $derived(account?.state === "chatgpt" || account?.state === "apiKey");
+  /** What the block shows; each has its own controls. */
+  const view = $derived(waiting ? "waiting" : signedIn ? "in" : account?.state);
+  /** The keyboard focus is in this block, or was when its element went away: then no `focusin` comes. */
+  let mine = false;
+  function onfocusin({ target }: FocusEvent) {
+    if (!(target instanceof Element) || !root) return;
+    if (root.contains(target) || target.closest('[data-testid="settings-codex-logout-dialog"]')) mine = true;
+    // A dialog that holds the block takes the focus when nothing else has it.
+    else if (!target.contains(root)) mine = false;
+  }
+  const MAIN = ["login-link", "logout", "login", "account-show", "account-state"];
+  const find = (ids: string[]) => ids.map((id) => root?.querySelector<HTMLElement>(`[data-testid="settings-codex-${id}"]`)).find((el) => el);
+  // The one rule for the focus, whichever of push and answer changes the view. In an effect: right after the change of the DOM, before the
+  // focus trap of the dialog sees that the focused button is gone.
+  $effect(() => {
+    void view;
+    if (mine) find(MAIN)?.focus();
+  });
+  /** After an answer that left the view: a disabled button lost the focus. */
+  async function refocus(...ids: string[]) {
     await tick();
-    ids.map((id) => root?.querySelector<HTMLElement>(`[data-testid="${id}"]`)).find((el) => el)?.focus();
+    if (mine && !root?.contains(document.activeElement)) find(ids)?.focus();
   }
 
   function take(next: CodexAccount | undefined) {
@@ -61,30 +81,30 @@
     const was = account?.state;
     account = next;
     error = undefined;
+    // Signed in on another page after a failure here.
+    if (next.state !== "signedOut" && next.state !== "stopped") failure = undefined;
     if (was && (was === "stopped") !== (next.state === "stopped")) onChanged?.();
   }
-  const ended = (why?: string) => ((waiting = undefined), (failure = why && t("settings.codex.account.failed", { error: why })));
+  const ended = (why?: string) => ((waiting = undefined), (failure = why && !signedIn ? t("settings.codex.account.failed", { error: why }) : undefined));
 
   /** `asked`: an answer, so a sign-in it does not name is over. */
   function apply(r: CodexAccountResult, asked = false) {
-    if (waiting && waiting.loginId === cancelled) return take(r.account);
-    const mine = waiting && r.login?.id === waiting.loginId;
-    if (waiting && (mine ? r.login!.ok !== undefined : asked))
-      return void moving(["settings-codex-logout", "settings-codex-login", "settings-codex-account-show"], () => {
-        take(r.account);
-        ended(mine && r.login!.ok ? undefined : (r.login?.error ?? t("settings.codex.account.interrupted")));
-      });
     take(r.account);
+    if (!waiting || waiting.loginId === cancelled) return;
+    const own = r.login?.id === waiting.loginId ? r.login : undefined;
+    if (own?.ok) accepted ??= Date.now();
+    const interrupted = t("settings.codex.account.interrupted");
+    if (accepted !== undefined) {
+      if (account?.state !== "signedOut") ended();
+      else if (Date.now() - accepted >= LOADING_MS) ended(interrupted);
+    } else if (own ? own.ok === false : asked) ended(r.login?.error ?? interrupted);
   }
 
   const load = (start?: true) => {
     loading = true;
     return request<CodexAccountResult>({ type: "codex.account", ...(start && { start }) })
-      .then(
-        (r) => (start ? void moving(["settings-codex-logout", "settings-codex-login"], () => apply(r)) : apply(r)),
-        (e: Error) => (error = e.message),
-      )
-      .finally(() => (loading = false));
+      .then((r) => apply(r), (e: Error) => (error = e.message))
+      .finally(() => ((loading = false), void refocus("account-show")));
   };
   void load();
   $effect(() => {
@@ -116,19 +136,21 @@
     // Opened inside the click: a tab opened after the await is blocked as a popup.
     const tab = method === "browser" ? window.open("", "_blank") : null;
     if (tab) tab.opener = null;
-    const failed = (why: string) => moving([method === "apiKey" ? "settings-codex-key" : "settings-codex-login"], () => ((busy = false), ended(why)));
+    const failed = (why: string) => ((busy = false), ended(why), refocus(method === "apiKey" ? "key" : "login"));
     busy = true;
     request<CodexLogin | CodexAccountResult>(method === "apiKey" ? { type: "codex.login", method, key: value } : { type: "codex.login", method }).then(
       (r) => {
         if (mine !== attempt) return tab?.close();
-        if (!("loginId" in r)) return void moving(["settings-codex-logout"], () => ((busy = false), take(r.account)));
+        if (!("loginId" in r)) return void ((busy = false), take(r.account));
         if (!safeAuthUrl(r.url)) {
           tab?.close();
           void request({ type: "codex.loginCancel", loginId: r.loginId }).catch(() => {});
           return void failed(t("settings.codex.account.unsafe"));
         }
         if (tab) tab.location.href = r.url;
-        void moving(["settings-codex-login-link"], () => ((busy = false), (waiting = r)));
+        busy = false;
+        accepted = undefined;
+        waiting = r;
       },
       (e: Error) => {
         tab?.close();
@@ -140,12 +162,12 @@
     const id = (cancelled = waiting!.loginId);
     void request({ type: "codex.loginCancel", loginId: id }).catch(() => {});
     // Sign in takes Cancel's place: swapped at once, a double click starts a new sign-in.
-    setTimeout(() => void moving(["settings-codex-login"], () => waiting?.loginId === id && ended()), 150);
+    setTimeout(() => waiting?.loginId === id && ended(), 150);
   }
   function signOut() {
     asking = false;
     request<CodexAccountResult>({ type: "codex.logout" }).then(
-      (r) => moving(["settings-codex-login"], () => take(r.account)),
+      (r) => take(r.account),
       (e: Error) => (error = e.message),
     );
   }
@@ -157,8 +179,9 @@
     const line = account.email ? t("settings.codex.account.as", { email: account.email }) : t("settings.codex.account.chatgpt");
     return account.plan ? t("settings.codex.account.plan", { text: line, plan: account.plan[0]!.toUpperCase() + account.plan.slice(1) }) : line;
   });
-  const signedIn = $derived(account?.state === "chatgpt" || account?.state === "apiKey");
 </script>
+
+<svelte:document {onfocusin} />
 
 {#snippet spinner()}
   <LoaderCircleIcon class="size-4 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
@@ -171,7 +194,7 @@
       {#if loading && !account}
         <span class="flex items-center gap-2 text-muted-foreground">{@render spinner()}{t("settings.codex.account.loading")}</span>
       {:else}
-        <span data-testid="settings-codex-account-state">{text}</span>
+        <span tabindex="-1" class="outline-none" data-testid="settings-codex-account-state">{text}</span>
       {/if}
     </p>
     {#if signedIn}
@@ -244,6 +267,7 @@
     destructive
     onConfirm={signOut}
     onCancel={() => (asking = false)}
+    finalFocus={() => find(MAIN) ?? null}
     testId="settings-codex-logout"
   />
 </div>

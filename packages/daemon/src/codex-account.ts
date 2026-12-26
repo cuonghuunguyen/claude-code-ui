@@ -15,6 +15,11 @@ const LOGIN_MS = 15 * 60_000;
 /** Codex can repeat a value in a late line of its log. */
 const FORGET_MS = 60_000;
 const ERROR_MAX = 200;
+/**
+ * With one of these, Codex could reach OpenAI without a login of its own: a key, another address, a proxy that adds the credentials.
+ * Not each of them does it in each version; a wrong guess costs a late error, a wrong refusal costs the session.
+ */
+export const LOGIN_ENV = ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL", "CODEX_CA_CERTIFICATE", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
 /** The provider that uses the login of Codex. */
 const OPENAI = "openai";
 
@@ -47,8 +52,8 @@ function refused(info: unknown): boolean {
 export type SessionLogin = {
   /** The model provider of a thread, from Codex's answer. */
   learn(threadId: string, provider: unknown): void;
-  /** Throws when the thread needs the login and there is none. An unknown provider or login refuses nothing. */
-  check(threadId: string): Promise<void>;
+  /** Throws when it is certain that a turn of the thread would fail for the login. All that is unknown refuses nothing. */
+  check(threadId: string, cwd: string): Promise<void>;
   /** A text of Codex without credentials. */
   redact(text: string): string;
   /** The text for the error of a turn: a 401 names the way out. */
@@ -219,20 +224,23 @@ export function createCodexAccounts(server: CodexServer, emit: (r: CodexAccountR
       oneByOne(async () => {
         if (busy()) throw new EngineError("codex_busy", "A Codex session is running. Stop it first.");
         await endPending("The sign-in was cancelled.");
-        leaving = server.request("account/logout", {});
-        await leaving.finally(() => (leaving = undefined));
-        changed();
+        // The cache goes before a waiting prompt reads it.
+        leaving = server.request("account/logout", {}).then(changed).finally(() => (leaving = undefined));
+        await leaving;
         last = undefined;
         const r = await read({ start: true });
         void tell();
         return r;
       }),
     learn: (threadId, provider) => void (typeof provider === "string" && providers.set(threadId, provider)),
-    async check(threadId) {
+    async check(threadId, cwd) {
       if (providers.get(threadId) !== OPENAI) return;
       await leaving?.catch(() => {});
       const account = await current().catch(() => undefined);
-      if (account?.state === "signedOut") throw new Error(SIGNED_OUT);
+      if (account?.state !== "signedOut" || LOGIN_ENV.some((name) => server.env()[name])) return;
+      // `openai_base_url`: a gateway that adds the credentials itself. Codex calls it without a login.
+      const elsewhere = await server.request<Json>("config/read", { cwd }).then((r) => !r?.config || !!r.config.openai_base_url, () => true);
+      if (!elsewhere) throw new EngineError("codex_signed_out", SIGNED_OUT);
     },
     redact: server.redact.text,
     failure(threadId, error) {

@@ -482,6 +482,9 @@ export class Session {
   sync() {
     return this.run.sync();
   }
+  ready() {
+    return this.run.ready?.();
+  }
   /** The turn that runs is a keep-warm tick (set by the orchestration): its idle carries `keepWarm`, once. */
   keepWarmTurn = false;
   working() {

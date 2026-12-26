@@ -92,6 +92,8 @@ export interface EngineSession {
   previewRewind(userMessageId: string): Promise<RewindPreview>;
   rewind(userMessageId: string, mode: RewindMode): Promise<void>;
   sync(): Promise<void>;
+  /** Before a prompt of an idle session: throws why the Engine cannot run it now. The prompt is then not taken and stays with its sender. Absent: it always can. */
+  ready?(): Promise<void>;
   close(): Promise<void>;
   activity(): { received: number; at: number; progress: number };
   /** The runtime process of the session runs (Claude: its CLI query). */

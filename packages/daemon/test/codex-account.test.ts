@@ -1,6 +1,10 @@
 // @module-tag user-visible
 // The Codex login of Settings › Engines (docs/spec.md "Codex engine"), only against the fake `codex`: no login of a real one is ever run.
+import { readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createEngineArea } from "../src/area-engine.ts";
+import { createCodexAccounts } from "../src/codex-account.ts";
+import { createCodexRedact } from "../src/codex-redact.ts";
 import { boot, OTHER_HOST, script, until } from "./codex-boot.ts";
 
 const CHATGPT = { state: "chatgpt", email: "alice@example.com", plan: "plus" };
@@ -130,13 +134,18 @@ it("sign-out is refused while a session runs, else it ends signed out", async ()
   expect((await d.request({ type: "codex.logout" })).result).toEqual({ account: { state: "signedOut" } });
 });
 
-it("a signed-out prompt fails at once with the way out; after the sign-in, and with another provider, it runs", async () => {
+const send = (d: Daemon, id: string, text = "go") => d.request({ type: "session.prompt", sessionId: id, text });
+const REFUSED = { type: "error", code: "codex_signed_out", message: SIGNED_OUT };
+
+it("a signed-out prompt is refused with the way out and stays with the user; after the sign-in, and with another provider, it runs", async () => {
   const d = await on([{}], { FAKE_CODEX_PROVIDER: "openai" });
   const id = await d.session();
-  await d.prompt(id);
-  await until(() => d.parts(id).some((p) => p.type === "notice" && p.text === SIGNED_OUT));
-  await d.idle(id);
+  expect(await send(d, id)).toMatchObject(REFUSED);
+  // Codex keeps nothing of it, so the text must not leave the prompt box: a restart would lose it.
+  expect(d.parts(id).filter((p) => p.type === "user_text" || p.type === "notice")).toEqual([]);
   expect(d.sent("turn/start")).toEqual([]);
+  const { result } = await d.request({ type: "session.create", cwd: d.project, engine: "codex", first: { text: "go", once: "k1", permissionMode: "default" } });
+  expect(result.first).toEqual({ error: { code: "codex_signed_out", message: SIGNED_OUT } });
   await ended(d, (await d.request({ type: "codex.login", method: "device" })).result.loginId);
   await d.prompt(id, "again");
   await until(() => d.sent("turn/start").length === 1);
@@ -146,6 +155,78 @@ it("a signed-out prompt fails at once with the way out; after the sign-in, and w
   await own.prompt(custom);
   await own.idle(custom);
   expect(own.sent("turn/start")).toHaveLength(1);
+});
+
+it.each([
+  ["another address of OpenAI in the config", { FAKE_CODEX_CONFIG: JSON.stringify({ openai_base_url: "http://gateway.example.com/v1" }) }],
+  ["a config that could not be read", { FAKE_CODEX_CONFIG: "error" }],
+  ["a key in the environment", { OPENAI_API_KEY: "placeholder" }],
+])("a signed-out prompt goes out when Codex could still work: %s", { tags: ["regression"] }, async (_name, env) => {
+  const d = await on([{}], { FAKE_CODEX_PROVIDER: "openai", ...env });
+  const id = await d.session();
+  await d.prompt(id);
+  await d.idle(id);
+  expect(d.sent("turn/start")).toHaveLength(1);
+});
+
+it("a prompt during a sign-out waits for its end", async () => {
+  const d = await on([{}], { FAKE_CODEX_PROVIDER: "openai", FAKE_CODEX_ACCOUNT: JSON.stringify({ account: { type: "apiKey" }, requiresOpenaiAuth: true }), FAKE_CODEX_LOGOUT_MS: "300" });
+  const id = await d.session();
+  await d.request({ type: "codex.account" });
+  const out = d.request({ type: "codex.logout" });
+  await until(() => d.sent("account/logout").length === 1);
+  expect(await send(d, id)).toMatchObject(REFUSED);
+  await out;
+  expect(d.sent("turn/start")).toEqual([]);
+});
+
+it("a session whose first prompt Codex did not take has no name and no archive yet", { tags: ["regression"] }, async () => {
+  const file = script([]);
+  writeFileSync(file, readFileSync(file, "utf8").replaceAll("turn/start\"", "turn/none\""));
+  const d = await boot({ script: file });
+  const id = await d.session();
+  await d.prompt(id);
+  await d.idle(id);
+  const reason = "Send a prompt first: Codex keeps no session without one.";
+  expect(await d.request({ type: "session.rename", sessionId: id, title: "Named" })).toMatchObject({ type: "error", message: reason });
+  expect(await d.request({ type: "session.archive", sessionId: id, archived: true })).toMatchObject({ type: "error", message: reason });
+  await d.prompt(id, "again");
+  await until(() => d.sent("turn/start").length === 2);
+  await d.idle(id);
+  await until(() => d.state(id) === "idle" && d.parts(id).some((p) => p.type === "assistant_text"));
+  expect(await d.request({ type: "session.rename", sessionId: id, title: "Named" })).toMatchObject({ type: "reply" });
+});
+
+it("a page behind a Hub does not get the browser sign-in", async () => {
+  const at: unknown[] = [];
+  const engineRequests = new Map([["codex.login", async (_m: unknown, _r: unknown, _f: unknown, ctx: unknown) => void at.push(ctx)]]);
+  for (const fromHub of [false, true]) await createEngineArea({ engineRequests } as never, { sameHost: true, fromHub }).handlers["codex.login"]({ type: "codex.login", method: "browser" } as never, {} as never);
+  expect(at).toEqual([{ local: true }, { local: false }]);
+});
+
+it("a sign-in nobody finishes ends after 15 minutes", async () => {
+  vi.useFakeTimers();
+  try {
+    const sent: string[] = [];
+    const told: any[] = [];
+    const server = {
+      redact: createCodexRedact(),
+      running: () => true,
+      onGlobal: () => () => {},
+      onEnd: () => () => {},
+      env: () => ({}),
+      request: async (method: string) => (sent.push(method), method === "account/login/start" ? { loginId: "l1", verificationUrl: "https://auth.example.com/device", userCode: "ABCD-1234" } : { account: null, requiresOpenaiAuth: true }),
+    };
+    const accounts = createCodexAccounts(server as never, (r) => told.push(r), () => false);
+    await accounts.login({ type: "codex.login", method: "device" } as never, { local: true });
+    await vi.advanceTimersByTimeAsync(15 * 60_000 - 1);
+    expect(sent).not.toContain("account/login/cancel");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent).toContain("account/login/cancel");
+    expect(told.at(-1)).toMatchObject({ login: { id: "l1", ok: false, error: "The sign-in took too long." } });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it.each([

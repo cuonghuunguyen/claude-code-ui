@@ -8,6 +8,7 @@ import { afterEach, expect } from "vitest";
 import WebSocket from "ws";
 import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ServerMessage, type SettingsPatch } from "@claude-ui/protocol";
 import { transcriptFile } from "../src/claude-catalogue.ts";
+import { LOGIN_ENV } from "../src/codex-account.ts";
 import { createProjects } from "../src/projects.ts";
 import { createSettings } from "../src/settings.ts";
 import { createDaemon } from "../src/server.ts";
@@ -46,7 +47,8 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
     writeFileSync(file, "");
   }
   const logFile = join(root, "fake.log");
-  const env: Record<string, string> = { FAKE_CODEX_LOG: logFile, FAKE_CODEX_DATA: join(root, "threads.json"), ...(o.script && { FAKE_CODEX_SCRIPT: o.script }), ...o.env };
+  // The variables of the developer that could give Codex a login are off.
+  const env: Record<string, string> = { ...Object.fromEntries(LOGIN_ENV.map((n) => [n, ""])), FAKE_CODEX_LOG: logFile, FAKE_CODEX_DATA: join(root, "threads.json"), ...(o.script && { FAKE_CODEX_SCRIPT: o.script }), ...o.env };
   const appSettings = createSettings();
   if (o.settings) appSettings.set(o.settings);
   /** Claude session ids the daemon asked the SDK about. */

@@ -16,6 +16,7 @@
 // FAKE_CODEX_ACCOUNT: the first `account/read` answer as JSON (default: signed out). FAKE_CODEX_PROVIDER: the model provider of new and resumed threads (default "mock").
 // FAKE_CODEX_LOGINS: a JSON list, one entry per `account/login/start`, the last one for all after it: {error} it fails with this text ("{URL}", "{CODE}" and "{KEY}" are
 // filled in), {ms} how long it takes (default 50), {hold: true} it never completes, {early: true} it completes before the answer of the start, {url} the address.
+// FAKE_CODEX_LOGOUT_MS: how long `account/logout` takes. FAKE_CODEX_CONFIG: a JSON object added to the config of `config/read`, or "error": the second read fails (the first one is of the new thread).
 // FAKE_CODEX_STDERR: printed before the exit of FAKE_CODEX_EXIT_ON. FAKE_CODEX_VERSION_ERROR: `--version` prints it on stderr and fails.
 // A server request of a script with `open: true` next to `msg` is not waited for: the lines after it come at once.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
@@ -247,7 +248,7 @@ const signIn = (next) => {
 /** True when it was an account request. */
 function accountRequest({ id, method, params }) {
   if (method === "account/read") return send({ id, result: account }), true;
-  if (method === "account/logout") return send({ id, result: {} }), signIn(null), true;
+  if (method === "account/logout") return setTimeout(() => (send({ id, result: {} }), signIn(null)), Number(env.FAKE_CODEX_LOGOUT_MS ?? 0)), true;
   if (method === "account/login/cancel") {
     const found = login?.loginId === params.loginId;
     if (found) (clearTimeout(login.timer), (login = undefined));
@@ -278,6 +279,7 @@ function accountRequest({ id, method, params }) {
   return true;
 }
 let ready = false;
+let configs = 0;
 createInterface({ input: process.stdin }).on("line", (line) => {
   const msg = JSON.parse(line);
   log({ pid: process.pid, msg });
@@ -326,7 +328,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "thread/backgroundTerminals/list") return send({ id, result: { data: [] } });
   if (method === "thread/resume" && env.FAKE_CODEX_RESUME_ERROR) return send({ id, error: { code: -32600, message: env.FAKE_CODEX_RESUME_ERROR } });
   if (method === "thread/resume") { cwd = params.cwd; return send({ id, result: { thread: { id: params.threadId }, modelProvider: env.FAKE_CODEX_PROVIDER ?? "mock" } }); }
-  if (method === "config/read") return send({ id, result: { config: { model: "mock-model", model_reasoning_effort: env.FAKE_CODEX_EFFORT ?? "high", developer_instructions: env.FAKE_CODEX_INSTRUCTIONS ?? null }, origins: {} } });
+  if (method === "config/read" && env.FAKE_CODEX_CONFIG === "error" && ++configs === 2) return send({ id, error: { code: -32600, message: "no config" } });
+  if (method === "config/read") return send({ id, result: { config: { model: "mock-model", model_reasoning_effort: env.FAKE_CODEX_EFFORT ?? "high", developer_instructions: env.FAKE_CODEX_INSTRUCTIONS ?? null, ...(env.FAKE_CODEX_CONFIG?.startsWith("{") && JSON.parse(env.FAKE_CODEX_CONFIG)) }, origins: {} } });
   if (method === "model/list") {
     const row = (model, efforts, extra) => ({ id: model, model, displayName: model, description: "No real model.", hidden: false, isDefault: false, supportedReasoningEfforts: efforts.map((reasoningEffort) => ({ reasoningEffort, description: reasoningEffort })), defaultReasoningEffort: "medium", inputModalities: ["text", "image"], ...extra });
     return send({ id, result: { data: [row("mock-model", ["low", "medium", "high", "ultra"], { isDefault: true }), row("mock-code", ["low"]), row("mock-hidden", [], { hidden: true })], nextCursor: null } });

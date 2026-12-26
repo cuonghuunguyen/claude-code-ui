@@ -391,8 +391,6 @@ class CodexSession implements EngineSession, ThreadHandler {
     try {
       await this.ensureLoaded();
       if (this.turn !== turn) return;
-      if (!o.bash) await this.login?.check(this.id);
-      if (this.turn !== turn) return;
       // A command of a wider mode does not stay for this turn's model to type into.
       if (!o.bash) await this.narrow();
       if (this.turn !== turn) return;
@@ -1149,6 +1147,10 @@ class CodexSession implements EngineSession, ThreadHandler {
     // A failure is told by the resume of the prompt.
     const turns = await readTurns(this.server, this.id).catch(() => []);
     if (!this.loaded && !this.turn) this.emitAll(this.mapper.history(turns));
+  };
+
+  ready = async () => {
+    if (!this.turn) await this.login?.check(this.id, this.session.cwd);
   };
 
   close = async () => {

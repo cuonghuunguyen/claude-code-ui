@@ -929,13 +929,14 @@ describe("GH-771: daemon_hello and snapshot refs through the hub", () => {
     expect(t.sent.filter((m) => m.type === "daemon_hello")).toEqual([]);
   });
 
-  it("a side's plan_usage and account_usage are not relayed: the Hub shows its own accounts", async () => {
+  it("a side's plan_usage, account_usage and codex.account are not relayed: the Hub shows its own accounts", async () => {
     const a = fakeSide();
     const t = await setup(a);
     a.out({ type: "plan_usage", usage: null });
     a.out({ type: "account_usage", key: "", usage: null });
+    a.out({ type: "codex.account", account: { state: "signedOut" } });
     await t.settle();
-    expect(t.sent.filter((m) => m.type === "plan_usage" || m.type === "account_usage")).toEqual([]);
+    expect(t.sent.filter((m) => m.type === "plan_usage" || m.type === "account_usage" || m.type === "codex.account")).toEqual([]);
   });
 
   it("session.subscribe known reaches the owning side unchanged; a reply with refs passes and is relayed whole", async () => {

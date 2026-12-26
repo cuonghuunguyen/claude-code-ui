@@ -65,6 +65,8 @@ export function createConn(app: App): ConnSlice {
   let reposSeq = $state.raw(0);
   /** The last word of the daemon on the login of Codex (Settings › Engines). */
   let codexAccount = $state.raw<CodexAccountResult>();
+  /** The last push said "signed out". */
+  let codexOut: boolean | undefined;
   let plan = $state.raw<PlanUsage | null>(null);
   let accountUsage = $state.raw<Record<string, PlanUsage | null>>({});
   let update = $state.raw<UpdateInfo>();
@@ -266,6 +268,12 @@ export function createConn(app: App): ConnSlice {
 
   const globalKey = () => accountScopeOf({ overrides: undefined, cwdSides, worktrees, account: settingsView?.claudeAccount ?? "", accounts: settingsView?.claudeAccounts ?? [] }, undefined).key;
 
+  /** Asks for the model list of Codex again. One nobody asked for starts no Codex. */
+  function retryCodexModels() {
+    const src = sourceOf("codex");
+    if (catalogue.error(src) || catalogue.list(src).length) catalogue.retry(src);
+  }
+
   /** The connection and everything hanging off it; returns the teardown. */
   function connectApp(): () => void {
     const c = connect({
@@ -280,7 +288,15 @@ export function createConn(app: App): ConnSlice {
       onPlanUsage: (u) => (app.cmds.noteStatus(globalKey(), u), (plan = u)),
       onAccountUsage: (key, u) => (app.cmds.noteStatus(key, u), (accountUsage = { ...accountUsage, [key]: u })),
       onProvidersChanged: catalogue.providersChanged,
-      onCodexAccount: (r) => (codexAccount = r),
+      onCodexAccount: (r) => {
+        codexAccount = r;
+        const state = r.account?.state;
+        if (!state || state === "stopped") return;
+        // Codex can list other models with another login. The first push can be the first change, too.
+        const out = state === "signedOut";
+        if (out !== codexOut) retryCodexModels();
+        codexOut = out;
+      },
       onSettingsChanged: (m) => {
         const path = settingsView?.codexPath;
         publishSettings(m.settings, "changed");
@@ -288,8 +304,7 @@ export function createConn(app: App): ConnSlice {
         settingsChanged += 1;
         reposSeq += 1;
         // Another Codex binary: its model list, or the error of it, is of the old one. A list nobody asked for starts no Codex.
-        const src = sourceOf("codex");
-        if (settingsView.codexPath !== path && (catalogue.error(src) || catalogue.list(src).length)) catalogue.retry(src);
+        if (settingsView.codexPath !== path) retryCodexModels();
       },
       onUpdate: (m) => (update = nextUpdate(update, m)),
       onStale: (note) => {

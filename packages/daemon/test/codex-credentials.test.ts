@@ -93,6 +93,8 @@ it.each([
   ["a header with several values", `Cookie: a=${REFRESH}; b=${REFRESH}`],
   ["a header without a scheme", `authorization: ${REFRESH}`],
   ["user info of an address", `https://alice:${REFRESH}@api.example.com/v1`],
+  ["a code in JSON", `{"user_code":"${REFRESH}","device_auth_id": "${REFRESH}"}`],
+  ["a code by its name", `user_code: ${REFRESH}, device_code=${REFRESH} device_auth_id: Some("${REFRESH}")`],
   ["a key that was shortened", "Incorrect API key provided: sk-proj-canary***wxyz"],
 ])("the redaction finds %s", (_name, text) => {
   expect(createCodexRedact().text(text)).not.toMatch(/canary/i);

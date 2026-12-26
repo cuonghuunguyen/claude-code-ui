@@ -1562,7 +1562,14 @@ export function createDaemon(opts: {
     // A quick compact in place stops the CLI and rewrites the transcript: a prompt now would run on the old chain.
     if (s.quickCompacting()) return { code: "session_busy", message: "Quick compact running" };
     // Sync before prompt: the prompt continues after the terminal CLI's turns (a running turn is steered as is).
-    if (s.info().state === "idle") await s.sync();
+    if (s.info().state === "idle") {
+      await s.sync();
+      try {
+        await s.ready();
+      } catch (err) {
+        return { code: err instanceof EngineError ? err.code : "prompt_failed", message: (err as Error).message };
+      }
+    }
     if (!s.isLive()) return notLive();
     // The compact may have started while the sync ran.
     if (s.quickCompacting()) return { code: "session_busy", message: "Quick compact running" };

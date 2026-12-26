@@ -200,3 +200,74 @@ it("the login of another page updates the line", async () => {
   await push(ALICE);
   expect(text("settings-codex-account-state")).toContain("alice@example.com");
 });
+
+/** As the Settings dialog around the block: a focused button that goes away gives the focus to the dialog's first button. */
+function trap() {
+  const other = document.body.insertBefore(document.createElement("button"), document.body.firstChild);
+  const watch = new MutationObserver(() => document.activeElement === document.body && other.focus());
+  watch.observe(document.body, { childList: true, subtree: true });
+  return { other, end: () => (watch.disconnect(), other.remove()) };
+}
+
+it.each<["push first" | "answer first", "sign-out" | "API key"]>([
+  ["push first", "sign-out"],
+  ["answer first", "sign-out"],
+  ["push first", "API key"],
+  ["answer first", "API key"],
+])("the focus stays in the block, %s: %s", { tags: ["regression"] }, async (order, what) => {
+  const key = what === "API key";
+  const [from, to] = key ? [OUT, { account: { state: "apiKey" } } as CodexAccountResult] : [ALICE, OUT];
+  let answer!: (r: CodexAccountResult) => void;
+  const reply = () => new Promise<CodexAccountResult>((r) => (answer = r));
+  await show({ "codex.account": from, "codex.logout": reply, "codex.login": reply });
+  const t = trap();
+  if (key) {
+    await method("apiKey");
+    typeInto(q<HTMLInputElement>("settings-codex-key")!, "sk-test-1234567890");
+    await click("settings-codex-login");
+  } else {
+    await click("settings-codex-logout");
+    await click("settings-codex-logout-confirm");
+  }
+  const steps = [() => push(to), async () => (answer(to), await settle())];
+  for (const step of order === "push first" ? steps : steps.reverse()) {
+    await step();
+    expect(document.activeElement).toBe(q(key ? "settings-codex-logout" : "settings-codex-login"));
+  }
+  // The user is elsewhere: a push does not take the focus.
+  t.other.focus();
+  await push(from);
+  expect(document.activeElement).toBe(t.other);
+  t.end();
+});
+
+it("a sign-in on another page clears the failure of this one", { tags: ["regression"] }, async () => {
+  await show({ "codex.account": OUT, "codex.login": DEVICE });
+  await method("device");
+  await click("settings-codex-login");
+  await push({ ...OUT, login: { id: "l1", ok: false, error: "Another sign-in was started." } });
+  expect(q("settings-codex-login-error")).not.toBeNull();
+  await push({ ...ALICE, login: { id: "l2", ok: true } });
+  expect(text("settings-codex-account-state")).toContain("alice@example.com");
+  expect(q("settings-codex-login-error")).toBeNull();
+});
+
+it("a sign-in that is told before its account waits for the account, at most 15 s", { tags: ["regression"] }, async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+  const done = { ...OUT, login: { id: "l1", ok: true } };
+  await show({ "codex.account": () => (sent("codex.login").length ? done : OUT), "codex.login": DEVICE });
+  await method("device");
+  await click("settings-codex-login");
+  await push(done);
+  expect(q("settings-codex-login-wait")).not.toBeNull();
+  await push(ALICE);
+  expect(text("settings-codex-account-state")).toContain("alice@example.com");
+  expect(q("settings-codex-login-wait")).toBeNull();
+  expect(document.activeElement).toBe(q("settings-codex-logout"));
+
+  await push(OUT);
+  await click("settings-codex-login");
+  await push({ ...done });
+  for (let i = 0; i < 3; i++) (vi.advanceTimersByTime(5_000), await settle());
+  expect(text("settings-codex-login-error")).toBe("The sign-in failed: it was interrupted.");
+});

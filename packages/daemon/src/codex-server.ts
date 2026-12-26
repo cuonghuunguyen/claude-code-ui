@@ -57,7 +57,9 @@ export type CodexServer = {
   /** Starts the process when needed. Rejects with CodexError. */
   request<T>(method: string, params: unknown): Promise<T>;
   running(): boolean;
-  /** A notification that belongs to no thread. The returned function ends it. */
+  /** The environment of the process. */
+  env(): NodeJS.ProcessEnv;
+  /** Each notification `method`, of any thread or none. The returned function ends it. */
   onGlobal(method: string, cb: (params: Json) => void): () => void;
   /** The process ended or was stopped, once per process. */
   onEnd(cb: () => void): () => void;
@@ -165,7 +167,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
       if (id === undefined) {
         learn(method, params);
         const threadId = params.threadId ?? params.thread?.id;
-        if (!threadId) for (const cb of globals.get(method) ?? []) cb(params);
+        for (const cb of globals.get(method) ?? []) cb(params);
         if (method === "turn/started") adoptByTurn(threadId, params.turn?.rootTurnId);
         const h = owner(threadId);
         if (h) h.notify(method, params, threadId);
@@ -393,6 +395,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     adopt: (threadId, parentId) => void (!owner(threadId) && threadId !== parentId && parents.set(threadId, parentId)),
     request: async <T>(method: string, params: unknown) => ask<T>(await ensure(), method, params),
     running: () => !!proc?.ready,
+    env,
     onGlobal(method, cb) {
       const set = globals.get(method) ?? new Set();
       globals.set(method, set.add(cb));

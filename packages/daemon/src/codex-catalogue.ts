@@ -50,11 +50,12 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     { get: (id) => ctx.settings.get(id)?.codexSubagents, set: (id, codexSubagents) => ctx.saveSettings(() => ctx.settings.set(id, { codexSubagents })) },
     accounts,
   );
-  /** Created here and in no list of Codex yet. */
+  /** Created here, without a turn that Codex took: a prompt it refused counts for nothing. */
   const fresh = new Set<string>();
+  server.onGlobal("turn/started", (p) => void fresh.delete(p.threadId));
   /** Codex takes a name or the archive for a thread without a turn, but never lists it. */
   const needsTurn = (id: string) => {
-    if (fresh.has(id) && !ctx.session(id)?.transcript().length) throw new Error("Send a prompt first: Codex keeps no session without one.");
+    if (fresh.has(id)) throw new Error("Send a prompt first: Codex keeps no session without one.");
   };
   const refuse = (err: unknown) => Promise.reject(failure(err));
   const unavailable = async () => ({ unavailable: NOT_YET });
