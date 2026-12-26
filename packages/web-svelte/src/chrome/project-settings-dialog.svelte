@@ -279,6 +279,13 @@
           <TextField {ui} id="project-inline-opencode" value={o.inlineTask?.openCodeModel} globalValue={s.inlineTask?.openCodeModel ?? ""} onSave={(v) => ui.save("project-inline-opencode", { inlineTask: { openCodeModel: v } })} {p} />
         {/snippet}
       </Row>
+      {#if engines.includes("codex")}
+        <Row {ui} id="project-inline-codex" label={t("projectSettings.inlineCodex.label")} hint={t("projectSettings.inlineCodex.hint")} set={o.inlineTask?.codexModel !== undefined} reset={{ inlineTask: { codexModel: undefined } }}>
+          {#snippet children(p)}
+            <TextField {ui} id="project-inline-codex" value={o.inlineTask?.codexModel} globalValue={s.inlineTask?.codexModel ?? ""} onSave={(v) => ui.save("project-inline-codex", { inlineTask: { codexModel: v } })} {p} />
+          {/snippet}
+        </Row>
+      {/if}
     </Section>
     {#if s.git}
       {@const git = s.git}
