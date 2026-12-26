@@ -144,12 +144,13 @@ describe("applyEvent", () => {
     expect(applyEvent(s, ev(2, { type: "quick_compact", id: "quick_compact", running: false })).compacting).toBe(false);
   });
 
-  it("quick compact gate with a background task: disabled where the in-place compact ends it, allowed where it keeps running, confirmed for a new session", () => {
+  it("quick compact gate with a background task: disabled where the in-place compact ends it, allowed where it keeps running, confirmed for a new session, absent on an Engine without it", () => {
     const working = { ...emptySession(), state: "idle" as const, working: true };
     expect(quickCompactGate(working, undefined, true, false)).toBe("task");
     expect(quickCompactGate(working, undefined, true, true)).toBeUndefined();
     expect(quickCompactGate(working, undefined, false, false)).toBe("background");
     expect(quickCompactGate({ ...working, state: "running" }, undefined, true, true)).toBe("turn");
+    expect(quickCompactGate(working, undefined, false, false, false)).toBe("unsupported");
   });
 
   it("a session_cleared part adds no timeline item", () => {

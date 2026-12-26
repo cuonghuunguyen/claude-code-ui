@@ -1394,6 +1394,50 @@ it("draft keeps the chip across a remount", async () => {
   expect(chips(second.el)).toHaveLength(1);
 });
 
+it("an Engine that never restores files says so before the rewind", async () => {
+  const kept = { filesChanged: [], insertions: 0, deletions: 0, conversation: true, modes: ["conversation" as const] };
+  const d = await render({ rewindTo: "u1", onRewindPreview: async () => ({ ...kept, filesKept: true as const }) }, userView("go"));
+  await vi.waitFor(() => expect(d.byId("rewind-files-kept")?.textContent).toBe("Files stay as they are. Only the conversation goes back."));
+  unmount();
+  const other = await render({ rewindTo: "u1", onRewindPreview: async () => kept }, userView("go"));
+  await vi.waitFor(() => expect(other.byId("rewind-panel")!.querySelectorAll("button").length).toBeGreaterThan(1));
+  expect(other.byId("rewind-files-kept")).toBeNull();
+});
+
+it("a turn that runs while the rewind panel is open does not renew what the user confirms; after a refusal the next confirm is one of now", async () => {
+  let last = "t1";
+  const base = { filesChanged: [], insertions: 0, deletions: 0, conversation: true, modes: ["conversation" as const] };
+  const onRewindPreview = vi.fn(async () => ({ ...base, lastTurn: last }));
+  const onRewind = vi.fn(async (_id: string, _mode: string, seen?: string) => {
+    if (seen !== last) throw new Error("The turns changed");
+  });
+  const view = userView("go");
+  const d = await render({ rewindTo: "u1", onRewindPreview, onRewind }, view);
+  const confirm = () => [...(d.byId("rewind-panel")?.querySelectorAll("button") ?? [])].find((b) => /conversation/i.test(b.textContent ?? ""));
+  await vi.waitFor(() => expect(confirm()).toBeTruthy());
+  await d.rerender({ view: { ...view, state: "running" } });
+  expect(d.byId("rewind-panel")).toBeNull();
+  last = "t2";
+  await d.rerender({ view });
+  await vi.waitFor(() => expect(confirm()).toBeTruthy());
+  confirm()!.click(); await settle();
+  await vi.waitFor(() => expect(d.byId("rewind-panel")!.textContent).toContain("The turns changed"));
+  expect(onRewind).toHaveBeenLastCalledWith("u1", "conversation", "t1");
+  await vi.waitFor(() => expect(confirm()!.disabled).toBe(false));
+  confirm()!.click(); await settle();
+  await vi.waitFor(() => expect(d.byId("rewind-panel")).toBeNull());
+  expect(onRewind).toHaveBeenLastCalledWith("u1", "conversation", "t2");
+});
+
+it("an Engine without a last turn in its preview gets a new preview after a turn", async () => {
+  const onRewindPreview = vi.fn(async () => ({ filesChanged: [], insertions: 0, deletions: 0, conversation: true }));
+  const view = userView("go");
+  const d = await render({ rewindTo: "u1", onRewindPreview }, view);
+  await d.rerender({ view: { ...view, state: "running" } });
+  await d.rerender({ view });
+  expect(onRewindPreview).toHaveBeenCalledTimes(2);
+});
+
 it("rewind puts the prompt back with its chip", async () => {
   const d = await render({ rewindTo: "u1", onRewindPreview: async () => ({ filesChanged: [], insertions: 0, deletions: 0, conversation: true }) }, userView(tagged));
   await vi.waitFor(() => expect(d.byId("rewind-panel")!.querySelectorAll("button").length).toBeGreaterThan(1));

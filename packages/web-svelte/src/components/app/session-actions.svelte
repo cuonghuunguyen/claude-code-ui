@@ -30,20 +30,22 @@
 <Item class={ITEM} disabled={!target.transcript} onSelect={() => onAction(target.archived ? "unarchive" : "archive")} data-testid="action-archive">
   {t(target.archived ? "sidebar.action.unarchive" : "sidebar.action.archive")}
 </Item>
-<Item
-  class={cn(ITEM, compactOff && "h-auto min-h-8 flex-col items-start justify-center py-1 max-md:min-h-11")}
-  disabled={!target.transcript || compactOff}
-  onSelect={() => onAction("quick-compact")}
-  aria-describedby={compactOff ? reasonId : undefined}
-  data-testid="action-quick-compact"
->
-  {t("app.session.quickCompact")}
-  {#if compactOff}
-    <span id={reasonId} class="text-muted-foreground text-xs" data-testid="quick-compact-reason">
-      {t(target.compactGate === "task" ? "app.quickCompact.taskRunning" : "app.quickCompact.turnRunning")}
-    </span>
-  {/if}
-</Item>
+{#if target.compactGate !== "unsupported"}
+  <Item
+    class={cn(ITEM, compactOff && "h-auto min-h-8 flex-col items-start justify-center py-1 max-md:min-h-11")}
+    disabled={!target.transcript || compactOff}
+    onSelect={() => onAction("quick-compact")}
+    aria-describedby={compactOff ? reasonId : undefined}
+    data-testid="action-quick-compact"
+  >
+    {t("app.session.quickCompact")}
+    {#if compactOff}
+      <span id={reasonId} class="text-muted-foreground text-xs" data-testid="quick-compact-reason">
+        {t(target.compactGate === "task" ? "app.quickCompact.taskRunning" : "app.quickCompact.turnRunning")}
+      </span>
+    {/if}
+  </Item>
+{/if}
 {#if continueShown}
   <Item
     class={cn(ITEM, continueOff && "h-auto min-h-8 flex-col items-start justify-center py-1 max-md:min-h-11")}

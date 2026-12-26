@@ -283,6 +283,13 @@ export class Session {
     return this.index.timeline((p) => p.type === "user_text" || p.type === "tool_call") as TranscriptPart[];
   }
 
+  /** The timeline parts from the part `id` on; none when it is unknown. */
+  partsFrom(id: string): Part[] {
+    const all = this.index.timeline(() => true);
+    const at = all.findIndex((p) => p.id === id);
+    return at < 0 ? [] : all.slice(at);
+  }
+
   /**
    * The paged subscribe snapshot at the current seq (synchronous: subscribe with this seq right after, no event falls between).
    * `known` (part id -> `partHash` the client holds): a loaded or aux part with the same hash goes as `{ref}`; heads stay whole (GH-771).
@@ -476,8 +483,8 @@ export class Session {
   previewRewind(userMessageId: string): Promise<RewindPreview> {
     return this.run.previewRewind(userMessageId);
   }
-  rewind(userMessageId: string, mode: RewindMode) {
-    return this.run.rewind(userMessageId, mode);
+  rewind(userMessageId: string, mode: RewindMode, lastTurn?: string) {
+    return this.run.rewind(userMessageId, mode, lastTurn);
   }
   sync() {
     return this.run.sync();

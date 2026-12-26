@@ -277,6 +277,30 @@ describe("daemon tools in a Codex session", () => {
     expect(text(d.answers()[2])).toContain('"turn_end"');
   });
 
+  it("the session of a /clear has the same tools and takes the workers over: their events wake it, not the old one", async () => {
+    const list = toolCall("orchestration", "worker_list", {}, "c3");
+    const d = await start({ script: [script([...startWorker(), ...toolCall("orchestration", "worker_wait", {}, "c2")]), script([...list, ...toolCall("orchestration", "worker_wait", {}, "c4")]), script([])].join() });
+    const id = await d.session("bypassPermissions");
+    await d.prompt(id, "one");
+    await d.idle(id);
+    await d.prompt(id, "/clear");
+    await until(() => d.parts(id).some((p) => p.type === "session_cleared"));
+    const heir = d.parts(id).find((p) => p.type === "session_cleared").sessionId as string;
+    await d.request({ type: "session.subscribe", sessionId: heir, sinceSeq: 0 });
+    const [first, second] = d.sent("thread/start");
+    expect(second.dynamicTools).toHaveLength(2);
+    expect(second).toEqual(first);
+    const [w1] = await workers(d);
+    expect(w1).toMatchObject({ workerName: "w1", coordinatorId: heir });
+    await d.prompt(w1.id, "more");
+    await until(() => d.answers().length === 4);
+    expect(d.answers().map((a) => a.success)).toEqual([true, true, true, true]);
+    expect(text(d.answers()[2])).toContain("w1");
+    expect(text(d.answers()[3])).toContain('"turn_end"');
+    expect(d.sent("turn/start").map((p) => p.threadId)).toEqual([id, heir]);
+    expect(d.parts(heir).find((p) => p.type === "user_text").text).toContain(ORCHESTRATION_NOTICE);
+  });
+
   it("a turn that ends without reading the event gets the notice once more, in a turn of its own", { tags: ["regression"] }, async () => {
     // The second turn is the notice's; it reads nothing. The third is the repeated notice's.
     const d = await start({ script: `${script(startWorker())},${script([])},${script([])},${script([])}` });

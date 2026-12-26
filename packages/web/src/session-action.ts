@@ -5,7 +5,7 @@ export type SessionAction = "rename" | "rename-inline" | "quick-compact" | "cont
 
 /**
  * `busy`: running or needs input; it must be stopped before it can be deleted. `transcript`: false before the first prompt, nothing to rename or archive.
- * `compactGate`: "turn" and "task" disable Quick compact with their reason on a second line; "background" only matters to the confirm the caller shows. `copyId`: offers Copy session ID (the tab menu has its own). `tab`: the session has an open tab. `watched`: an Assistant watches it (offers Stop Assistant watch). `worker`: a worker row (Close worker / Remove worker… instead of Delete…); `closed`: it has no CLI process.
+ * `compactGate`: "turn" and "task" disable Quick compact with their reason on a second line; "unsupported" hides it; "background" only matters to the confirm the caller shows. `copyId`: offers Copy session ID (the tab menu has its own). `tab`: the session has an open tab. `watched`: an Assistant watches it (offers Stop Assistant watch). `worker`: a worker row (Close worker / Remove worker… instead of Delete…); `closed`: it has no CLI process.
  * `coordinator`: a session with listed workers; counts of the bulk actions.
  */
 export type ActionTarget = { title: string; archived: boolean; busy: boolean; transcript: boolean; compactGate?: QuickCompactGate; copyId?: boolean; tab?: boolean; watched?: boolean; worker?: { closed: boolean }; coordinator?: { finished: number; closed: number; cleanUp?: boolean } };

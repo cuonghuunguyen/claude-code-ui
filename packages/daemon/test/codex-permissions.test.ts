@@ -301,7 +301,7 @@ describe("Codex reports a turn late", () => {
       running: () => true,
       request: (method: string, params: object) =>
         method === "config/read" ? Promise.resolve({ config: { model: "m" } })
-        : /\/list$/.test(method) ? Promise.resolve({ data: method === "thread/list" && !(params as { archived?: boolean }).archived ? kids : [] }) // no turn of another Codex
+        : /\/list$/.test(method) && !(method === "thread/turns/list" && (params as { threadId: string }).threadId === T) ? Promise.resolve({ data: method === "thread/list" && !(params as { archived?: boolean }).archived ? kids : [] }) // no turn of another Codex
         : new Promise((resolve, reject) => void calls.push({ method, params, resolve, reject })),
     };
     const session = new Session(tmpdir(), { engine: createCodexEngine(server as never), allowBypass: true, permissionMode: "bypassPermissions" }, { id: T });
@@ -323,7 +323,7 @@ describe("Codex reports a turn late", () => {
         await vi.advanceTimersByTimeAsync(0);
       }
     };
-    return { session, calls, settleChild, raw, notify, child, spawn, childAsks, interrupted, of: (m: string) => calls.filter((c) => c.method === m), notices: () => parts.filter((p) => p.type === "notice").map((p) => p.text), flush: () => vi.advanceTimersByTimeAsync(0) };
+    return { session, parts, calls, settleChild, raw, notify, child, spawn, childAsks, interrupted, of: (m: string) => calls.filter((c) => c.method === m), notices: () => parts.filter((p) => p.type === "notice").map((p) => p.text), flush: () => vi.advanceTimersByTimeAsync(0) };
   }
   type Stub = ReturnType<typeof open>;
   /** Turn `id` runs the prompt. */
@@ -337,6 +337,7 @@ describe("Codex reports a turn late", () => {
   const texts = (s: Stub) => s.of("turn/start").map((c) => c.params.input[0].text);
   const unread = (text: string) => `Codex did not read "${text}" before the turn ended. Send it again.`;
   const TIMEOUT = new Error("Codex did not answer turn/start in 20 s");
+  const AGAIN = "Codex still ran the stopped turn; it was stopped again. Try again.";
   const STILL = "Codex still ran the stopped turn; it was stopped again. Send the prompt again.";
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
@@ -526,6 +527,407 @@ describe("Codex reports a turn late", () => {
     await vi.advanceTimersByTimeAsync(4_000);
     expect(texts(s)).toEqual(["first", "second"]);
     expect(s.session.currentState()).toBe("running");
+  });
+
+  /** The turn "old" was stopped, Codex did not confirm it, and it still runs. */
+  async function unconfirmed() {
+    const s = open();
+    await begin(s, "old");
+    void s.session.interrupt();
+    await vi.advanceTimersByTimeAsync(10_000);
+    return { ...s, last: () => s.interrupted().slice(1), prompt: s.of("turn/start")[0]!.params.clientUserMessageId as string };
+  }
+
+  it("/compact does not start in it: it is stopped again; once it ended, /compact runs", async () => {
+    const s = await unconfirmed();
+    s.session.prompt("/compact");
+    await s.flush();
+    expect(s.last()).toEqual(["old"]);
+    s.of("turn/interrupt")[1]!.resolve({});
+    await s.flush();
+    expect(s.of("thread/compact/start")).toEqual([]);
+    expect(s.notices().at(-1)).toBe(AGAIN);
+    expect(s.session.currentState()).toBe("idle");
+    s.notify("turn/completed", "old", "interrupted");
+    s.session.prompt("/compact");
+    await s.flush();
+    expect(s.of("thread/compact/start")).toHaveLength(1);
+    s.notify("turn/started", "compact");
+    s.notify("turn/completed", "compact", "completed");
+    expect(s.last()).toEqual(["old"]);
+    expect(s.session.currentState()).toBe("idle");
+  });
+
+  it("a rewind does not cut under it: it is stopped again; once Codex runs no turn, the rewind runs", async () => {
+    const s = await unconfirmed();
+    const rewind = () => s.session.rewind(s.prompt, "conversation").then(() => "ok", (e: Error) => e.message);
+    const first = rewind();
+    await s.flush();
+    expect(s.last()).toEqual(["old"]);
+    s.of("turn/interrupt")[1]!.resolve({});
+    expect(await first).toBe(AGAIN);
+    expect(s.of("thread/revert")).toEqual([]);
+    const second = rewind();
+    await s.flush();
+    s.of("turn/interrupt")[2]!.reject(new Error("Codex refused the request: no active turn to interrupt"));
+    await s.flush();
+    s.of("thread/turns/list")[0]!.resolve({ data: [{ id: "old", items: [{ type: "userMessage", id: "u", clientId: s.prompt }] }] });
+    await s.flush();
+    s.of("thread/revert")[0]!.resolve({});
+    expect(await second).toBe("ok");
+  });
+
+  it("a subagent of a cut turn that is reported after the rewind is interrupted", async () => {
+    const s = open();
+    await begin(s, "t1");
+    s.notify("turn/completed", "t1", "completed");
+    await begin(s, "t2", "second");
+    s.notify("turn/completed", "t2", "completed");
+    const ids = s.of("turn/start").map((c) => c.params.clientUserMessageId);
+    const cut = s.session.rewind(ids[0], "conversation");
+    await s.flush();
+    s.of("thread/turns/list")[0]!.resolve({ data: ["t1", "t2"].map((id, i) => ({ id, items: [{ type: "userMessage", id: `u${i}`, clientId: ids[i] }] })) });
+    await s.flush();
+    s.of("thread/revert")[0]!.resolve({});
+    await cut;
+    await begin(s, "t3", "third");
+    s.child("t2");
+    await s.flush();
+    expect(s.interrupted()).toEqual(["child-turn"]);
+  });
+
+  it("a message sent during /compact waits for the next turn; a Stop drops it with a notice, as in every turn", async () => {
+    const s = open();
+    await begin(s, "t1");
+    s.notify("turn/completed", "t1", "completed");
+    const compact = async (id: string, text: string) => {
+      s.session.prompt("/compact");
+      await s.flush();
+      s.notify("turn/started", id);
+      s.session.prompt(text);
+      await s.flush();
+    };
+    await compact("c1", "goes next");
+    expect(s.of("turn/start")).toHaveLength(1);
+    s.notify("turn/completed", "c1", "completed");
+    await s.flush();
+    s.notify("turn/started", "t2");
+    s.notify("turn/completed", "t2", "completed");
+    expect(s.notices()).toEqual([]);
+    await compact("c2", "delete everything");
+    void s.session.interrupt();
+    await s.flush();
+    s.notify("turn/completed", "c2", "interrupted");
+    await s.flush();
+    expect(texts(s)).toEqual(["first", "goes next"]);
+    expect(s.of("turn/steer")).toEqual([]);
+    expect(s.notices()).toEqual(['Codex did not read "delete everything" before the turn ended. Send it again.']);
+  });
+
+  it("a worker notice waits for the end of /compact, starts no turn after a Stop of it, and is refused during a rewind", async () => {
+    const notice = `${ORCHESTRATION_NOTICE} Worker w1: turn end.`;
+    const s = await two();
+    const compact = async (id: string) => {
+      s.session.prompt("/compact");
+      await s.flush();
+      s.notify("turn/started", id);
+      s.session.prompt(notice);
+      await s.flush();
+    };
+    await compact("c1");
+    expect(texts(s)).toEqual(["first", "second"]);
+    s.notify("turn/completed", "c1", "completed");
+    await s.flush();
+    expect(texts(s)).toEqual(["first", "second", notice]);
+    s.notify("turn/started", "t3");
+    s.notify("turn/completed", "t3", "completed");
+    await compact("c2");
+    // What waits for a stricter mode runs after a Stop, a notice does not.
+    await s.session.setPermissionMode("default");
+    void s.session.interrupt();
+    s.notify("turn/completed", "c2", "interrupted");
+    await s.flush();
+    expect(texts(s)).toEqual(["first", "second", notice]);
+    const cut = s.rewind(1);
+    const shown = s.parts.length;
+    expect(() => s.session.prompt(notice)).toThrow("Rewinding");
+    await s.read();
+    s.of("thread/revert")[0]!.resolve({});
+    expect(await cut).toBe("ok");
+    expect(s.parts.slice(shown).filter((p) => p.type === "user_text")).toEqual([]);
+    expect(texts(s)).toEqual(["first", "second", notice]);
+  });
+
+  it.each([false, true])("a /compact that Codex starts after it was given up is interrupted (Stop pressed: %s)", async (stop) => {
+    const s = open();
+    await begin(s, "t1");
+    s.notify("turn/completed", "t1", "completed");
+    s.session.prompt("/compact");
+    await s.flush();
+    if (stop) {
+      void s.session.interrupt();
+      await vi.advanceTimersByTimeAsync(10_000);
+    }
+    s.of("thread/compact/start")[0]!.reject(TIMEOUT);
+    await s.flush();
+    expect(s.session.currentState()).toBe("idle");
+    s.notify("turn/started", "late");
+    expect(s.interrupted()).toEqual(["late"]);
+  });
+
+  it("/compact that took the late turn of the prompt before for its own stops that turn and says so", async () => {
+    const s = open();
+    await begin(s, "t1");
+    s.notify("turn/completed", "t1", "completed");
+    s.session.prompt("a");
+    await s.flush();
+    s.of("turn/start")[1]!.reject(TIMEOUT);
+    await s.flush();
+    s.session.prompt("/compact");
+    await s.flush();
+    s.notify("turn/started", "late");
+    s.raw("item/started", { turnId: "late", item: { type: "userMessage", id: "u", clientId: s.of("turn/start")[1]!.params.clientUserMessageId, content: [] } });
+    expect(s.interrupted()).toEqual(["late"]);
+    expect(s.notices().at(-1)).toBe(AGAIN);
+    s.notify("turn/completed", "late", "interrupted");
+    expect(s.session.currentState()).toBe("idle");
+  });
+
+  it("/compact is refused while a card of a subagent is open", async () => {
+    const s = open();
+    await begin(s, "t1");
+    s.child("t1");
+    s.childAsks();
+    s.notify("turn/completed", "t1", "completed");
+    s.session.prompt("/compact");
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(s.notices()).toEqual(["Stop the turn first"]);
+    expect(s.of("thread/compact/start")).toEqual([]);
+  });
+
+  const CHANGED = "The turns of this session changed; it shows them now. Check them, then rewind again.";
+  /** Two turns that ended, and what Codex has stored: `stored` answers each `thread/turns/list`. */
+  async function two() {
+    const s = open();
+    await begin(s, "t1");
+    s.notify("turn/completed", "t1", "completed");
+    await begin(s, "t2", "second");
+    s.notify("turn/completed", "t2", "completed");
+    const ids = s.of("turn/start").map((c) => c.params.clientUserMessageId as string);
+    const stored: any[] = ["t1", "t2"].map((id, i) => ({ id, status: "completed", items: [{ type: "userMessage", id: `u${i}`, clientId: ids[i] }] }));
+    let answered = 0;
+    /** Answers the reads that wait; `error`: as failed. */
+    const read = async (error?: Error) => {
+      await s.flush();
+      for (const c of s.of("thread/turns/list").slice(answered)) (answered++, error ? c.reject(error) : c.resolve({ data: structuredClone(stored) }));
+      await s.flush();
+    };
+    const settled = (p: Promise<unknown>) => p.then(() => "ok", (e: Error) => e.message);
+    const rewind = (n: number, lastTurn?: string) => settled(s.session.rewind(ids[n]!, "conversation", lastTurn));
+    const preview = (n: number) => settled(s.session.previewRewind(ids[n]!));
+    /** The texts on screen. */
+    const shown = () => {
+      let out: any[] = [];
+      for (const p of s.parts) {
+        if (p.type === "rewind") out = out.slice(0, out.findIndex((x) => x.id === p.userMessageId));
+        else if (p.type === "user_text" || p.type === "assistant_text") out.push(p);
+      }
+      return out.map((p) => p.text);
+    };
+    const other = { id: "x1", status: "completed", items: [{ type: "userMessage", id: "xu", content: [{ type: "text", text: "from the CLI" }] }, { type: "agentMessage", id: "xa", text: "answer of the CLI" }] };
+    return { ...s, ids, stored, other, read, rewind, preview, shown };
+  }
+
+  it("a turn of another Codex is shown before a rewind can cut it: at the preview and at the cut", async () => {
+    const s = await two();
+    const first = s.preview(1);
+    await s.read();
+    expect(await first).toBe("ok");
+    s.stored.push(s.other);
+    const refused = s.rewind(1);
+    await s.read();
+    expect(await refused).toBe(CHANGED);
+    expect(s.of("thread/revert")).toEqual([]);
+    expect(s.shown()).toEqual(["first", "second", "from the CLI", "answer of the CLI"]);
+    s.stored.push({ ...s.other, id: "x2", items: [{ type: "agentMessage", id: "xb", text: "more" }] });
+    const again = s.preview(1);
+    await s.read();
+    expect(await again).toBe(CHANGED);
+    // Shown once, now they can be cut.
+    const last = s.rewind(1);
+    await s.read();
+    s.of("thread/revert")[0]!.resolve({});
+    expect(await last).toBe("ok");
+    expect(s.shown()).toEqual(["first"]);
+  });
+
+  it("a turn made here after the preview is not cut without a new confirm", async () => {
+    const s = await two();
+    const first = s.session.previewRewind(s.ids[0]!);
+    await s.read();
+    const { lastTurn } = await first;
+    expect(lastTurn).toBe("t2");
+    await begin(s, "t3", "third");
+    s.notify("turn/completed", "t3", "completed");
+    s.stored.push({ id: "t3", status: "completed", items: [{ type: "userMessage", id: "u3", clientId: s.of("turn/start")[2]!.params.clientUserMessageId }] });
+    // Another tab asks and gets the new turn: that is no confirm of this one.
+    const second = s.preview(0);
+    await s.read();
+    expect(await second).toBe("ok");
+    const cut = s.rewind(0, lastTurn);
+    await s.read();
+    expect(await cut).toBe(CHANGED);
+    expect(s.of("thread/revert")).toEqual([]);
+    const again = s.rewind(0, "t3");
+    await s.read();
+    s.of("thread/revert")[0]!.resolve({});
+    expect(await again).toBe("ok");
+  });
+
+  it("a preview during a turn shows nothing of it and refuses nothing", async () => {
+    const s = await two();
+    await begin(s, "t3", "third");
+    const item = { type: "agentMessage", id: "a3", text: "half" };
+    s.stored.push({ id: "t3", status: "interrupted", completedAt: null, items: [{ type: "userMessage", id: "u3", clientId: s.of("turn/start")[2]!.params.clientUserMessageId }, item] });
+    const n = s.parts.length;
+    const seen = s.preview(1);
+    await s.read();
+    expect(await seen).toBe("ok");
+    expect(s.parts).toHaveLength(n);
+  });
+
+  it("a cut that Codex does late keeps the prompts sent meanwhile that Codex has not stored yet", async () => {
+    const s = await two();
+    const lost = s.rewind(1);
+    await s.read();
+    s.of("thread/revert")[0]!.reject(TIMEOUT);
+    await s.read();
+    expect(await lost).toBe(TIMEOUT.message);
+    await begin(s, "t3", "third");
+    await s.session.setPermissionMode("default");
+    s.session.prompt("waits for the stricter mode");
+    s.stored.pop();
+    s.raw("thread/reverted", {});
+    await s.read();
+    s.raw("item/completed", { turnId: "t3", item: { type: "agentMessage", id: "a3", text: "answer 3" } });
+    expect(s.shown()).toEqual(["first", "third", "waits for the stricter mode", "answer 3"]);
+  });
+
+  it("a cut that Codex does late, during a /compact, keeps the message that waits for its end", async () => {
+    const s = await two();
+    const lost = s.rewind(1);
+    await s.read();
+    s.of("thread/revert")[0]!.reject(TIMEOUT);
+    await s.read();
+    expect(await lost).toBe(TIMEOUT.message);
+    s.session.prompt("/compact");
+    await s.read();
+    expect(s.of("thread/compact/start")).toHaveLength(1);
+    s.session.prompt("waits for the compact");
+    s.stored.pop();
+    s.raw("thread/reverted", {});
+    await s.read();
+    expect(s.shown()).toEqual(["first", "waits for the compact"]);
+  });
+
+  it("a turn that another Codex was killed in can be cut, once it is shown", async () => {
+    const s = await two();
+    s.stored.push({ ...s.other, status: "interrupted", completedAt: null });
+    const first = s.rewind(1);
+    await s.read();
+    expect(await first).toBe(CHANGED);
+    const second = s.preview(1);
+    await s.read();
+    expect(await second).toBe("ok");
+  });
+
+  it("a turn that Codex started late here, and that was stopped, counts as shown", async () => {
+    const s = await two();
+    s.notify("turn/started", "late");
+    s.notify("turn/completed", "late", "interrupted");
+    s.stored.push({ id: "late", status: "interrupted", completedAt: 1, items: [] });
+    const cut = s.rewind(1);
+    await s.read();
+    s.of("thread/revert")[0]!.resolve({});
+    expect(await cut).toBe("ok");
+  });
+
+  it("a cut whose answer is lost is read again: shown when Codex did it, an error when not", async () => {
+    const s = await two();
+    const undone = s.rewind(1);
+    await s.read();
+    s.of("thread/revert")[0]!.reject(TIMEOUT);
+    await s.read();
+    expect(await undone).toBe(TIMEOUT.message);
+    expect(s.shown()).toEqual(["first", "second"]);
+    const done = s.rewind(1);
+    await s.read();
+    s.stored.pop();
+    s.raw("thread/reverted", {});
+    await s.read();
+    s.of("thread/revert")[1]!.reject(TIMEOUT);
+    await s.read();
+    expect(await done).toBe("ok");
+    expect(s.shown()).toEqual(["first"]);
+  });
+
+  it.each(["thread/reverted", "the next prompt", "the next rewind"])("a cut that nothing could tell is shown with %s", async (how) => {
+    const s = await two();
+    const lost = s.rewind(1);
+    await s.read();
+    s.of("thread/revert")[0]!.reject(TIMEOUT);
+    await s.read(TIMEOUT);
+    expect(await lost).toBe(TIMEOUT.message);
+    s.stored.pop();
+    if (how === "thread/reverted") s.raw("thread/reverted", {});
+    const next = how === "the next prompt" ? s.session.sync() : how === "the next rewind" ? s.rewind(1) : undefined;
+    await s.read();
+    if (how === "the next rewind") expect(await next).toBe("Codex did the last rewind after all; the session shows it now.");
+    expect(s.shown()).toEqual(["first"]);
+  });
+
+  it("a cut that Codex does late keeps the turn that was made meanwhile", async () => {
+    const s = await two();
+    const lost = s.rewind(1);
+    await s.read();
+    s.of("thread/revert")[0]!.reject(TIMEOUT);
+    await s.read();
+    expect(await lost).toBe(TIMEOUT.message);
+    await begin(s, "t3", "third");
+    s.notify("turn/completed", "t3", "completed");
+    s.stored.splice(1, 1, { id: "t3", status: "completed", items: [{ type: "userMessage", id: "u3", clientId: s.of("turn/start")[2]!.params.clientUserMessageId }] });
+    s.raw("thread/reverted", {});
+    await s.read();
+    expect(s.shown()).toEqual(["first", "third"]);
+    // A coordinator is not told the end of a turn twice.
+    expect(s.parts.slice(s.parts.findIndex((p) => p.type === "rewind")).filter((p) => p.type === "turn_result")).toEqual([]);
+  });
+
+  it("a subagent of a cut turn that is reported while Codex cuts is interrupted; not after a refused cut", async () => {
+    const s = await two();
+    const refused = s.rewind(1);
+    await s.read();
+    s.of("thread/revert")[0]!.reject(new Error("Codex refused the request: disk full"));
+    expect(await refused).toContain("disk full");
+    s.child("t2");
+    expect(s.interrupted()).toEqual([]);
+    s.raw("turn/completed", { turn: { id: "child-turn", status: "completed" } }, CHILD);
+    const cut = s.rewind(1);
+    await s.read();
+    s.child("t2");
+    await s.flush();
+    expect(s.interrupted()).toEqual(["child-turn"]);
+    s.of("thread/revert")[1]!.resolve({});
+    expect(await cut).toBe("ok");
+  });
+
+  it("a rewind of a session that another Codex has open says so", async () => {
+    const s = await two();
+    s.raw("thread/closed", {});
+    const cut = s.rewind(1);
+    await s.flush();
+    s.of("thread/resume")[0]!.reject(new Error("Codex refused the request: thread x already has an active writer"));
+    expect(await cut).toBe("This session is open in another Codex. Close it there and try again.");
   });
 
   it.each([true, false])("after a Stop a waiting notice of a worker starts no turn, a waiting message of the user does (turn ended before the Stop: %s)", { tags: ["regression"] }, async (ended) => {

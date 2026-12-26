@@ -43,7 +43,7 @@ export type Run = {
   inlineBackground(text: string): Promise<InlineResult>;
   /** The end notices (`<task-notification>` texts) the engine sent into the conversation, in order. */
   notices(): string[];
-  /** The bodies of the requests the adapter sent to the OpenCode server (its fake logs them) whose path matches; none for Claude. */
+  /** The bodies of the requests the adapter sent to the OpenCode server (its fake logs them) whose path matches; for Codex the params of those whose method matches; none for Claude. */
   requests(path: RegExp): unknown[];
   /** The ids of the prompts whose files the engine asked its runtime to restore (a rewind that is not dry): Claude's `rewindFiles` calls, OpenCode's reverts that restore files. */
   filesRestored(): string[];
@@ -98,6 +98,9 @@ const turnEnded = (events: Event[], from: number) => events.slice(from).some((e)
 const commandEnded = (events: Event[], from: number) =>
   events.slice(from).some((e) => (e.part.type === "bash" && e.part.status !== "running") || (e.part.type === "tool_call" && e.part.tool === "Bash" && (e.part.status === "done" || e.part.status === "error"))) && idle(events);
 
+/** The params of the requests the fake `codex` got whose method matches. */
+const codexRequests = (logFile: string, method: RegExp) => readFileSync(logFile, "utf8").trim().split("\n").map((l) => (JSON.parse(l) as { msg?: { method?: string; params?: unknown } }).msg).filter((m) => method.test(m?.method ?? "")).map((m) => m!.params);
+
 function runOf(adapter: AdapterName, engine: Engine, session: Session, cleanup: () => Promise<void>, manual = false, logFile?: string, claudeRestored: string[] = [], sent: string[] = []): Run {
   const events: Event[] = [];
   const asked = new Set<string>();
@@ -141,7 +144,7 @@ function runOf(adapter: AdapterName, engine: Engine, session: Session, cleanup: 
       const bodies = run.requests(adapter === "opencode1" ? /\/prompt_async$/ : /\/synthetic$/) as { text?: string; parts?: { text?: string; synthetic?: boolean }[] }[];
       return bodies.flatMap((b) => (adapter === "opencode1" ? (b.parts ?? []).filter((x) => x.synthetic).map((x) => x.text ?? "") : [b.text ?? ""])).filter((t) => t.startsWith("<task-notification>"));
     },
-    requests: (path) => (logFile && existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { type: string; method?: string; path?: string; body?: unknown }).filter((r) => r.type === "request" && r.method === "POST" && path.test(r.path ?? "")).map((r) => r.body) : []),
+    requests: (path) => (adapter === "codex" ? codexRequests(logFile!, path) : logFile && existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { type: string; method?: string; path?: string; body?: unknown }).filter((r) => r.type === "request" && r.method === "POST" && path.test(r.path ?? "")).map((r) => r.body) : []),
     filesRestored() {
       if (adapter === "claude") return claudeRestored;
       // OpenCode 1's revert restores the files with the conversation; OpenCode 2 says so (`files: true`).
@@ -253,14 +256,14 @@ const codex: Driver = {
   support: CODEX_SUPPORT,
   async open(fixtures, o) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "conf-cx-")));
-    const server = createCodexServer({ path: () => "", command: [process.execPath, CODEX_BIN], env: { FAKE_CODEX_SCRIPT: fixtures.codex ?? "plain" } });
+    const server = createCodexServer({ path: () => "", command: [process.execPath, CODEX_BIN], env: { FAKE_CODEX_SCRIPT: fixtures.codex ?? "plain", FAKE_CODEX_LOG: join(dir, "fake.log") } });
     const engine = createCodexEngine(server);
     const { thread } = await server.request<{ thread: { id: string } }>("thread/start", { cwd: dir, ...START_POLICY, config: THREAD_CONFIG });
     const session = new Session(dir, { engine }, { id: thread.id });
     return runOf("codex", engine, session, async () => {
       await server.close();
       rmSync(dir, { recursive: true, force: true });
-    }, o?.manual);
+    }, o?.manual, join(dir, "fake.log"));
   },
 };
 
