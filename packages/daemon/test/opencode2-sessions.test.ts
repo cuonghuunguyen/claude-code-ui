@@ -429,11 +429,50 @@ describe("OpenCode 2 models after a change of OpenCode's config", { timeout: TES
     engine.onModels = told;
     const read = async () => (await engine.modelInfos("/p")).map((m) => m.value);
     expect(await read()).toEqual(["default", "fake/m"]);
+    await vi.advanceTimersByTimeAsync(2000);
     list.push({ id: "chat", providerID: "acme", name: "Acme chat" });
     expect(await read()).toEqual(["default", "fake/m"]);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(await read()).toEqual(["default", "fake/m", "acme/chat"]);
     await vi.advanceTimersByTimeAsync(1000);
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+
+  it("a first list read while OpenCode still loads the folder's config is completed and told", { tags: ["regression"] }, async () => {
+    vi.useFakeTimers();
+    cleanups.push(() => vi.useRealTimers());
+    const list = [{ id: "m", providerID: "fake", name: "Fake M" }];
+    const client = { model: { list: async () => ({ data: [...list] }), default: async () => ({ data: list[0] }) } };
+    const engine = createOpenCode2Engine({ client: async () => client, running: () => true } as never);
+    const told = vi.fn();
+    engine.onModels = told;
+    expect(await engine.modelInfos("/p")).toHaveLength(2);
+    list.push({ id: "chat", providerID: "acme", name: "Acme chat" });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(told).toHaveBeenCalledTimes(1);
+    expect((await engine.modelInfos("/p")).map((m) => m.value)).toEqual(["default", "fake/m", "acme/chat"]);
+  });
+
+  it("a change while a folder's first read runs is told: its caller got the old list", { tags: ["regression"] }, async () => {
+    vi.useFakeTimers();
+    cleanups.push(() => vi.useRealTimers());
+    const one = { id: "m", providerID: "fake", name: "Fake M" };
+    const answers: ((rows: object[]) => void)[] = [];
+    const client = { model: { list: () => new Promise((r) => answers.push((rows) => r({ data: rows }))), default: async () => ({ data: one }) } };
+    let event!: (dir: string | undefined, e: { type: string; properties: object }) => void;
+    const server = { client: async () => client, running: () => true, streamReady: () => new Promise(() => {}), events: (h: { event: typeof event }) => ((event = h.event), () => {}) };
+    const engine = createOpenCode2Engine(server as never);
+    const told = vi.fn();
+    engine.onModels = told;
+    engine.add({ id: "ses_x", cwd: "/p" } as never);
+    const first = engine.modelInfos("/p");
+    await vi.advanceTimersByTimeAsync(0);
+    event("/p", { type: "model.updated", properties: {} });
+    answers[0]!([one]);
+    expect(await first).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(300);
+    answers[1]!([one, { id: "chat", providerID: "acme", name: "Acme chat" }]);
+    await vi.advanceTimersByTimeAsync(300);
     expect(told).toHaveBeenCalledTimes(1);
   });
 

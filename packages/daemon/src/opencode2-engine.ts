@@ -127,6 +127,8 @@ const MODEL_POLLS = 20;
 const EMPTY_MODELS_MS = 30_000;
 /** How long a model list is kept: without an open session no event says that OpenCode's config changed. */
 const MODELS_MS = 60_000;
+/** How long after a folder's first model list it is read once more. */
+const MODELS_SETTLE_MS = 1000;
 const SETTLE_MS = 500;
 /** The longest wait for a folder to list again after a location reload. */
 const RELOAD_SETTLE_MS = 5_000;
@@ -2516,12 +2518,18 @@ class OpenCode2EngineImpl implements Engine {
       // A failure is read again next time. A list that stayed empty after the polls is kept for EMPTY_MODELS_MS (every call would wait the polls again), then read again.
       read.then((m) => {
         setTimeout(forget, m.list.length ? MODELS_MS : EMPTY_MODELS_MS).unref();
-        // An older read that answers after the next one began says nothing about the list now.
-        if (this.modelLists.get(key) !== read) return;
         // Sorted: OpenCode's order can differ between two reads of the same models. Without the Default row: it can follow the last used model (2.6.4).
         const now = JSON.stringify(modelsFrom({ list: m.list, def: undefined }).slice(1).map((x) => JSON.stringify(x)).sort());
         const before = this.modelsSeen.get(key);
-        this.modelsSeen.set(key, now);
+        // An older read never replaces what is known, but its caller got its list: a difference is told.
+        if (!before || this.modelLists.get(key) === read) this.modelsSeen.set(key, now);
+        // A folder OpenCode is still loading lists its built-in models before the config's own ones (2.6.4): its first list is read once more.
+        if (!before && m.list.length)
+          setTimeout(() => {
+            if (!this.server.running() || !this.modelsSeen.has(key)) return;
+            forget();
+            void this.models(cwd).catch(() => undefined);
+          }, MODELS_SETTLE_MS).unref();
         if (!before || before === now) return;
         // One change differs in every folder read: the clients are told once.
         clearTimeout(this.tellTimer);
