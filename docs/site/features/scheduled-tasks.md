@@ -1,14 +1,20 @@
 # Scheduled tasks
 
-A scheduled task starts a new session with a saved prompt at the times you set, with no browser open. Use it for work that repeats, for example triage of new issues each morning.
+A scheduled task starts a new session with a saved prompt, or continues an existing one, at the times you set, with no browser open. Use it for work that repeats, for example triage of new issues each morning.
 
 ## Create a task
 
 1. Open **Scheduled** in the sidebar (or the command palette: "Open Scheduled").
 2. Press **New task**. Enter a name and a prompt, and pick a project.
-3. **Run in**: the main checkout, or a new worktree for each run (git projects only).
+3. **Run in**: the main checkout, a new worktree for each run (git projects only), or an existing session.
 4. **Schedule**: Hourly, Daily, Weekdays, Weekly, One time, Manual or Custom (a 5-field cron expression). The form shows the next three times.
 5. Engine, model, effort and permission mode are optional; unset ones follow the project.
+
+A cron schedule can have an end time (**Ends**): no run starts at or after it.
+
+## Continue an existing session
+
+Pick **Existing session**, or use **Schedule in this session** in the session's menu. Each run adds a turn to that session with its own engine, model, effort and permission mode, so it keeps the earlier context. A run is skipped while the session works or waits for you. Deleting or archiving the session pauses the task and shows why.
 
 ## Follow the runs
 

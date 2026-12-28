@@ -69,6 +69,8 @@ async function render(d: ReturnType<typeof daemon>, over: Record<string, unknown
     projects: ["/w/shop"],
     defaultProject: "/w/shop",
     sessionState: (() => undefined) as (id: string) => SessionState | undefined,
+    sessions: () => [{ id: "s1", title: "Mine" }],
+    sessionTitle: (id: string) => (id === "s1" ? "Mine" : undefined),
     onOpenSession: open,
     awake: { supported: true, on: true },
     onAwakeSettings: () => {},
@@ -107,6 +109,28 @@ describe("Scheduled page", () => {
     await click("scheduled-save");
     expect(changes(d)).toMatchObject([{ type: "schedule.create", task: { schedule: { kind: "cron", expr: "30 7 * * *" }, cwd: "/w/shop" } }]);
     expect(q("scheduled-row-next")!.textContent).toContain("07:30");
+  });
+
+  it("opens the form for a session and saves it without engine or mode, also in a folder without git", async () => {
+    const d = daemon([], { features: ["sessionTarget", "endTime"] });
+    d.replies["git.status"] = () => ({});
+    await render(d, { asked: { n: 1, session: { id: "s1", cwd: "/w/shop" } } });
+    expect(field("schedule-target-session").checked).toBe(true);
+    expect(field("schedule-session").textContent).toContain("Mine");
+    expect(q("schedule-session-settings")).not.toBeNull();
+    expect(document.querySelector("#schedule-mode, #schedule-engine")).toBeNull();
+    await type("schedule-name", "Watch");
+    await type("schedule-prompt", "Look again");
+    await click("scheduled-save");
+    expect(changes(d)).toMatchObject([{ type: "schedule.create", task: { target: { kind: "session", sessionId: "s1" }, cwd: "/w/shop" } }]);
+    expect(Object.keys(changes(d)[0]!.task!)).not.toContain("mode");
+  });
+
+  it("shows why a task was paused, and its session", async () => {
+    await render(daemon([task("a", { enabled: false, target: { kind: "session", sessionId: "s1" }, pauseReason: { code: "session_archived", message: "x" } })]));
+    expect(q("scheduled-pause-reason")!.textContent).toContain("Paused: The session is archived");
+    await click("scheduled-target-session");
+    expect(open).toHaveBeenLastCalledWith("s1");
   });
 
   it("an invalid cron expression is shown at its field and is not sent", async () => {

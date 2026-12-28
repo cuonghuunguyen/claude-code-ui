@@ -24,6 +24,8 @@ const MODE_NAMES: Record<PermissionMode, string> = {
   dontAsk: "Don't ask (deny unapproved)",
 };
 const UNSET = "project default";
+const OWN = "the session's own";
+const SESSION_ONLY_USER = "This task continues an existing session. Only the user can change what runs there.";
 
 type Args = {
   taskId?: string;
@@ -41,11 +43,11 @@ type Args = {
 };
 type Op = "create" | "update" | "pause" | "run" | "delete";
 /** A task as the card describes it. */
-type View = Pick<ScheduledTaskInput, "name" | "prompt" | "cwd" | "target" | "schedule" | "engine" | "model" | "effort" | "mode" | "checkCommand"> & { project: string; timeZone: string; enabled: boolean };
+type View = Pick<ScheduledTaskInput, "name" | "prompt" | "cwd" | "target" | "schedule" | "engine" | "model" | "effort" | "mode" | "checkCommand" | "endAt"> & { project: string; timeZone: string; enabled: boolean };
 type Plan = { before?: View; after: View; input?: ScheduledTaskInput; patch?: ScheduledTaskPatch; note?: string; /** The resolved mode: the card pins it. */ resolved?: PermissionMode };
 
 const daemonZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-const viewOf = (t: ScheduledTaskRow, project: string): View => ({ name: t.name, prompt: t.prompt, cwd: t.cwd, project, target: t.target, schedule: t.schedule, timeZone: t.timeZone, enabled: t.enabled, engine: t.engine, model: t.model, effort: t.effort, mode: t.mode, checkCommand: t.checkCommand });
+const viewOf = (t: ScheduledTaskRow, project: string): View => ({ name: t.name, prompt: t.prompt, cwd: t.cwd, project, target: t.target, schedule: t.schedule, timeZone: t.timeZone, enabled: t.enabled, engine: t.engine, model: t.model, effort: t.effort, mode: t.mode, checkCommand: t.checkCommand, endAt: t.endAt });
 
 export const scheduleTools: AssistantToolSet = (deps, access) => {
   const { projectsOf, scopeOf, startDir } = localProjects(deps, access);
@@ -87,7 +89,7 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
     if (off) throw new ToolError(off);
   };
   const checkSchedule = (v: View) => {
-    const error = scheduleError(v.schedule, v.timeZone, Date.now());
+    const error = scheduleError(v.schedule, v.timeZone, Date.now(), v.endAt);
     if (error) throw new ToolError(error);
   };
   const checkWorktree = (v: View) => {
@@ -130,6 +132,8 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
     }
     const { taskId: _, ...changes } = a;
     if (!Object.values(changes).some((v) => v !== undefined)) throw new ToolError("Give at least one field to change.");
+    // That session can have any mode: no text of the Assistant runs there.
+    if (task.target?.kind === "session" && (["prompt", "project", "newWorktree", "engine", "model", "effort", "mode"] as const).some((k) => a[k] !== undefined)) throw new ToolError(SESSION_ONLY_USER);
     const patch: ScheduledTaskPatch = {};
     const after: View = { ...before };
     const set = <K extends keyof ScheduledTaskPatch & keyof View>(k: K, v: View[K]) => {
@@ -139,7 +143,11 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
     for (const k of ["name", "prompt", "schedule", "timeZone", "effort", "model"] as const) if (a[k] !== undefined) set(k, a[k]);
     if (a.project !== undefined) {
       const dir = await startDir({ project: a.project });
-      set("cwd", dir.cwd);
+      // An unchanged folder stays out of the patch: the scheduler refuses a folder change of a task with a check command.
+      if (dir.cwd !== before.cwd) {
+        if (task.checkCommand !== undefined) throw new ToolError("This task has a check command. Only the user can move it to another project.");
+        set("cwd", dir.cwd);
+      }
       after.project = dir.project;
     }
     if (a.newWorktree !== undefined) set("target", { kind: a.newWorktree ? "worktree" : "main" });
@@ -191,16 +199,17 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
     return p;
   }
 
-  const modeWords = (v: View) => (v.mode ? MODE_NAMES[v.mode] : v.engine === "opencode" ? MODE_NAMES.config : "Project default");
-  const engineWords = (v: View) => [v.engine ? ENGINE_NAMES[v.engine] : "Project default", v.model && `model ${v.model}`, v.effort && `effort ${v.effort}`].filter(Boolean).join(", ");
+  const own = (v: View) => v.target.kind === "session";
+  const modeWords = (v: View) => (own(v) ? "The session's own" : v.mode ? MODE_NAMES[v.mode] : v.engine === "opencode" ? MODE_NAMES.config : "Project default");
+  const engineWords = (v: View) => own(v) ? "The session's own" : [v.engine ? ENGINE_NAMES[v.engine] : "Project default", v.model && `model ${v.model}`, v.effort && `effort ${v.effort}`].filter(Boolean).join(", ");
   const projectWords = (v: View) => `${v.project} (${v.cwd})`;
   const whenWords = (v: View) => `${scheduleWords(v.schedule)} (${v.timeZone})`;
-  const runInWords = (v: View) => (v.target.kind === "worktree" ? "New worktree" : "Project folder");
+  const runInWords = (v: View) => ({ session: "Existing session", worktree: "New worktree", main: "Project folder" })[v.target.kind];
   function nextWords(op: Op, v: View) {
     if (op === "run") return "Now";
     if (op === "delete" || !v.enabled) return "None";
     if (v.schedule.kind === "manual") return scheduleWords(v.schedule);
-    const [next] = nextRuns(v.schedule, v.timeZone, Date.now(), 1);
+    const [next] = nextRuns(v.schedule, v.timeZone, Date.now(), 1, v.endAt);
     return next === undefined ? "None" : timeWords(next, v.timeZone);
   }
 
@@ -218,6 +227,7 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
       { label: "Permission mode", value: `${changed(modeWords)}${note ? `. ${note.replace("the worker runs", "the task runs")}` : ""}` },
       { label: "Engine", value: changed(engineWords) },
       { label: "Run in", value: changed(runInWords) },
+      ...(after.endAt && after.schedule.kind === "cron" ? [{ label: "Ends", value: `${after.endAt.replace("T", " ")} (${after.timeZone})` }] : []),
       ...(after.checkCommand ? [{ label: "Check command", value: after.checkCommand }] : []),
       { label: before && before.prompt !== after.prompt ? "New prompt" : "Prompt", value: after.prompt },
     ];
@@ -285,11 +295,14 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
       timeZone: t.timeZone,
       nextRuns: t.nextRuns.map((n) => timeWords(n, t.timeZone)),
       state: t.active ? "running" : t.enabled ? "active" : "paused",
-      runIn: t.target.kind === "worktree" ? "new worktree" : "project",
-      engine: t.engine ?? UNSET,
-      model: t.model ?? UNSET,
-      effort: t.effort ?? UNSET,
-      mode: t.mode ?? UNSET,
+      runIn: { session: "existing session", worktree: "new worktree", main: "project" }[t.target.kind],
+      ...(t.target.kind === "session" && { targetSessionId: t.target.sessionId }),
+      engine: t.engine ?? (t.target.kind === "session" ? OWN : UNSET),
+      model: t.model ?? (t.target.kind === "session" ? OWN : UNSET),
+      effort: t.effort ?? (t.target.kind === "session" ? OWN : UNSET),
+      mode: t.mode ?? (t.target.kind === "session" ? OWN : UNSET),
+      ...(t.endAt && { endAt: t.endAt }),
+      ...(t.pauseReason && { pauseReason: t.pauseReason.message }),
       prompt: cut(t.prompt, max),
       ...(t.prompt.length > max && { promptCut: true }),
       ...(t.checkCommand && { checkCommand: t.checkCommand }),

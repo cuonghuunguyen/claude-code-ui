@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // The session pane (App.tsx SessionPane): header, timeline rows, Thinking row, Esc stops the running turn, a pending prompt before its echo.
 import { flushSync, mount, unmount } from "svelte";
-import { ASSISTANT_NOTICE, ASSISTANT_ORIGIN, type Part, type SessionListItem } from "@claude-ui/protocol";
+import { ASSISTANT_NOTICE, ASSISTANT_ORIGIN, scheduledNoteHead, type Part, type SessionListItem } from "@claude-ui/protocol";
 import { applyEvent, emptySession, type SessionView } from "@web/store.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SessionPane from "./session-pane.svelte";
@@ -118,6 +118,15 @@ describe("SessionPane", () => {
       vi.useRealTimers();
     }
   });
+  it("a scheduled prompt shows without its note, under the task's name", async () => {
+    const text = `check the build\n\n${scheduledNoteHead("Nightly")} This run started on a schedule and no user is present.`;
+    await show({ view: view([{ type: "user_text", id: "u1", text, images: [] }]) });
+    const bubble = q('[data-testid="user-message"]')!;
+    expect(bubble.textContent).toContain("check the build");
+    expect(bubble.textContent).not.toContain("claude-ui scheduled run");
+    expect(q('[data-testid="scheduled-origin"]')!.textContent).toContain("Scheduled task · Nightly");
+  });
+
   describe("Assistant origin", () => {
     const fromAssistantTurn: Part[] = [
       { type: "user_text", id: "u1", text: `${ASSISTANT_ORIGIN}run the tests`, images: [] },

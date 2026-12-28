@@ -14,6 +14,8 @@
   import FocusRow from "@/chrome/focus-page-focus-row.svelte";
   import ScheduledRow from "@/chrome/scheduled-row.svelte";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
+  import { LOCAL_SIDE } from "@claude-ui/protocol";
+  import { sideOfCwd } from "@web/project-settings.ts";
   import SessionList from "@/chrome/sidebar.svelte";
   import WorkspaceButton from "@/chrome/workspace-button.svelte";
   import { t, locale } from "@/lib/runes/i18n.svelte";
@@ -78,6 +80,7 @@
       onShowAll={() => app.workspaces.switchTo("all")}
       worktrees={app.conn.worktrees}
       origins={app.conn.origins}
+      isLocal={(cwd) => sideOfCwd(app.conn.cwdSides, cwd) === LOCAL_SIDE}
       {sideOrder}
       engines={app.conn.enginesOf().map((e) => e.engine)}
       state={(s) => app.actions.rowStateOf(s)}

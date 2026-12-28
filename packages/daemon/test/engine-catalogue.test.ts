@@ -50,6 +50,7 @@ function fake(ctx: CatalogueContext, o: { name: EngineName; id: RegExp; scope: "
     },
     restore: async (id) => (calls.push(`restore ${id}`), o.stored.includes(id) ? open(id) : undefined),
     locate: async (id) => (o.stored.includes(id) ? { cwd: root, transcript: true } : undefined),
+    stored: async (id) => (o.stored.includes(id) ? { cwd: root, archived: false } : undefined),
     title: async () => "fake title",
     rename: async (id, _cwd, title) => void calls.push(`rename ${id} ${title}`),
     archive: async (id) => void calls.push(`archive ${id}`),

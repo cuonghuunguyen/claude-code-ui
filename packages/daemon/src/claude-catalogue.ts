@@ -314,6 +314,10 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
       const cwd = live?.cwd ?? (info?.cwd && ctx.allowed(info.cwd));
       return cwd ? { cwd, transcript: !!info } : undefined;
     },
+    stored: async (id) => {
+      const i = await history.getSessionInfo(id);
+      return i?.cwd ? { cwd: i.cwd, archived: i.tag === ARCHIVED_TAG } : undefined;
+    },
     title,
     rename: async (id, cwd, name) => void (await history.renameSession(id, name, { dir: cwd })),
     archive: async (id, cwd, archived) => void (await history.tagSession(id, archived ? ARCHIVED_TAG : null, { dir: cwd })),

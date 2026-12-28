@@ -9,10 +9,10 @@ import type { AddressInfo } from "node:net";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import type { ScheduledRun, ScheduledTaskInput, ServerMessage } from "@claude-ui/protocol";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@claude-ui/protocol";
+import { scheduledPromptOf, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@claude-ui/protocol";
 import { createDaemon } from "../src/server.ts";
 import { createSettings } from "../src/settings.ts";
-import { calls, fakeQuery, inputs, limitQuery, limitState, permissionQuery, permissionResults } from "./fake-query.ts";
+import { calls, clearQuery, fakeQuery, inputs, limitQuery, limitState, permissionQuery, permissionResults } from "./fake-query.ts";
 import { FINISH_DELAY_MS } from "../src/push.ts";
 
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
@@ -77,6 +77,35 @@ function backgroundQuery(a: Parameters<typeof fakeQuery>[0]) {
   const controls = Object.entries(fakeQuery(a)).filter(([k]) => !["next", "return", "throw"].includes(k));
   return Object.assign(stream, Object.fromEntries(controls), { close });
 }
+/** A turn that ends with `text`. */
+const textQuery = (text: string) =>
+  ((a: Parameters<typeof fakeQuery>[0]) => {
+    const stream = (async function* () {
+      for await (const m of a.prompt) {
+        inputs.push(m);
+        const base = { uuid: randomUUID(), session_id: a.options!.sessionId ?? a.options!.resume };
+        yield { type: "system", subtype: "init", ...base };
+        yield { type: "assistant", ...base, parent_tool_use_id: null, message: { id: "m1", role: "assistant", content: [{ type: "text", text }], usage: { input_tokens: 1, output_tokens: 1 } } };
+        yield { type: "result", subtype: "success", ...base, is_error: false, duration_ms: 1, total_cost_usd: 0, result: "", usage: { input_tokens: 0, output_tokens: 0 }, permission_denials: [] };
+      }
+    })();
+    const controls = Object.entries(fakeQuery(a)).filter(([k]) => !["next", "return", "throw"].includes(k));
+    return Object.assign(stream, Object.fromEntries(controls));
+  }) as never;
+/** A turn that never ends. */
+function hanging(a: Parameters<typeof fakeQuery>[0]) {
+  let close = () => {};
+  const closed = new Promise<void>((r) => (close = r));
+  const stream = (async function* () {
+    for await (const _ of a.prompt) {
+      yield { type: "system", subtype: "init", uuid: randomUUID(), session_id: a.options!.resume ?? a.options!.sessionId };
+      await closed;
+      return;
+    }
+  })();
+  const controls = Object.entries(fakeQuery(a)).filter(([k]) => !["next", "return", "throw"].includes(k));
+  return Object.assign(stream, Object.fromEntries(controls), { close });
+}
 const promptsSent = () => inputs.map((m) => JSON.stringify(m.message.content));
 
 describe("scheduled tasks in the daemon", { timeout: 30_000 }, () => {
@@ -117,7 +146,7 @@ describe("scheduled tasks in the daemon", { timeout: 30_000 }, () => {
     expect(new Set([h.dir, ...runs.map((r) => r.cwd)]).size).toBe(3);
     expect((await h.client.request({ type: "schedule.delete", taskId: t.id })).type).toBe("reply");
     expect((await h.sessions()).map((s) => s.id)).toEqual(expect.arrayContaining(runs.map((r) => r.sessionId)));
-    expect((await h.client.request({ type: "schedule.list" })).result).toEqual({ tasks: [], features: ["checkCommand", "permissionTimeout"] });
+    expect((await h.client.request({ type: "schedule.list" })).result).toEqual({ tasks: [], features: ["checkCommand", "permissionTimeout", "sessionTarget", "endTime"] });
   });
 
   it("records a run that cannot start as failed and leaves no session or worktree", async () => {
@@ -189,21 +218,6 @@ describe("scheduled tasks in the daemon", { timeout: 30_000 }, () => {
     return { ...h, pushes, later: (ms: number) => (offset += ms) };
   }
   const settle = () => new Promise((r) => setTimeout(r, FINISH_DELAY_MS + 500));
-  /** A turn that ends with `text`. */
-  const textQuery = (text: string) =>
-    ((a: Parameters<typeof fakeQuery>[0]) => {
-      const stream = (async function* () {
-        for await (const _ of a.prompt) {
-          const base = { uuid: randomUUID(), session_id: a.options!.sessionId };
-          yield { type: "system", subtype: "init", ...base };
-          yield { type: "assistant", ...base, parent_tool_use_id: null, message: { id: "m1", role: "assistant", content: [{ type: "text", text }], usage: { input_tokens: 1, output_tokens: 1 } } };
-          yield { type: "result", subtype: "success", ...base, is_error: false, duration_ms: 1, total_cost_usd: 0, result: "", usage: { input_tokens: 0, output_tokens: 0 }, permission_denials: [] };
-        }
-      })();
-      const controls = Object.entries(fakeQuery(a)).filter(([k]) => !["next", "return", "throw"].includes(k));
-      return Object.assign(stream, Object.fromEntries(controls));
-    }) as never;
-
   it("denies an unanswered permission request after the timeout without ending the turn", async () => {
     const h = await watched({ query: permissionQuery as never });
     const t = await h.create({ permissionTimeoutMinutes: 1, mode: "default" });
@@ -324,5 +338,126 @@ describe("scheduled tasks in the daemon", { timeout: 30_000 }, () => {
     const [run] = await h.ended(t.id);
     expect(run).toMatchObject({ outcome: "finished" });
     expect(promptsSent().filter((p) => p.includes("continue"))).not.toEqual([]);
+  });
+});
+
+// GH-1452: the target of a task is a session of the user's.
+describe("a scheduled task in an existing session", { timeout: 30_000 }, () => {
+  const ID = "11111111-2222-4333-8444-555555555555";
+  /** A daemon with one stored session `ID`, as the store of the Engine has it. */
+  async function stored(extra: Partial<Parameters<typeof createDaemon>[0]> = {}) {
+    const store = { cwd: "", gone: false, deleted: [] as string[], tagged: [] as string[], renamed: [] as string[] };
+    const history = {
+      listSessions: async () => [],
+      getSessionInfo: async (id: string) => (id === ID && !store.gone ? { sessionId: ID, summary: "Mine", cwd: store.cwd, lastModified: 0 } : undefined),
+      getSessionMessages: async () => [],
+      listSubagents: async () => [],
+      deleteSession: async (id: string) => void (store.deleted.push(id), (store.gone = true)),
+      tagSession: async (id: string, tag: string | null) => void (tag && store.tagged.push(id)),
+      renameSession: async (id: string) => void store.renamed.push(id),
+    };
+    const h = await harness({ history: history as never, ...extra });
+    store.cwd = h.dir;
+    const make = (o: Partial<ScheduledTaskInput> = {}) => h.create({ target: { kind: "session", sessionId: ID }, ...o });
+    const run = async (taskId: string, n = 1, c = h.client) => {
+      expect((await c.request({ type: "schedule.run", taskId })).type).toBe("reply");
+      return (await h.ended(taskId, n, c))[0]!;
+    };
+    return { ...h, store, make, run };
+  }
+  /** The CLIs that resumed it since `from`; a probe persists nothing. */
+  const resumed = (from: number) => calls.slice(from).filter((o) => o.resume === ID && o.persistSession !== false);
+  const sentTo = (prompt: string) => inputs.map((m) => m.message.content).map((c) => (typeof c === "string" ? c : c.map((b: any) => b.text ?? "").join(""))).filter((t) => t.includes(prompt));
+
+  it("continues it with its own settings, twice, and marks the prompt", async () => {
+    // Not the fake's recorded turns: they report a permission mode of their own.
+    const h = await stored({ query: textQuery("done") });
+    const t = await h.make();
+    const before = calls.length;
+    // The user's own choice in the session.
+    expect((await h.client.request({ type: "session.setPermissionMode", sessionId: ID, mode: "plan" })).type).toBe("reply");
+    await h.run(t.id);
+    const last = await h.run(t.id, 2);
+    expect(last).toMatchObject({ outcome: "finished", sessionId: ID, cwd: h.dir });
+    expect(sentTo(t.prompt).map(scheduledPromptOf)).toEqual([{ text: t.prompt, task: "Nightly check" }, { text: t.prompt, task: "Nightly check" }]);
+    // The CLI that resumed it, once; the model is the session's own.
+    const started = resumed(before);
+    expect(started).toHaveLength(1);
+    expect(started[0]!.model).toBeUndefined();
+    expect((await h.sessions()).find((s) => s.id === ID)).toMatchObject({ permissionMode: "plan" });
+    expect(h.store.renamed).toEqual([]);
+    expect((await h.sessions()).find((s) => s.id === ID)?.scheduledTaskId).toBeUndefined();
+  });
+
+  it.each([
+    ["runs a turn", ((a: Parameters<typeof fakeQuery>[0]) => hanging(a)) as never],
+    ["waits for the user", permissionQuery as never],
+  ])("skips a due time while the session %s", async (_, query) => {
+    const h = await stored({ query });
+    expect((await h.client.request({ type: "session.prompt", sessionId: ID, text: "mine", images: [] })).type).toBe("reply");
+    const t = await h.make();
+    const run = await h.run(t.id);
+    expect(run).toMatchObject({ outcome: "skipped", reason: { code: "session_busy" } });
+    expect(sentTo(t.prompt)).toEqual([]);
+  });
+
+  it("skips a session that a terminal CLI drives", async () => {
+    const h = await stored();
+    mkdirSync(join(h.dir, ".claude", "sessions"), { recursive: true });
+    writeFileSync(join(h.dir, ".claude", "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: ID, entrypoint: "cli", status: "busy" }));
+    const t = await h.make();
+    expect(await h.run(t.id)).toMatchObject({ outcome: "skipped", reason: { code: "session_busy", message: "A terminal CLI turn is running in this session" } });
+    expect(sentTo(t.prompt)).toEqual([]);
+  });
+
+  it("goes on in it after a daemon restart", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sched-restart-"));
+    const first = await stored({ scheduler: { dir, everyMs: 0 }, settingsFile: join(dir, "sessions.json") });
+    const t = await first.make();
+    await first.run(t.id);
+    const second = await stored({ scheduler: { dir, everyMs: 0 }, settingsFile: join(dir, "sessions.json"), roots: [first.dir] });
+    second.store.cwd = first.dir;
+    const before = calls.length;
+    expect(await second.run(t.id, 2)).toMatchObject({ outcome: "finished", sessionId: ID });
+    expect(resumed(before)).toHaveLength(1);
+  });
+
+  it("pauses the task when the session is deleted, and refuses a resume", async () => {
+    const h = await stored();
+    const t = await h.make();
+    expect((await h.client.request({ type: "session.delete", sessionId: ID })).type).toBe("reply");
+    const row = async () => (await h.client.request({ type: "schedule.list" })).result.tasks[0];
+    await vi.waitFor(async () => expect(await row()).toMatchObject({ enabled: false, pauseReason: { code: "session_deleted" } }));
+    expect(await h.client.request({ type: "schedule.update", taskId: t.id, patch: { enabled: true } })).toMatchObject({ code: "unknown_session" });
+  });
+
+  it("does not archive it, and sends no push, for a run with nothing to report", async () => {
+    const pushes: unknown[] = [];
+    const h = await stored({ query: textQuery("NOTHING_TO_REPORT"), push: { send: async (p: unknown) => void pushes.push(p) } as never });
+    const t = await h.make();
+    expect(await h.run(t.id)).toMatchObject({ outcome: "nothing_to_report" });
+    // Over the 2 s grace of the archive.
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(h.store.tagged).toEqual([]);
+    expect(pushes).toEqual([]);
+  });
+
+  // Data loss: the failed start of a new session deletes it.
+  it("leaves it alone when the prompt is not taken", async () => {
+    const h = await stored({ query: (() => { throw new Error("no CLI"); }) as never });
+    const t = await h.make();
+    expect(await h.run(t.id)).toMatchObject({ outcome: "failed", reason: { code: "prompt_failed" }, sessionId: ID });
+    expect([h.store.deleted, h.store.tagged, h.store.renamed]).toEqual([[], [], []]);
+  });
+
+  it("moves the task to the session that /clear went on in", async () => {
+    const h = await stored({ query: clearQuery as never });
+    const t = await h.make();
+    expect((await h.client.request({ type: "session.prompt", sessionId: ID, text: "hi", images: [] })).type).toBe("reply");
+    await vi.waitFor(async () => expect((await h.client.request({ type: "session.prompt", sessionId: ID, text: "/clear", images: [] })).type).toBe("reply"));
+    await vi.waitFor(async () => {
+      const [row] = (await h.client.request({ type: "schedule.list" })).result.tasks;
+      expect(row).toMatchObject({ id: t.id, target: { kind: "session", sessionId: expect.not.stringMatching(ID) } });
+    });
   });
 });

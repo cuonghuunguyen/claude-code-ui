@@ -11,6 +11,7 @@
   import { Button } from "@/components/ui/button";
   import { Skeleton } from "@/components/ui/skeleton";
   import { t } from "@/lib/runes/i18n.svelte";
+  import type { ScheduledAsk } from "@/shell/app-types.ts";
   import { now as ticker } from "./focus-page.svelte.ts";
   import ScheduledDetail from "./scheduled-detail.svelte";
   import ScheduledForm, { type ScheduleRunOptions } from "./scheduled-form.svelte";
@@ -22,8 +23,11 @@
     rev: number;
     connected: boolean;
     request: (m: unknown) => Promise<unknown>;
-    /** A session asked for its task; `n` tells two asks apart. */
-    asked?: { id: string; n: number };
+    /** A session asked for its task, or for a new one in it; `n` tells two asks apart. */
+    asked?: ScheduledAsk;
+    /** The sessions of a project that a task can run in. */
+    sessions: (cwd: string) => { id: string; title: string }[];
+    sessionTitle: (id: string) => string | undefined;
     projects: string[];
     defaultProject: string | undefined;
     sessionState: (id: string) => SessionState | undefined;
@@ -34,7 +38,7 @@
     toast: (text: string) => void;
     run: ScheduleRunOptions;
   };
-  let { active, rev, connected, request, asked, projects, defaultProject, sessionState, onOpenSession, awake, onAwakeSettings, onOpenProject, toast, run }: Props = $props();
+  let { active, rev, connected, request, asked, sessions, sessionTitle, projects, defaultProject, sessionState, onOpenSession, awake, onAwakeSettings, onOpenProject, toast, run }: Props = $props();
 
   const clock = ticker(15_000);
   const now = $derived(clock.current);
@@ -49,7 +53,7 @@
   let fromAsk = $state(false);
   let history = $state.raw<{ id: string; runs: ScheduledRun[] }>();
   /** The open form: `task` absent for a new one. */
-  let editing = $state.raw<{ task?: ScheduledTaskRow; n: number; from: boolean }>();
+  let editing = $state.raw<{ task?: ScheduledTaskRow; n: number; from: boolean; session?: ScheduledAsk["session"] }>();
   let dirty = $state(false);
   let discard = $state.raw<() => void>();
   let deleting = $state.raw<ScheduledTaskRow>();
@@ -119,13 +123,13 @@
   }
   $effect(() => {
     const a = asked;
-    if (a) untrack(() => guard(() => void select(a.id, true)));
+    if (a) untrack(() => (a.session ? openForm(undefined, a.session) : guard(() => void select(a.id!, true))));
   });
 
   let forms = 0;
-  const openForm = (task?: ScheduledTaskRow) =>
+  const openForm = (task?: ScheduledTaskRow, session?: ScheduledAsk["session"]) =>
     guard(() => {
-      editing = { task, n: ++forms, from: shown };
+      editing = { task, session, n: ++forms, from: shown };
       dirty = false;
       shown = true;
     });
@@ -253,12 +257,13 @@
       {/if}
       {#if editing}
         {#key editing.n}
-          <ScheduledForm task={editing.task} current={tasks?.find((x) => x.id === editing?.task?.id)} {features} {projects} {defaultProject} {request} {run} {now} bind:dirty onSaved={saved} onCancel={() => guard(() => void cancel())} {onOpenProject} />
+          <ScheduledForm task={editing.task} session={editing.session} {sessions} current={tasks?.find((x) => x.id === editing?.task?.id)} {features} {projects} {defaultProject} {request} {run} {now} bind:dirty onSaved={saved} onCancel={() => guard(() => void cancel())} {onOpenProject} />
         {/key}
       {:else if gone}
         <p class="text-muted-foreground text-sm" data-testid="scheduled-gone">{t("schedule.gone")}</p>
       {:else if selected}
         <ScheduledDetail
+          {sessionTitle}
           row={selected}
           state={stateOf(selected)}
           {now}

@@ -7029,6 +7029,13 @@ it("the Scheduled page opens from the sidebar with its tab, follows the daemon's
     expect(tab()).toBeNull();
     el.querySelector<HTMLElement>('[data-testid="scheduled-row-sidebar"]')!.click(); await settle();
     expect(location.hash).toBe("#scheduled");
+    // "Schedule in this session" of the row menu opens the form with that session.
+    replies["schedule.list"] = { tasks: [], features: ["sessionTarget"] };
+    el.querySelector<HTMLElement>('[data-testid="session-item"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await settle();
+    document.querySelector<HTMLElement>('[data-testid="action-schedule-here"]')!.click(); await settle(); await settle();
+    expect(el.querySelector<HTMLInputElement>('[data-testid="schedule-target-session"]')!.checked).toBe(true);
+    expect(el.querySelector("#schedule-session")!.textContent).toContain(session.title);
   } finally {
     replies["session.list"] = before.list;
     replies["session.subscribe"] = before.subscribe;

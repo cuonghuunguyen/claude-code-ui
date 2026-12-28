@@ -5,6 +5,7 @@
   import { ASSISTANT_NOTICE, capabilitiesOf, continuedOf, quickCompactOf, type Discussion, type DiscussionPoint, type Part, type RewindMode, type RewindPreview, type SessionInfo, type Settings } from "@claude-ui/protocol";
   import { markFields, markOf, staleTurns, type ReplyFields } from "@web/back-marks.ts";
   import { carriedOf, discussionsOfPart, foldedTag, openDiscussion, pointTag, questionOf } from "@web/discussions.ts";
+  import { scheduledPromptOf } from "@claude-ui/protocol";
   import { fromAssistant } from "@web/assistant-requests.ts";
   import { splitUploads } from "@web/mentions.ts";
   import { stripPasted } from "@web/pasted-text.ts";
@@ -120,7 +121,8 @@
     {/if}
   {:else if item.part.type === "user_text"}
     {@const origin = fromAssistant(item.part.text)}
-    {@const p = origin === undefined ? item.part : { ...item.part, text: origin }}
+    {@const scheduled = scheduledPromptOf(item.part.text)}
+    {@const p = origin !== undefined ? { ...item.part, text: origin } : scheduled ? { ...item.part, text: scheduled.text } : item.part}
     {#snippet actions()}
       <CopyAction text={stripPasted(p.text)} />
       <QuoteAction text={splitUploads(stripPasted(p.text)).text} />
@@ -135,7 +137,7 @@
         </UnsupportedAction>
       {/if}
     {/snippet}
-    <UserMessage part={pointTag(p.text) ? { ...p, text: questionOf(p.text) } : p} {view} {index} {actions} fromAssistant={origin !== undefined}>
+    <UserMessage part={pointTag(p.text) ? { ...p, text: questionOf(p.text) } : p} {view} {index} {actions} fromAssistant={origin !== undefined} scheduledBy={scheduled ? (scheduled.task ?? "") : undefined}>
       <!-- Closed while a turn runs: the daemon rejects a rewind until the session is idle. -->
       {#if rewinding === p.id && !turnRunning}
         <RewindPanel cwd={session.cwd} preview={() => onRewindPreview(p.id)} rewind={(mode) => onRewindRun(p, mode)} onCancel={() => onRewinding(undefined)} />

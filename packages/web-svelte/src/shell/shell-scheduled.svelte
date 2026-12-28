@@ -4,6 +4,7 @@
   import { LOCAL_SIDE, type Engine } from "@claude-ui/protocol";
   import { projectEngines } from "@web/new-session.ts";
   import { overridesOf, sideOfCwd } from "@web/project-settings.ts";
+  import { displayTitle, projectOf } from "@web/sessions.ts";
   import { isAssistantCwd, SCHEDULED_TAB } from "@web/tabs.ts";
   import LazyDialog from "@/components/app/lazy-dialog.svelte";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
@@ -20,6 +21,18 @@
     loadModels: (engine: Engine, cwd: string) => app.conn.catalogue.load(app.conn.sourceOf(engine, cwd)),
     modes: (engine: Engine, model: string, cwd: string) => app.send.modesFor(engine, model, cwd),
     caps: (engine: Engine, cwd: string) => app.conn.sourceOf(engine, cwd).capabilities,
+  };
+  /** The sessions of a project that a task can run in, newest first. */
+  const sessions = (cwd: string) => {
+    const project = projectOf(cwd, app.conn.worktrees);
+    return app.conn.list
+      .filter((s) => s.transcript && !s.archived && !s.assistant && !s.coordinatorId && sideOfCwd(app.conn.cwdSides, s.cwd) === LOCAL_SIDE && projectOf(s.cwd, app.conn.worktrees) === project)
+      .sort((a, b) => b.lastActivity - a.lastActivity)
+      .map((s) => ({ id: s.id, title: displayTitle(s.title) }));
+  };
+  const sessionTitle = (id: string) => {
+    const s = app.conn.list.find((x) => x.id === id);
+    return s && displayTitle(s.title);
   };
   const sessionState = (id: string) => {
     const s = app.conn.list.find((x) => x.id === id);
@@ -59,6 +72,8 @@
     request,
     run,
     sessionState,
+    sessions,
+    sessionTitle,
     onOpenSession: (id: string) => app.ws.open(id),
     onAwakeSettings: () => app.cmds.openSettingsGroup("general"),
     onOpenProject: () => void (app.actions.openingProject = "open"),

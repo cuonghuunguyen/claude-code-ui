@@ -136,3 +136,27 @@ describe("task state", () => {
     expect(taskState(task(), false, NOW)).toBe("active");
   });
 });
+
+describe("an existing session and an end time", () => {
+  const all = ["sessionTarget", "endTime"] as const;
+  const session = { kind: "session", sessionId: "s1" } as const;
+
+  it("sends no engine or mode with a session target, and unsets them on a change to it", () => {
+    const form = valid({ target: "session", sessionId: "s1", model: "opus", mode: "plan" });
+    expect(inputOf(form, all)).toMatchObject({ target: session });
+    expect(Object.keys(inputOf(form, all))).not.toContain("model");
+    const before = task({ mode: "plan" });
+    expect(patchOf(before, { ...formOf(before), target: "session", sessionId: "s1" }, all, NOW)).toEqual({ target: session, model: null, mode: null });
+    expect(formErrors(valid({ target: "session" }), NOW).session).toBe("Choose a session");
+  });
+
+  it("is Done after its end, and a later end enables it again", () => {
+    const done = task({ enabled: false, endAt: "2026-03-01T00:00" });
+    expect(taskState(done, false, NOW)).toBe("done");
+    expect(patchOf(done, { ...formOf(done), endAt: "2026-04-01T00:00" }, all, NOW)).toEqual({ endAt: "2026-04-01T00:00", enabled: true });
+    expect(patchOf(done, { ...formOf(done), endAt: "" }, all, NOW)).toEqual({ endAt: null, enabled: true });
+    // Another field of it can be edited.
+    expect(formErrors(formOf(done), NOW, done)).toEqual({});
+    expect(formErrors(valid({ endAt: "2026-03-01T00:00" }), NOW).end).toBe("Choose an end time in the future");
+  });
+});

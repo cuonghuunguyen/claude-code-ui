@@ -144,6 +144,13 @@ export function createOpenCodeCatalogues(ctx: CatalogueContext, o: OpenCodeCatal
       // Recorded as version 2 under an OpenCode 1 binary: the session is not found there (opening it says why).
       return a === v1 && srv.major() === 1 && adapters.get(id) === 2 ? undefined : a.locate(id, live);
     },
+    stored: async (id) => {
+      const a = await forId(id);
+      const r = await a.stored(id);
+      // As in `restore`: a session of the other version is not deleted.
+      if (!r && a === v2 && adapters.get(id) === 1 && ctx.settings.get(id)) throw mismatch(1);
+      return r;
+    },
     title: (s) => pick().title(s),
     rename: async (id, cwd, title) => (await forId(id)).rename(id, cwd, title),
     archive: async (id, cwd, archived) => (await forId(id)).archive(id, cwd, archived),
