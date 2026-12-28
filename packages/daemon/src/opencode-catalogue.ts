@@ -41,7 +41,7 @@ const PROVIDERS_BROKEN_BUSY = "OpenCode's provider list is broken. It is reloade
 
 export type OpenCodeCatalogueOpts = {
   /** Test seam: `command` replaces the PATH lookup of `opencode` (argv prefix), `env` is added to the OpenCode child's environment. */
-  server?: { command?: string[]; env?: () => NodeJS.ProcessEnv; startTimeoutMs?: number; /** The server to use instead of a new one (opencode-catalogues.ts shares one between both adapters). */ instance?: OpenCodeServer; /** How long `session.list` waits for OpenCode (default 3 s). */ listWaitMs?: number; /** How long the MCP servers dialog waits for OpenCode before it shows the servers as pending (default 3 s). */ mcpWaitMs?: number };
+  server?: { command?: string[]; env?: () => NodeJS.ProcessEnv; startTimeoutMs?: number; /** The server to use instead of a new one (opencode-catalogues.ts shares one between both adapters). */ instance?: OpenCodeServer; /** How long `session.list` waits for OpenCode (default 3 s). */ listWaitMs?: number; /** How long the MCP servers dialog waits for OpenCode before it shows the servers as pending (default 3 s). */ mcpWaitMs?: number; /** Test seam of the MCP sign-in: whether OpenCode can listen on a port. */ portUsable?: (port: number) => Promise<boolean> };
   /** How OpenCode reaches the daemon's MCP route (the route itself stays in server.ts). */
   mcp: OpenCodeMcpRoute;
   /** Run in background for the model's Bash calls (opencode-shells.ts); without it that feature is off (tests, standalone). */
@@ -452,7 +452,7 @@ export function createOpenCodeCatalogue(ctx: CatalogueContext, o: OpenCodeCatalo
   return {
     engine: openCodeEngine,
     config: {
-      mcp: createOpenCodeMcpConfig({ server: openCode, repair: (cwd) => openCodeEngine.repairFolder(cwd), reload: (cwd) => reloads.request(cwd, ["mcp"]), reloadGlobal: (cwd) => globalReloads.request(cwd, ["mcp"]), signingIn: mcpAuth, hidden: (name) => openCodeEngine.attached.has(name), waitMs: o.server?.mcpWaitMs }),
+      mcp: createOpenCodeMcpConfig({ server: openCode, repair: (cwd) => openCodeEngine.repairFolder(cwd), reload: (cwd) => reloads.request(cwd, ["mcp"]), reloadGlobal: (cwd) => globalReloads.request(cwd, ["mcp"]), signingIn: mcpAuth, hidden: (name) => openCodeEngine.attached.has(name), waitMs: o.server?.mcpWaitMs, portUsable: o.server?.portUsable }),
       skills: createOpenCodeSkillsConfig({ server: openCode, repair: (cwd) => openCodeEngine.repairFolder(cwd), reload: (cwd) => reloads.request(cwd, ["skills"]), waitMs: o.server?.mcpWaitMs }),
       plugins: createOpenCodePluginsConfig({ server: openCode, repair: (cwd) => openCodeEngine.repairFolder(cwd), reload: (cwd) => reloads.request(cwd, ["plugins"]), reloadGlobal: (cwd) => globalReloads.request(cwd, ["plugins"]), waitMs: o.server?.mcpWaitMs }),
     },

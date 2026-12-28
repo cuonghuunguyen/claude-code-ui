@@ -3,6 +3,7 @@
 import type { McpAddConfig, McpAuthResult, McpListResult, McpServerInfo } from "@claude-ui/protocol";
 import { EngineError, type EngineConfig } from "./engine-catalogue.ts";
 import { ConfigFileError, displayPath, docsOf, editFiles, editProjectFile, globalFiles, globalWriteTarget, keysOf, projectKeys } from "./opencode-config-file.ts";
+import { loopbackPortUsable } from "./mcp-callback.ts";
 import { brokenState } from "./opencode-engine.ts";
 import type { OpenCodeServer } from "./opencode-server.ts";
 
@@ -12,6 +13,10 @@ export const MCP_WAIT_MS = 3000;
 const AUTH_WAIT_MS = 1500;
 /** How long a sign-in that waits for the pasted redirect holds a restart of OpenCode. */
 const SIGN_IN_HOLD_MS = 5 * 60_000;
+/** The longest the sign-in with claude-ui's redirect address may take to start. */
+const REDIRECT_MS = 20_000;
+/** The longest the code exchange is waited for (OpenCode connects and lists the tools before it answers); under the 60 s a Hub waits for a Side. */
+const CALLBACK_MS = 45_000;
 export const NAME = /^[a-zA-Z0-9_-]+$/;
 
 type McpConfig = { type?: string; command?: string[]; url?: string; enabled?: boolean };
@@ -52,13 +57,17 @@ export const pairs = (lines: string[], sep: string) =>
     }),
   );
 
-export function createOpenCodeMcpConfig(o: { server: OpenCodeServer; repair(cwd: string): Promise<boolean>; /** As the skills config's `reload`. */ reload?(cwd: string): Promise<boolean>; /** A change of the user's global config: true = OpenCode's server read it now, false = waits for idle (opencode-catalogue.ts `globalReloads`). */ reloadGlobal?(cwd: string): Promise<boolean>; /** MCP sign-ins in flight: a restart of OpenCode waits for them. */ signingIn?: Set<string>; hidden(name: string): boolean; waitMs?: number }): EngineConfig["mcp"] {
+export function createOpenCodeMcpConfig(o: { server: OpenCodeServer; repair(cwd: string): Promise<boolean>; /** As the skills config's `reload`. */ reload?(cwd: string): Promise<boolean>; /** A change of the user's global config: true = OpenCode's server read it now, false = waits for idle (opencode-catalogue.ts `globalReloads`). */ reloadGlobal?(cwd: string): Promise<boolean>; /** MCP sign-ins in flight: a restart of OpenCode waits for them. */ signingIn?: Set<string>; hidden(name: string): boolean; waitMs?: number; /** Test seam: whether OpenCode can listen on this port. */ portUsable?: (port: number) => Promise<boolean> }): EngineConfig["mcp"] {
   const { server } = o;
   const waitMs = o.waitMs ?? MCP_WAIT_MS;
   /** `GET /mcp` of a folder in flight: concurrent reads share it (the request is never aborted, so they would pile up on a slow OpenCode). */
   const reads = new Map<string, Promise<Status>>();
   /** Servers removed from the file while a session of the folder was busy (no dispose yet): hidden until OpenCode stops listing them. */
   const removed = new Map<string, Set<string>>();
+
+  const portUsable = o.portUsable ?? loopbackPortUsable;
+  /** The configuration of a server whose redirect address is claude-ui's for one sign-in (runtime only, by `<folder>\0<name>`). */
+  const overrides = new Map<string, { original: object; timer: NodeJS.Timeout }>();
 
   const read = (cwd: string): Promise<Status> => {
     const hit = reads.get(cwd);
@@ -86,6 +95,40 @@ export function createOpenCodeMcpConfig(o: { server: OpenCodeServer; repair(cwd:
   const mcpPath = (name: string, rest: string) => {
     if (!NAME.test(name)) throw fail("invalid_input", `Not a server name: ${name}`);
     return `/mcp/${encodeURIComponent(name)}${rest}`;
+  };
+
+  function forget(key: string) {
+    clearTimeout(overrides.get(key)?.timer);
+    overrides.delete(key);
+  }
+  /** Gives the server its own configuration again. */
+  async function restore(key: string) {
+    const held = overrides.get(key);
+    if (!held) return;
+    forget(key);
+    const [cwd, name] = key.split("\0") as [string, string];
+    await raced(call(cwd, "/mcp", "POST", { name, config: held.original })).catch(() => {});
+  }
+  /**
+   * Starts the sign-in with claude-ui's redirect address. Undefined: it cannot (its own redirect address or client ID, or OpenCode could not listen on the port of
+   * the address: it always listens there itself, and a sign-in that cannot bind hangs the folder).
+   */
+  async function redirected(cwd: string, name: string, redirectUri: string): Promise<{ authorizationUrl?: string } | undefined> {
+    const entry = (await server.request<{ mcp?: Record<string, McpConfig & { oauth?: false | { clientId?: string; redirectUri?: string } }> }>("/config", { directory: cwd, timeoutMs: 0 })).mcp?.[name];
+    if (!entry || entry.type !== "remote" || entry.oauth === false || entry.oauth?.clientId || entry.oauth?.redirectUri) return undefined;
+    const url = new URL(redirectUri);
+    if (!(await portUsable(Number(url.port) || (url.protocol === "https:" ? 443 : 80)))) return undefined;
+    const key = `${cwd}\0${name}`;
+    const timer = setTimeout(() => void restore(key), SIGN_IN_HOLD_MS);
+    timer.unref();
+    overrides.set(key, { original: entry, timer });
+    await call(cwd, "/mcp", "POST", { name, config: { ...entry, oauth: { ...entry.oauth, redirectUri } } });
+    return (await call(cwd, mcpPath(name, "/auth"))) as { authorizationUrl?: string };
+  }
+  /** OpenCode keeps a started flow in memory until the redirect arrives (or this long): a restart would lose it. */
+  const holdRestart = (key: string) => {
+    o.signingIn?.add(key);
+    setTimeout(() => o.signingIn?.delete(key), SIGN_IN_HOLD_MS).unref();
   };
 
   async function list(cwd: string): Promise<McpListResult> {
@@ -154,6 +197,8 @@ export function createOpenCodeMcpConfig(o: { server: OpenCodeServer; repair(cwd:
         case "mcp.list":
           return await list(cwd);
         case "mcp.toggle": {
+          // A switched or removed server must not come back with the old configuration.
+          forget(`${cwd}\0${msg.name}`);
           // Saved first (it survives a reload of the folder), then applied at once. A user-scope server gets a project override that holds only `enabled`.
           const path = mcpPath(msg.name, msg.enabled ? "/connect" : "/disconnect");
           editProjectFile(cwd, ["mcp", msg.name, "enabled"], msg.enabled);
@@ -169,6 +214,7 @@ export function createOpenCodeMcpConfig(o: { server: OpenCodeServer; repair(cwd:
           await add(cwd, msg.name, msg.config, msg.scope);
           return await list(cwd);
         case "mcp.remove": {
+          forget(`${cwd}\0${msg.name}`);
           if (msg.scope === "user") {
             if (!globalNames(true).has(msg.name)) throw fail("invalid_input", `${msg.name} is not defined in ${displayPath(globalWriteTarget())}.`);
             editFiles(globalFiles(), globalWriteTarget(), ["mcp", msg.name], undefined);
@@ -184,10 +230,24 @@ export function createOpenCodeMcpConfig(o: { server: OpenCodeServer; repair(cwd:
           return await after(cwd, await (o.reload ?? o.repair)(cwd));
         }
         case "mcp.authenticate": {
-          if (ctx.local) {
+          const key = `${cwd}\0${msg.name}`;
+          await restore(key);
+          if (msg.redirectUri) {
+            const started = await raced(redirected(cwd, msg.name, msg.redirectUri), REDIRECT_MS).catch(() => undefined);
+            if (started === "late") {
+              void restore(key);
+              throw fail("opencode_loading", "OpenCode is still loading this folder. Try again in a moment.");
+            }
+            if (started?.value) {
+              holdRestart(key);
+              const url = started.value.authorizationUrl;
+              return { requiresUserAction: true, ...(url && { authUrl: url }) } satisfies McpAuthResult;
+            }
+            await restore(key);
+          }
+          if (ctx.local && !msg.manual) {
             // A browser on this machine: OpenCode opens the sign-in tab itself and its redirect completes the flow (the dialog polls).
             const flow = call(cwd, mcpPath(msg.name, "/auth/authenticate"));
-            const key = `${cwd}\0${msg.name}`;
             o.signingIn?.add(key);
             void flow.then(() => undefined, () => undefined).then(() => o.signingIn?.delete(key));
             const done = await raced(flow, AUTH_WAIT_MS);
@@ -195,27 +255,46 @@ export function createOpenCodeMcpConfig(o: { server: OpenCodeServer; repair(cwd:
           }
           // Another machine: the redirect cannot reach OpenCode's port, so the dialog opens the page and the user pastes the redirect URL.
           const done = await raced(call(cwd, mcpPath(msg.name, "/auth")));
-          // OpenCode keeps the flow in memory until the pasted redirect arrives (or this long): a restart would lose it.
           if (done === "late") throw fail("opencode_loading", "OpenCode is still loading this folder. Try again in a moment.");
-          const key = `${cwd}\0${msg.name}`;
-          o.signingIn?.add(key);
-          setTimeout(() => o.signingIn?.delete(key), SIGN_IN_HOLD_MS).unref();
+          holdRestart(key);
           const r = done.value as { authorizationUrl?: string };
           return { requiresUserAction: true, ...(r.authorizationUrl && { authUrl: r.authorizationUrl }) } satisfies McpAuthResult;
         }
         case "mcp.oauthCallback": {
-          let code: string | null = null;
+          const key = `${cwd}\0${msg.name}`;
+          let query: URLSearchParams | undefined;
           try {
-            code = new URL(msg.callbackUrl).searchParams.get("code");
+            query = new URL(msg.callbackUrl).searchParams;
           } catch {
             // Not a URL.
           }
-          if (!code) throw fail("invalid_input", "The pasted address has no code. Paste the address of the page that opened after you signed in.");
-          const sent = await raced(call(cwd, mcpPath(msg.name, "/auth/callback"), "POST", { code })).finally(() => o.signingIn?.delete(`${cwd}\0${msg.name}`));
-          if (sent === "late") throw fail("opencode_loading", "OpenCode is still loading this folder. Try again in a moment.");
-          return {};
+          const code = query?.get("code");
+          if (!code) {
+            const error = query?.get("error");
+            if (!error) throw fail("invalid_input", "The pasted address has no code. Paste the address of the page that opened after you signed in.");
+            o.signingIn?.delete(key);
+            await restore(key);
+            throw fail("login_failed", /^[a-z_]{1,64}$/.test(error) ? `The sign-in failed: ${error}` : "The sign-in failed.");
+          }
+          const exchange = call(cwd, mcpPath(msg.name, "/auth/callback"), "POST", { code });
+          let late = false;
+          try {
+            const sent = await raced(exchange, CALLBACK_MS);
+            late = sent === "late";
+            if (sent === "late") throw fail("opencode_loading", "OpenCode is still loading this folder. Try again in a moment.");
+            // HTTP 200 also for a code it does not accept: the status says it.
+            const r = sent.value as { status?: string; error?: string } | null;
+            if (r?.status === "needs_auth" || r?.status === "failed" || r?.status === "needs_client_registration") throw fail("login_failed", r.error ? `The sign-in failed: ${r.error}` : "The sign-in failed.");
+            return {};
+          } finally {
+            const end = () => (o.signingIn?.delete(key), restore(key));
+            // A POST /mcp during the exchange starts another connection and loses the flow: only after it ended.
+            if (late) void exchange.then(end, end);
+            else await end();
+          }
         }
         case "mcp.clearAuth": {
+          await restore(`${cwd}\0${msg.name}`);
           o.signingIn?.delete(`${cwd}\0${msg.name}`);
           await raced(call(cwd, mcpPath(msg.name, "/auth"), "DELETE"));
           return await after(cwd, await (o.reload ?? o.repair)(cwd));

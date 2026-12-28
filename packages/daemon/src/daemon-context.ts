@@ -27,6 +27,7 @@ import type { createUploads } from "./uploads.ts";
 import type { FirstSend } from "./first-send.ts";
 import type { createTerminals } from "./terminals.ts";
 import type { createConfig } from "./config.ts";
+import type { createMcpCallbacks } from "./mcp-callback.ts";
 import type { createPlugins } from "./plugins.ts";
 import type { createListVersions } from "./list-versions.ts";
 import type { createPromptQueue } from "./prompt-queue.ts";
@@ -93,6 +94,8 @@ export type DaemonContext = {
   /** Draft and `once` keys of a first send, for an idempotent retry (first-send.ts). */
   firstSend: FirstSend;
   terminals: ReturnType<typeof createTerminals>;
+  /** The waiting MCP sign-ins whose page returns to this daemon. */
+  mcpCallbacks: ReturnType<typeof createMcpCallbacks>;
   config: ReturnType<typeof createConfig>;
   plugins: ReturnType<typeof createPlugins>;
   /** Slash commands per cwd; cleared when the configuration changes. */

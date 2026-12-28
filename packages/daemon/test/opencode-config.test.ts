@@ -4,6 +4,7 @@
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { get } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
@@ -42,7 +43,7 @@ const FILE = `{
 }
 `;
 
-async function boot(o: { config?: object; file?: string; fileName?: string; env?: Record<string, string>; mcpWaitMs?: number; orchestration?: boolean; /** The fake OpenCode 2 binary. */ v2?: boolean; /** More of the fake's data file (OpenCode 2: `skills`). */ data?: object; /** The user's global config file (`<root>/xdg/opencode/<globalName>`, written before OpenCode starts). */ global?: string; globalName?: string; /** The Claude CLI of the daemon (default: the real binary). */ cli?: CliRunner } = {}) {
+async function boot(o: { config?: object; file?: string; fileName?: string; env?: Record<string, string>; mcpWaitMs?: number; orchestration?: boolean; /** The fake OpenCode 2 binary. */ v2?: boolean; /** More of the fake's data file (OpenCode 2: `skills`). */ data?: object; /** The user's global config file (`<root>/xdg/opencode/<globalName>`, written before OpenCode starts). */ global?: string; globalName?: string; /** The Claude CLI of the daemon (default: the real binary). */ cli?: CliRunner; /** The browser is on another machine and uses `https://box.example.com`. */ remote?: boolean; /** Whether OpenCode 1 can listen on the port of a redirect address. */ portUsable?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "occ-")));
   const project = join(root, "project");
   mkdirSync(project, { recursive: true });
@@ -79,13 +80,14 @@ async function boot(o: { config?: object; file?: string; fileName?: string; env?
     claudeDir: join(root, "claude"),
     projectsDir: join(root, "claude", "projects"),
     uploadSweepMs: 0,
+    ...(o.remote && { hostnames: ["box.example.com"] }),
     modelListWaitMs: 0,
     ...(o.cli && { cli: o.cli }),
-    opencode: { command: [process.execPath, o.v2 ? BIN2 : BIN], env: () => env, listWaitMs: 500, ...(o.mcpWaitMs !== undefined && { mcpWaitMs: o.mcpWaitMs }) },
+    opencode: { command: [process.execPath, o.v2 ? BIN2 : BIN], env: () => env, listWaitMs: 500, ...(o.mcpWaitMs !== undefined && { mcpWaitMs: o.mcpWaitMs }), ...(o.portUsable !== undefined && { portUsable: async () => o.portUsable! }) },
   });
   await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
   const port = (http.address() as AddressInfo).port;
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { origin: `http://127.0.0.1:${port}` });
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], o.remote ? { origin: "https://box.example.com", headers: { host: "box.example.com" } } : { origin: `http://127.0.0.1:${port}` });
   const inbox: ServerMessage[] = [];
   ws.on("message", (d) => inbox.push(JSON.parse(String(d))));
   await new Promise((r) => ws.once("open", r));
@@ -115,7 +117,16 @@ async function boot(o: { config?: object; file?: string; fileName?: string; env?
   const serverPort = () => log().find((l) => l.type === "start")!.port as number;
   const names = (r: { servers: { name: string }[] }) => r.servers.map((s) => s.name).sort();
   const starts = () => log().filter((l) => l.type === "start").length;
-  return { root, project, ok, request, starts, global: (f = "opencode.jsonc") => readFileSync(join(root, "xdg", "opencode", f), "utf8"), requests, inbox, log, mcp, plugins, port: serverPort, names, file: (f = "opencode.jsonc") => readFileSync(join(project, f), "utf8") };
+  /** The sign-in page sends the browser to claude-ui's callback page. */
+  const comeBack = (query: string) =>
+    new Promise<string>((resolve) =>
+      get(`http://127.0.0.1:${port}/mcp/callback?${query}`, { headers: { host: "box.example.com" } }, (res) => {
+        let body = "";
+        res.on("data", (d) => (body += d));
+        res.on("end", () => resolve(body));
+      }),
+    );
+  return { comeBack, root, project, ok, request, starts, global: (f = "opencode.jsonc") => readFileSync(join(root, "xdg", "opencode", f), "utf8"), requests, inbox, log, mcp, plugins, port: serverPort, names, file: (f = "opencode.jsonc") => readFileSync(join(project, f), "utf8") };
 }
 
 describe("OpenCode MCP servers dialog", { timeout: TEST_MS }, () => {
@@ -254,6 +265,40 @@ describe("OpenCode MCP servers dialog", { timeout: TEST_MS }, () => {
     expect(bad.type).toBe("error");
   });
 
+  const OAUTHY = { type: "remote", url: "http://127.0.0.1:1/oauth" };
+
+  it("signs in through claude-ui's page and puts the server's configuration back", async () => {
+    const d = await boot({ file: FILE, remote: true, portUsable: true });
+    const auth = await d.mcp({ type: "mcp.authenticate", name: "oauthy" });
+    expect(await d.comeBack("code=abc&state=fake")).toContain("Signed in");
+    expect(await d.ok({ type: "mcp.authResult", id: auth.callback })).toEqual({ state: "done" });
+    const posts = d.requests("POST", "/mcp").filter((r) => r.body.name === "oauthy").map((r) => r.body.config);
+    expect(posts).toEqual([{ ...OAUTHY, oauth: { redirectUri: "https://box.example.com/mcp/callback" } }, OAUTHY]);
+    expect(d.requests("POST", "/mcp/oauthy/auth/callback")[0]!.body).toEqual({ code: "abc" });
+    expect(d.file()).toBe(FILE);
+  });
+
+  it("waits for a slow code exchange and restores the configuration after it", { tags: ["regression"] }, async () => {
+    const d = await boot({ file: FILE, remote: true, portUsable: true, mcpWaitMs: 100, env: { FAKE_OPENCODE_CALLBACK_MS: "600" } });
+    await d.mcp({ type: "mcp.authenticate", name: "oauthy" });
+    expect(await d.comeBack("code=abc&state=fake")).toContain("Signed in");
+    const order = d.log().filter((l) => l.type === "request" && l.method === "POST" && (l.path === "/mcp/oauthy/auth/callback" || (l.path === "/mcp" && l.body.name === "oauthy"))).map((l) => l.path);
+    expect(order).toEqual(["/mcp", "/mcp/oauthy/auth/callback", "/mcp"]);
+  });
+
+  it("keeps the pasted address when OpenCode cannot listen on the port", async () => {
+    const d = await boot({ file: FILE, remote: true, portUsable: false });
+    const auth = await d.mcp({ type: "mcp.authenticate", name: "oauthy" });
+    expect(auth).toEqual({ requiresUserAction: true, authUrl: "http://127.0.0.1:1/oauth/authorize?state=fake" });
+    expect(d.requests("POST", "/mcp")).toHaveLength(0);
+  });
+
+  it("reports a sign-in OpenCode does not accept as an error", async () => {
+    const d = await boot({ file: FILE, env: { FAKE_OPENCODE_AUTH_STATUS: "needs_auth" } });
+    const r = await d.request({ type: "mcp.oauthCallback", cwd: d.project, engine: "opencode", name: "oauthy", callbackUrl: "http://127.0.0.1:19876/mcp/oauth/callback?code=bad&state=fake" });
+    expect(r).toMatchObject({ type: "error", code: "login_failed" });
+  });
+
   it("mcp.authenticate uses /authenticate for a browser on the daemon machine", async () => {
     const d = await boot({ file: FILE, env: { FAKE_OPENCODE_AUTH_MS: "1500" } });
     const r = await d.mcp({ type: "mcp.authenticate", name: "oauthy" });
@@ -309,8 +354,8 @@ const USER_FILE = `{ "mcp": { "globalsrv": { "type": "remote", "url": "http://12
 const jsonOf = (text: string) => JSON.parse(text.replace(/^\s*\/\/.*$/gm, ""));
 
 describe("OpenCode 2 MCP servers dialog", { timeout: TEST_MS }, () => {
-  const bootV2 = async (file: string, fileName = "opencode.json") => {
-    const d = await boot({ v2: true, file, fileName });
+  const bootV2 = async (file: string, fileName = "opencode.json", remote = false) => {
+    const d = await boot({ v2: true, file, fileName, remote });
     mkdirSync(join(d.root, "xdg", "opencode"), { recursive: true });
     writeFileSync(join(d.root, "xdg", "opencode", "opencode.json"), USER_FILE);
     return d;
@@ -421,6 +466,39 @@ describe("OpenCode 2 MCP servers dialog", { timeout: TEST_MS }, () => {
     expect(out.servers.find((s: any) => s.name === "remote").status).toBe("needs-auth");
     expect(d.requests("DELETE", /^\/api\/credential\//)).toHaveLength(1);
     expect(await d.request({ type: "mcp.authenticate", cwd: d.project, engine: "opencode", name: "echo" })).toMatchObject({ type: "error", code: "unsupported" });
+  });
+
+  const SIGN_IN = `{ "mcp": { "servers": { "remote": { "type": "remote", "url": "http://127.0.0.1:1/oauth" } } } }`;
+  const PAGE = "https://box.example.com/mcp/callback";
+  const complete = /^\/api\/integration\/mcp-remote\/connect\/oauth\/[^/]+\/complete$/;
+
+  it("the whole pasted address goes to OpenCode 2", { tags: ["regression"] }, async () => {
+    const d = await bootV2(SIGN_IN);
+    await d.mcp({ type: "mcp.list" });
+    await d.mcp({ type: "mcp.authenticate", name: "remote" });
+    const pasted = "http://127.0.0.1:19877/mcp/oauth/callback?code=good&state=fake";
+    await d.mcp({ type: "mcp.oauthCallback", name: "remote", callbackUrl: pasted });
+    expect(d.requests("POST", complete)[0]!.body).toEqual({ code: pasted });
+  });
+
+  it("signs in through claude-ui's page and puts the server's configuration back", async () => {
+    const d = await bootV2(SIGN_IN, "opencode.json", true);
+    await d.mcp({ type: "mcp.list" });
+    const auth = await d.mcp({ type: "mcp.authenticate", name: "remote" });
+    expect(new URL(auth.authUrl).searchParams.get("redirect_uri")).toBe(PAGE);
+    expect(await d.comeBack("code=good&state=fake")).toContain("Signed in");
+    expect(await d.ok({ type: "mcp.authResult", id: auth.callback })).toEqual({ state: "done" });
+    const puts = d.requests("PUT", "/api/experimental/mcp/remote").map((r) => r.body.config.oauth);
+    expect(puts).toEqual([{ redirect_uri: PAGE, callback_port: expect.any(Number) }, undefined]);
+    expect(d.file("opencode.json")).toBe(SIGN_IN);
+  });
+
+  it("shows why a sign-in attempt failed", async () => {
+    const d = await bootV2(SIGN_IN);
+    await d.mcp({ type: "mcp.list" });
+    await d.mcp({ type: "mcp.authenticate", name: "remote" });
+    const r = await d.request({ type: "mcp.oauthCallback", cwd: d.project, engine: "opencode", name: "remote", callbackUrl: "http://127.0.0.1:19877/mcp/oauth/callback?error=access_denied&state=fake" });
+    expect(r).toMatchObject({ type: "error", code: "login_failed", message: "access_denied" });
   });
 
   it("mcp.reconnect disconnects and connects the server again", async () => {

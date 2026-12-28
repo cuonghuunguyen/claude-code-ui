@@ -8,9 +8,9 @@
   import { focusOnMount } from "@/lib/focus-on-mount";
   // "MCP servers" dialog (/mcp), behaves like the Claude Code VS Code extension's: list by config scope, detail with the actions the
   // status allows, OAuth with paste-back, tools, add form, remove. Logic and texts in mcp.ts.
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import SearchIcon from "@lucide/svelte/icons/search";
-  import type { ConfigCapabilities, ConfigScope, Engine, McpAddConfig, McpAuthResult, McpListResult, McpServerInfo } from "@claude-ui/protocol";
+  import type { ConfigCapabilities, ConfigScope, Engine, McpAddConfig, McpAuthResult, McpAuthState, McpListResult, McpServerInfo } from "@claude-ui/protocol";
   import type { Request } from "@web/client.ts";
   import { isImeKey } from "@web/ime.ts";
   import { cn } from "@web/lib/utils";
@@ -78,11 +78,14 @@
   let waiting = $state<string>();
   let authUrl = $state<string>();
   let opened = $state(false);
+  /** Set: the sign-in page returns to claude-ui, which is asked how it ended; nothing to paste. */
+  let flow = $state<string>();
   let callbackUrl = $state("");
   let adding = $state(false);
   let formBusy = $state(false);
   let filter = $state("");
 
+  const endWait = () => ((waiting = undefined), (flow = undefined));
   const saves = createSwitchSaves<boolean, McpListResult | undefined>();
   /** A save of another project or Engine never marks a row here. */
   const keyOf = (name: string) => `${engine ?? ""}\0${cwd}\0${name}`;
@@ -91,6 +94,20 @@
   // A slower older answer must not replace a newer one.
   let sent = 0;
   let shown = 0;
+  async function checkFlow() {
+    const id = flow;
+    if (!id) return;
+    // A failed request: the next poll asks again.
+    const r = await request<McpAuthState>({ type: "mcp.authResult", id }).catch(() => undefined);
+    if (!r || flow !== id || r.state === "waiting") return;
+    endWait();
+    if (r.state === "done") {
+      success = resultText.authenticate();
+      void load();
+    } else if (r.state === "denied") error = t("session.mcpDialog.signInDenied");
+    else if (r.state === "expired") error = t("session.mcpDialog.signInExpired");
+    else error = r.error ? `${actionError("authenticate")}: ${r.error}` : actionError("authenticate");
+  }
   async function load() {
     const n = ++sent;
     try {
@@ -101,7 +118,10 @@
       servers = r.servers;
       for (const s of r.servers) saves.seen(keyOf(s.name), s.status !== "disabled");
       const w = r.servers.find((s) => s.name === waiting);
-      if (w?.status === "connected") waiting = undefined;
+      if (w?.status === "connected") {
+        if (flow) success = resultText.authenticate();
+        endWait();
+      }
     } catch (e) {
       if (n < shown) return;
       shown = n;
@@ -124,7 +144,7 @@
       error = undefined;
       success = undefined;
       showTools = false;
-      waiting = undefined;
+      endWait();
       adding = false;
       filter = "";
       saves.clearNotes();
@@ -149,12 +169,12 @@
   const poll = $derived(open && (waiting ? AUTH_POLL_MS : pending && PENDING_POLL_MS));
   $effect(() => {
     if (!poll) return;
-    const timer = setInterval(load, poll);
+    const timer = setInterval(() => (void load(), void checkFlow()), poll);
     return () => clearInterval(timer);
   });
   // The shown server left the list (removed elsewhere, disabled by a plugin change): back to the list.
   $effect(() => {
-    if (!loading && selected && servers.length && !servers.some((s) => s.name === selected)) ((selected = undefined), (waiting = undefined));
+    if (!loading && selected && servers.length && !servers.some((s) => s.name === selected)) ((selected = undefined), endWait());
   });
 
   const clear = () => ((error = undefined), (success = undefined));
@@ -163,7 +183,7 @@
     clear();
     selected = name;
     showTools = false;
-    if (!name) waiting = undefined;
+    if (!name) endWait();
   };
   /** Runs an action with its busy label, then the success text or the error, then refreshes the list. */
   const act = async (server: string, action: Busy["action"], run: () => Promise<unknown>, ok: string, after?: () => void) => {
@@ -185,7 +205,7 @@
     }
   };
   /** Back to the whole list after Disable or Remove (a filter would show only part of it). */
-  const toList = () => ((selected = undefined), (waiting = undefined), (filter = ""));
+  const toList = () => ((selected = undefined), endWait(), (filter = ""));
   const named = (type: "mcp.reconnect" | "mcp.clearAuth", name: string) => request({ type, ...base, name });
   /** The row changes at the click; the save runs behind it. */
   function setSwitch(name: string, enabled: boolean) {
@@ -219,16 +239,18 @@
     enable: (n) => setSwitch(n, true),
     authenticate: (n) => authenticate(n),
   };
-  const checkConnection = (n: string) => ((waiting = undefined), run.reconnect(n));
+  /** With a sign-in that returns to claude-ui only reads: a reconnect would replace the Engine's waiting sign-in. */
+  const checkConnection = (n: string) => (flow ? (void load(), void checkFlow()) : ((waiting = undefined), run.reconnect(n)));
 
-  async function authenticate(name: string) {
+  /** `manual`: the sign-in page does not return to claude-ui, the user pastes its address. */
+  async function authenticate(name: string, manual = false) {
     clear();
     busy = { server: name, action: "authenticate" };
     // Opened now, in the click: a tab opened after the reply would be blocked as a popup.
     const tab = window.open("about:blank", "_blank");
     if (tab) tab.opener = null;
     try {
-      const r = await request<McpAuthResult>({ type: "mcp.authenticate", ...base, name });
+      const r = await request<McpAuthResult>({ type: "mcp.authenticate", ...base, name, ...(manual && { manual }) });
       if (r.authUrl && !safeAuthUrl(r.authUrl)) throw new Error(t("session.mcpDialog.signInNotOpened", { url: r.authUrl }));
       if (r.authUrl && tab && !r.opened) tab.location.href = r.authUrl;
       else tab?.close();
@@ -236,7 +258,9 @@
         waiting = name;
         authUrl = r.authUrl;
         opened = !!r.opened;
+        flow = r.callback;
         callbackUrl = "";
+        if (manual) await tick().then(() => document.querySelector<HTMLInputElement>('[data-testid="mcp-callback"]')?.focus());
       } else {
         success = resultText.authenticate();
         await load();
@@ -254,6 +278,7 @@
     try {
       await request({ type: "mcp.oauthCallback", ...base, name, callbackUrl: url });
       callbackUrl = "";
+      endWait();
       void checkConnection(name);
     } catch (e) {
       error = (e as Error).message || actionError("callback");
@@ -270,7 +295,7 @@
   };
 
   /** An Engine with own texts takes a pasted address only when it says so. */
-  const canPaste = $derived(!opened && (!config?.texts || !!config.texts.signInCallback));
+  const canPaste = $derived(!opened && !flow && (!config?.texts || !!config.texts.signInCallback));
   const view = $derived(
     servers.map((s) => {
       const on = saves.wanted.get(keyOf(s.name));
@@ -425,12 +450,17 @@
       {#if waiting === cur.name && cur.status !== "connected"}
         <div class="flex w-full flex-col gap-2 rounded-md bg-secondary/60 p-3 text-sm" data-testid="mcp-auth-wait">
           <div class="flex flex-wrap items-center gap-2">
-            <span>{t("session.mcpDialog.waitingSignIn")}</span>
+            <span role="status">{t(flow ? "session.mcpDialog.waitingSignInAuto" : "session.mcpDialog.waitingSignIn")}</span>
             <Button variant="secondary" size="sm" class="max-md:h-11" onclick={() => checkConnection(cur.name)}>
               {t("session.mcpDialog.checkConnection")}
             </Button>
           </div>
           {#if opened}<span data-testid="mcp-sign-in-opened">{t("session.mcpDialog.signInOpened")}</span>{/if}
+          {#if flow}
+            <Button variant="secondary" size="sm" class="self-start max-md:h-11" onclick={() => void authenticate(cur.name, true)} data-testid="mcp-paste-instead">
+              {t("session.mcpDialog.pasteInstead")}
+            </Button>
+          {/if}
           <!-- The CLI's redirect listener is on the daemon machine: a phone's redirect fails, so its URL is pasted here. -->
           {#if canPaste}
             <strong class="font-medium">{config?.texts?.signInCallback ?? t(config ? "session.mcpDialog.callbackHintOpenCode" : "session.mcpDialog.callbackHint")}</strong>

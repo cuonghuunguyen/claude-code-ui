@@ -8,6 +8,7 @@ import { query as sdkQuery, type McpServerStatus, type Query } from "@anthropic-
 import type { ClientMessage, ConfigKind, ConfigScope, McpAddConfig, McpServerInfo, SkillHandles, SkillRow, SkillsResult, SkillsSetStateResult } from "@claude-ui/protocol";
 import { redact } from "./plugins.ts";
 import { claudeEnv } from "./claude-env.ts";
+import { FLOW_MS } from "./mcp-callback.ts";
 import { openQuery, THROWAWAY_TIMEOUT_MS } from "./session.ts";
 import { localSettingsFiles, SettingsFileError, updateSettingsFile } from "./local-settings.ts";
 
@@ -34,10 +35,10 @@ export class ConfigError extends Error {
 
 /**
  * Control requests of the CLI that `sdk.d.ts` 0.3.347 does not declare (present in `sdk.mjs` 0.3.347 and the bundled CLI 2.1.347,
- * used by the VS Code extension 2.1.283). A CLI without one answers "Unsupported control request subtype", shown as the error.
+ * used by the VS Code extension 2.1.283). `redirectUriOnly` (fail instead of the CLI's own loopback address) checked in the SDK of this repo. A CLI without one answers "Unsupported control request subtype", shown as the error.
  */
 type ExtraQuery = Query & {
-  mcpAuthenticate(name: string, redirectUri?: string): Promise<{ authUrl?: string; requiresUserAction: boolean }>;
+  mcpAuthenticate(name: string, redirectUri?: string, opts?: { redirectUriOnly?: boolean }): Promise<{ authUrl?: string; requiresUserAction: boolean }>;
   mcpClearAuth(name: string): Promise<unknown>;
   mcpSubmitOAuthCallbackUrl(name: string, callbackUrl: string): Promise<unknown>;
   getSkillsDialog(): Promise<{ skills: RawSkill[] }>;
@@ -179,7 +180,7 @@ export const timed = <T,>(p: Promise<T>) => {
   return Promise.race([p, new Promise<never>((_, reject) => (t = setTimeout(() => reject(new ConfigError("cli_timeout", `no answer from the CLI within ${THROWAWAY_TIMEOUT_MS} ms`)), THROWAWAY_TIMEOUT_MS)))]).finally(() => clearTimeout(t));
 };
 
-export type McpRequest = Extract<ClientMessage, { type: `mcp.${string}` }>;
+export type McpRequest = Exclude<Extract<ClientMessage, { type: `mcp.${string}` }>, { type: "mcp.authResult" }>;
 export type SkillsRequest = Extract<ClientMessage, { type: `skills.${string}` }>;
 
 const SKILL_STATES = ["on", "name-only", "user-invocable-only", "off"];
@@ -199,42 +200,52 @@ const toSkill = (s: RawSkill): SkillRow => ({
  * `cli`: runs the CLI (tests inject a fake). `holdMs`: config query hold. `onChanged`: after a config write in `cwd`
  * (the daemon broadcasts `config.changed`).
  */
-export function createConfig(opts: { query?: typeof sdkQuery; cli?: CliRunner; holdMs?: number; pollMs?: number; onChanged: (kind: ConfigKind, cwd: string) => void; /** The env of the CLI processes for `cwd` (its Project's Claude account); absent: the daemon's. */ envFor?: (cwd: string) => NodeJS.ProcessEnv }) {
+export function createConfig(opts: { query?: typeof sdkQuery; cli?: CliRunner; holdMs?: number; /** How long a sign-in waits for its callback. */ flowMs?: number; pollMs?: number; onChanged: (kind: ConfigKind, cwd: string) => void; /** The env of the CLI processes for `cwd` (its Project's Claude account); absent: the daemon's. */ envFor?: (cwd: string) => NodeJS.ProcessEnv }) {
   const cli = opts.cli ?? runCli;
   const pollMs = opts.pollMs ?? SKILLS_POLL_MS;
   const holdMs = opts.holdMs ?? CONFIG_HOLD_MS;
+  const flowMs = opts.flowMs ?? FLOW_MS;
   // One config query per project cwd: OAuth state lives in its CLI process, so a flow's requests must reach the same one.
   // ponytail: not in the one-at-a-time throwaway queue (it would block context usage reads for the whole hold); one per open project dialog.
   const held = new Map<string, { q: Query; timer?: NodeJS.Timeout; token?: string }>();
   // The login of a cwd's CLI: a query started under another account is replaced (the key is the token's value, never logged or sent).
   const loginOf = (cwd: string) => opts.envFor?.(cwd).CLAUDE_CODE_OAUTH_TOKEN;
-  // The query of a project whose OAuth flow waits for its callback. A config write replaces the held query, but not this
-  // one: it runs until the flow ends or the hold passes, so another tab's add/remove does not end the flow.
-  const flows = new Map<string, { q: Query; timer?: NodeJS.Timeout }>();
+  // The query of each sign-in that waits for its callback, by cwd and server: the callback belongs to the process that started it.
+  // A flow on a config query keeps it open for `flowMs`, without any poll (a phone suspends the tab), also when the hold passed or a config write replaced it.
+  const flows = new Map<string, { cwd: string; q: Query; live: boolean; timer: NodeJS.Timeout }>();
+  const flowing = (q: Query) => [...flows.values()].some((f) => f.q === q);
   // Config type of each listed server by cwd and name: the CLI drops claude.ai connectors from its status for a moment while
   // it reloads (after a toggle), and Authenticate still has to know one.
   // ponytail: never pruned; a few short strings per server ever listed.
   const types = new Map<string, string>();
-  const drop = (cwd: string, q: Query) => {
-    const h = held.get(cwd);
-    if (flows.get(cwd)?.q === q && h?.q !== q) {
-      // Detached by a config write: only the flow's end or its hold closes it.
-      clearTimeout(flows.get(cwd)!.timer);
-      flows.delete(cwd);
-      return q.close();
-    }
-    if (h?.q !== q) return;
-    clearTimeout(h.timer);
-    held.delete(cwd);
-    if (flows.get(cwd)?.q === q) flows.delete(cwd);
-    q.close();
-  };
-  /** A detached flow query is used: its hold counts from now. */
-  const flowHold = (cwd: string) => {
-    const f = flows.get(cwd);
+  /** The sign-in is over: a config query only it still used is closed. */
+  const endFlow = (key: string) => {
+    const f = flows.get(key);
     if (!f) return;
     clearTimeout(f.timer);
-    f.timer = setTimeout(() => drop(cwd, f.q), holdMs);
+    flows.delete(key);
+    if (!f.live && held.get(f.cwd)?.q !== f.q && !flowing(f.q)) f.q.close();
+  };
+  /** Closes a config query and ends its sign-ins. */
+  const drop = (cwd: string, q: Query) => {
+    let had = false;
+    for (const [key, f] of flows)
+      if (f.q === q && !f.live) {
+        clearTimeout(f.timer);
+        flows.delete(key);
+        had = true;
+      }
+    const h = held.get(cwd);
+    if (h?.q === q) {
+      clearTimeout(h.timer);
+      held.delete(cwd);
+    } else if (!had) return;
+    q.close();
+  };
+  /** The hold passed: a query with a waiting sign-in lives on until that ends. */
+  const expire = (cwd: string, q: Query) => {
+    if (!flowing(q)) return drop(cwd, q);
+    if (held.get(cwd)?.q === q) held.delete(cwd);
   };
   function configQuery(cwd: string) {
     let h = held.get(cwd);
@@ -259,7 +270,7 @@ export function createConfig(opts: { query?: typeof sdkQuery; cli?: CliRunner; h
     }
     const hold = h;
     clearTimeout(hold.timer);
-    hold.timer = setTimeout(() => drop(cwd, hold.q), holdMs);
+    hold.timer = setTimeout(() => expire(cwd, hold.q), holdMs);
     return hold.q;
   }
 
@@ -268,7 +279,10 @@ export function createConfig(opts: { query?: typeof sdkQuery; cli?: CliRunner; h
     if (r.code !== 0) throw new ConfigError("cli_failed", firstLine(r.stderr) || firstLine(r.stdout) || `claude exited with code ${r.code}`);
     // The held query read its config at start; the next list needs a fresh one. One with a waiting OAuth flow lives on, detached.
     const h = held.get(cwd);
-    if (h && flows.get(cwd)?.q === h.q) held.delete(cwd);
+    if (h && flowing(h.q)) {
+      clearTimeout(h.timer);
+      held.delete(cwd);
+    }
     else if (h) drop(cwd, h.q);
     opts.onChanged("mcp", cwd);
     return {};
@@ -286,8 +300,6 @@ export function createConfig(opts: { query?: typeof sdkQuery; cli?: CliRunner; h
       } finally {
         // The hold counts from the last answer.
         if (!live && held.get(cwd)?.q === q) configQuery(cwd);
-        // A detached flow lives while its dialog polls (those go to the held query), not only while its own query is used.
-        if (!live && flows.get(cwd)?.q !== held.get(cwd)?.q) flowHold(cwd);
       }
     };
     return { q, call };
@@ -334,9 +346,11 @@ export function createConfig(opts: { query?: typeof sdkQuery; cli?: CliRunner; h
       return write(["mcp", "remove", "--scope", msg.scope, "--", msg.name], cwd);
     }
     if (msg.type !== "mcp.list" && typeof msg.name !== "string") throw new ConfigError("bad_request", "name required");
-    const flow = flows.get(cwd);
+    const key = `${cwd}\0${"name" in msg ? msg.name : ""}`;
     // The callback belongs to the query that started the flow.
-    const { q, call } = access(cwd, live, msg.type === "mcp.oauthCallback" ? flow?.q : undefined);
+    const flow = msg.type === "mcp.oauthCallback" ? flows.get(key) : undefined;
+    if (flow) live = flow.live ? flow.q : undefined;
+    const { q, call } = access(cwd, live, flow?.q);
     const status = () => call(() => q.mcpServerStatus());
     const remember = (list: McpServerStatus[]) => list.forEach((s) => s.config && types.set(`${cwd}\0${s.name}`, s.config.type ?? "stdio"));
     const servers = async () => {
@@ -373,25 +387,42 @@ export function createConfig(opts: { query?: typeof sdkQuery; cli?: CliRunner; h
         // The extension opens an organization URL; without the org ID the connectors page (owner decision, GH-42 question 4).
         if (type === "claudeai-proxy") return { authUrl: "https://claude.ai/customize/connectors", requiresUserAction: true };
         if (type !== "http" && type !== "sse") throw new ConfigError("not_supported", `Server type "${type}" does not support authentication`);
-        const r = await call(() => q.mcpAuthenticate(msg.name));
-        if (!live && r.requiresUserAction) {
-          const old = flows.get(cwd);
-          if (old && old.q !== q && held.get(cwd)?.q !== old.q) drop(cwd, old.q);
-          flows.set(cwd, held.get(cwd) ?? { q });
+        // claude-ui's callback page, unless the server has its own client ID (its redirect address is registered) or the authorization server refuses ours.
+        const row = msg.redirectUri ? (await status()).find((s) => s.name === msg.name) : undefined;
+        const own = msg.redirectUri && !(row?.config as { oauth?: { clientId?: string } } | undefined)?.oauth?.clientId;
+        let r = own
+          ? await call(() => q.mcpAuthenticate(msg.name, msg.redirectUri, { redirectUriOnly: true })).catch((e) => {
+              if (e instanceof ConfigError && e.code === "cli_timeout") throw e;
+              return undefined;
+            })
+          : undefined;
+        r ??= await call(() => q.mcpAuthenticate(msg.name));
+        if (r.requiresUserAction) {
+          endFlow(key);
+          const timer = setTimeout(() => endFlow(key), flowMs);
+          timer.unref();
+          flows.set(key, { cwd, q, live: !!live, timer });
         }
         return { ...(r.authUrl && { authUrl: r.authUrl }), requiresUserAction: !!r.requiresUserAction };
       }
-      case "mcp.oauthCallback":
+      case "mcp.oauthCallback": {
         if (typeof msg.callbackUrl !== "string" || !msg.callbackUrl.trim()) throw new ConfigError("bad_request", "callbackUrl required");
-        await call(() => q.mcpSubmitOAuthCallbackUrl(msg.name, msg.callbackUrl.trim()));
-        // The flow is over; a detached query has nothing left to do.
-        if (!live && flow && held.get(cwd)?.q !== flow.q) drop(cwd, flow.q);
-        flows.delete(cwd);
+        const url = msg.callbackUrl.trim();
+        try {
+          await call(() => q.mcpSubmitOAuthCallbackUrl(msg.name, url));
+        } catch (e) {
+          // With a code or a refusal the CLI ends its flow, unless it says that it waits on.
+          if (/[?&](code|error)=/.test(url) && !/still open/i.test((e as Error).message)) endFlow(key);
+          throw e;
+        }
+        endFlow(key);
         return {};
+      }
       case "mcp.clearAuth": {
         const type = await typeOf(msg.name);
         if (type === "claudeai-proxy") throw new ConfigError("not_supported", "Cannot clear authentication for claudeai-proxy servers (uses session cookies)");
         if (type !== "http" && type !== "sse") throw new ConfigError("not_supported", `Server type "${type}" does not support authentication`);
+        endFlow(key);
         await call(() => q.mcpClearAuth(msg.name));
         return {};
       }

@@ -17,5 +17,5 @@ export default defineConfig({
   publicDir: here("../web/public"),
   build: { assetsInlineLimit },
   resolve: { alias: { "@web": here("../web/src"), "@": here("./src") } },
-  server: { host: "127.0.0.1", fs: { allow: [here("../..")] }, proxy: { "/media": { target: `http://127.0.0.1:${port}` }, "/app-icon": { target: `http://127.0.0.1:${port}` }, "/ws": { target: `ws://127.0.0.1:${port}`, ws: true } } },
+  server: { host: "127.0.0.1", fs: { allow: [here("../..")] }, proxy: { "/media": { target: `http://127.0.0.1:${port}` }, "/mcp/callback": { target: `http://127.0.0.1:${port}` }, "/app-icon": { target: `http://127.0.0.1:${port}` }, "/ws": { target: `ws://127.0.0.1:${port}`, ws: true } } },
 });

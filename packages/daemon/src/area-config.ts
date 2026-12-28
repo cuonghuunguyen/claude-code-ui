@@ -6,13 +6,16 @@ import { BackgroundRunningError } from "./engine.ts";
 import { ConfigError, type McpRequest, type SkillsRequest } from "./config.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
+import { isRedirectBase } from "./mcp-callback.ts";
 import type { PluginsRequest } from "./plugins.ts";
 
-export type ConfigAreaContext = Pick<DaemonContext, "allowed" | "missingInRoots" | "config" | "plugins" | "commandCache" | "sessions" | "catalogues">;
+export type ConfigAreaContext = Pick<DaemonContext, "allowed" | "missingInRoots" | "config" | "plugins" | "commandCache" | "sessions" | "catalogues" | "mcpCallbacks">;
 
 export function createConfigArea(ctx: ConfigAreaContext, conn: Pick<Connection, "sameHost" | "fromHub">): Area<ConfigTypes> {
-  const { allowed, missingInRoots, config, plugins, commandCache, sessions, catalogues } = ctx;
+  const { allowed, missingInRoots, config, plugins, commandCache, sessions, catalogues, mcpCallbacks } = ctx;
   const request = async (msg: Msg<"mcp.list" | "mcp.toggle" | "mcp.reconnect" | "mcp.authenticate" | "mcp.oauthCallback" | "mcp.clearAuth" | "mcp.add" | "mcp.remove" | "plugins.list" | "plugins.install" | "plugins.uninstall" | "plugins.setEnabled" | "plugins.update" | "plugins.reload" | "plugins.restart" | "marketplace.list" | "marketplace.add" | "marketplace.remove" | "marketplace.update" | "skills.list" | "skills.setState">, res: Respond) => {
+    // Only a redirect address of the shape a Hub sends reaches an Engine.
+    if (msg.type === "mcp.authenticate" && msg.redirectUri !== undefined && !isRedirectBase(msg.redirectUri)) msg = { ...msg, redirectUri: undefined };
     if (missingInRoots(msg.cwd))
       return res.fail("bad_cwd", `Working directory not found: ${msg.cwd}. If this session's folder was deleted, re-open the project and try again.`);
     const cwd = allowed(msg.cwd);
@@ -67,6 +70,7 @@ export function createConfigArea(ctx: ConfigAreaContext, conn: Pick<Connection, 
   };
 
   const handlers: Handlers<ConfigTypes> = {
+    "mcp.authResult": (msg, res) => res.reply(mcpCallbacks.result(msg.id)),
     "mcp.list": request,
     "mcp.toggle": request,
     "mcp.reconnect": request,

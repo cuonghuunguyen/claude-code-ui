@@ -68,6 +68,7 @@ import { cliHolders, cliTurnRunning, JsonlTail, parseJsonl, transcriptEnd, witho
 import type { KeepAwake } from "./keep-awake.ts";
 import { EDITORS, type Launcher, type OpenCommand } from "./open-external.ts";
 import { createRouter, SIDE_GRACE_MINUTES, type Sides } from "./sides.ts";
+import { CALLBACK_PATH, createMcpCallbacks, redirectBase } from "./mcp-callback.ts";
 import { createSideWorkers } from "./side-workers.ts";
 import { createListVersions } from "./list-versions.ts";
 import { createSessionSettings } from "./session-settings.ts";
@@ -289,7 +290,7 @@ export function createDaemon(opts: {
   /** Write-only secrets (secrets.json, GH-447: the Jira token); in memory when omitted. */
   secrets?: Secrets;
   /** Test seam: `command` replaces the PATH lookup of `opencode` (argv prefix), `env` is added to the OpenCode child's environment. */
-  opencode?: { command?: string[]; env?: () => NodeJS.ProcessEnv; startTimeoutMs?: number; /** How long `session.list` waits for OpenCode (default 3 s). */ listWaitMs?: number; /** How long the MCP servers dialog waits for OpenCode before it shows the servers as pending (default 3 s). */ mcpWaitMs?: number };
+  opencode?: { command?: string[]; env?: () => NodeJS.ProcessEnv; startTimeoutMs?: number; /** How long `session.list` waits for OpenCode (default 3 s). */ listWaitMs?: number; /** How long the MCP servers dialog waits for OpenCode before it shows the servers as pending (default 3 s). */ mcpWaitMs?: number; /** Test seam of the MCP sign-in: whether OpenCode can listen on a port. */ portUsable?: (port: number) => Promise<boolean> };
   /** The Codex engine (docs/spec.md "Codex engine", experimental): present = registered. `switch`: on only while the setting `codex.enabled` is. `command` and `env` are test seams, as for `opencode`. */
   codex?: { switch?: boolean; command?: string[]; env?: NodeJS.ProcessEnv; timeoutMs?: number };
   /** Test seam: replaces the built-in Claude and OpenCode catalogues (fake Engines need no process). */
@@ -717,6 +718,7 @@ export function createDaemon(opts: {
   const updater: Updater | undefined =
     opts.update && createUpdater({ ...opts.update, busy: () => ({ sessions: [...sessions.values()].filter((s) => s.restartWaits()).length, working: [...sessions.values()].filter((s) => s.working()).length, terminals: terminals.count() }), broadcast });
   updater?.start();
+  const mcpCallbacks = createMcpCallbacks();
   const config = createConfig({ envFor: claudeEnvFor, query: opts.query, cli: opts.cli, holdMs: opts.configHoldMs, pollMs: opts.configPollMs, onChanged: (kind, cwd) => (commandCache.clear(), broadcast({ type: "config.changed", kind, cwd })) });
   const plugins = createPlugins({
     cli: opts.cli ?? runCli,
@@ -2630,6 +2632,8 @@ export function createDaemon(opts: {
       const m = /^\/artifact\/([0-9a-f]{32})\/(.*)$/.exec(rawPath);
       return m ? serveArtifact(req, res, m[1]!, m[2]!) : void res.writeHead(404).end();
     }
+    // A cross-site redirect with no login: the unguessable `state` of a waiting flow is the permission.
+    if (rawPath === CALLBACK_PATH || rawPath.startsWith(`${CALLBACK_PATH}/`)) return hostOk(req) ? mcpCallbacks.serve(req, res) : void res.writeHead(403).end();
     if (rawPath === "/visualize") {
       if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { allow: "GET, HEAD" }).end();
       const dest = req.headers["sec-fetch-dest"];
@@ -2741,6 +2745,7 @@ export function createDaemon(opts: {
 
   /** What the areas (area-*.ts) reach of this daemon. Built once, after every closure it names exists. */
   const ctx: DaemonContext = {
+    mcpCallbacks,
     findSession,
     restoreRefusal: (id: string) => refusals.get(id),
     offOf: (id: string) => offOf(id),
@@ -2951,8 +2956,17 @@ export function createDaemon(opts: {
     };
     const conn: Connection = { ws, send: (m) => send(ws, m), sameHost, sameBrowser, fromHub: virtual.has(ws), nonceFor };
     const areas = connectAreas(ctx, conn);
+    /** As `areas.dispatch`, with the answer returned: also after the browser's connection closed. */
+    const run = (msg: ClientMessage) =>
+      new Promise<ServerMessage>((resolve) =>
+        areas.dispatch(msg, resolve).catch((err) => (console.error("request handler failed:", err), resolve({ type: "error", reqId: msg.reqId, code: "internal_error", message: "request failed" }))),
+      );
+    // Only the origin the browser really used (checked at the upgrade): never a Host or X-Forwarded-* header.
+    const signInBase = virtual.has(ws) ? undefined : redirectBase(req?.headers.origin);
     /** Handles a message in this daemon; its reply or error goes to `out`, events and streams to this connection. */
-    const local = areas.dispatch;
+    const local: typeof areas.dispatch = (msg, out) =>
+      // A virtual connection keeps the `redirectUri` its Hub set.
+      msg.type === "mcp.authenticate" && !virtual.has(ws) ? mcpCallbacks.start(msg, sameHost ? undefined : signInBase, LOCAL_SIDE, run, run).then(out) : areas.dispatch(msg, out);
     const router =
       opts.sides &&
       createRouter({
@@ -2960,10 +2974,8 @@ export function createDaemon(opts: {
         send: (m) => send(ws, m),
         local: (msg) => local(msg, (m) => send(ws, m)),
         encodeList: (result, since) => listVersions.encode(result, since),
-        localCall: (msg) =>
-          new Promise<ServerMessage>((resolve) =>
-            local(msg, resolve).catch((err) => (console.error("request handler failed:", err), resolve({ type: "error", reqId: msg.reqId, code: "internal_error", message: "request failed" }))),
-          ),
+        localCall: run,
+        signIn: (id, msg, call) => mcpCallbacks.start(msg, signInBase, id, call, (m) => opts.sides!.call(id, m, 60_000)),
         isLocalSession,
         localSessionIds: async () => new Set([...(await sessionIds()), ...sessions.keys()]),
         media: sideMedia,

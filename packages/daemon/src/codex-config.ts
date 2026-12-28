@@ -8,6 +8,7 @@ import { createCodexRedact } from "./codex-redact.ts";
 import { LONG, secretsOf } from "./codex-secrets.ts";
 import { CodexError, type CodexServer } from "./codex-server.ts";
 import { mcpAddArgs } from "./config.ts";
+import { freePort, ours } from "./mcp-callback.ts";
 import { EngineError, type EngineConfig } from "./engine-catalogue.ts";
 
 type Json = Record<string, any>;
@@ -21,7 +22,7 @@ export const CODEX_CONFIG: ConfigCapabilities = {
   ...CODEX_PLUGIN_CONFIG,
   mcpListStarts: true,
   mcpAuthKnown: true,
-  texts: { skillPrefix: "$" },
+  texts: { skillPrefix: "$", signInCallback: "After you sign in, the browser cannot open the next page. Copy the address of that page and paste it here:" },
   gaps: { mcpClearAuth: NO_CLEAR, mcpReadOnly: USER_ONLY, skillTokens: "Codex reports no token count per skill.", ...CODEX_PLUGIN_CONFIG.gaps },
 };
 
@@ -36,6 +37,11 @@ const SIGN_IN_MS = 5 * 60_000;
 /** Codex can repeat a value in a late line of its log. */
 const FORGET_MS = 60_000;
 const ERROR_MAX = 200;
+/** How long Codex's listener may take to answer, and to report the sign-in. */
+const LISTENER_MS = 10_000;
+const COMPLETED_MS = 60_000;
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const NO_CODE = "The pasted address has no code. Paste the address of the page that opened after you signed in.";
 /** A name that a shell takes as one word: the others are in no command to copy. */
 const SAFE_NAME = /^[\w@:.][\w@:./-]*$/;
 /** So often a write is tried while other programs write too. */
@@ -98,6 +104,8 @@ export type Configured = {
   plugins: Record<string, Json>;
   marketplaces: Record<string, Json>;
   pluginsOff: boolean;
+  /** `mcp_oauth_callback_url` of the user's configuration. */
+  callbackUrl?: string;
 };
 
 export type CodexConfigContext = {
@@ -121,6 +129,20 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
   /** The sign-ins whose page is open, by server. */
   const signIns = new Map<string, NodeJS.Timeout>();
   const signInErrors = new Map<string, string>();
+  /** A sign-in whose redirect is handed to a listener of Codex: claude-ui's page or the pasted address, by server. */
+  type Outcome = { success: boolean; error?: string };
+  type Flow = { listener: string; state: string; own?: CodexServer; done: Promise<Outcome>; settle(o: Outcome): void };
+  const flows = new Map<string, Flow>();
+  const newFlow = (listener: string, state: string, own?: CodexServer): Flow => {
+    let settle!: (o: Outcome) => void;
+    const done = new Promise<Outcome>((r) => (settle = r));
+    return { listener, state, own, done, settle };
+  };
+  const dropFlow = (name: string) => {
+    const flow = flows.get(name);
+    flows.delete(name);
+    void flow?.own?.close();
+  };
 
   const call = <T = Json>(method: string, params: object, timeoutMs?: number) =>
     server.request<T>(method, params, timeoutMs).catch((err) => Promise.reject(err instanceof CodexError ? fail(err.code, err.message) : err));
@@ -136,14 +158,19 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
     clearTimeout(signIns.get(name));
     signIns.delete(name);
     signInErrors.delete(name);
+    dropFlow(name);
     if (error !== undefined) signInErrors.set(name, `The sign-in failed: ${firstLine(server.redact.text(error))}`);
     reads.clear();
   }
-  server.onGlobal("mcpServer/oauthLogin/completed", (p) => {
+  const completed = (p: Json) => {
     if (typeof p.name !== "string") return;
-    endSignIn(p.name, p.success ? undefined : String(p.error ?? "no reason"));
+    const error = p.success ? undefined : String(p.error ?? "no reason");
+    flows.get(p.name)?.settle({ success: !!p.success, error });
+    endSignIn(p.name, error);
     tell("mcp");
-  });
+  };
+  // The end of an older sign-in of the main process is not the end of the newer one in its own process.
+  server.onGlobal("mcpServer/oauthLogin/completed", (p) => void (flows.get(p.name as string)?.own || completed(p)));
   server.onEnd(() => {
     for (const name of [...signIns.keys()]) endSignIn(name, "Codex stopped.");
     reads.clear();
@@ -165,7 +192,7 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
     learnSecrets(server, cwd, servers);
     // Of the file that is written: a profile has its own.
     const user = layers.find((l) => l.name?.type === "user" && !l.name.profile);
-    return { servers, scopeOf, taken, version: user?.version, ownPlugins: user?.config?.plugins ?? {}, plugins: r?.config?.plugins ?? {}, marketplaces: r?.config?.marketplaces ?? {}, pluginsOff: r?.config?.features?.plugins === false };
+    return { servers, scopeOf, taken, version: user?.version, ownPlugins: user?.config?.plugins ?? {}, plugins: r?.config?.plugins ?? {}, marketplaces: r?.config?.marketplaces ?? {}, pluginsOff: r?.config?.features?.plugins === false, callbackUrl: r?.config?.mcp_oauth_callback_url ?? undefined };
   }
 
   async function ask(threadId: string): Promise<Json[]> {
@@ -297,22 +324,100 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
     }
   }
 
-  async function signIn(cwd: string, name: string, threadId: string, here: boolean): Promise<McpAuthResult> {
-    const now = await configured(cwd);
-    known(now, name);
-    if (!here) throw fail("config_unsupported", `Sign in on the computer that runs Codex${SAFE_NAME.test(name) ? `: codex mcp login ${name}` : ", with codex mcp login."}`);
-    signInErrors.delete(name);
-    const r = await call("mcpServer/oauth/login", { name, ...(threadId && now.scopeOf(name) === "project" && { threadId }) });
-    const url = r?.authorizationUrl;
-    if (!isPage(url)) throw fail("codex_login_failed", "Codex gave no usable sign-in address.");
+  /** Waits `SIGN_IN_MS` for the sign-in of `name`; its page's address is hidden that long. */
+  function holdSignIn(name: string, url: string) {
     const done = secret([url]);
     clearTimeout(signIns.get(name));
     const timer: NodeJS.Timeout = setTimeout(() => endSignIn(name), SIGN_IN_MS);
     timer.unref();
     signIns.set(name, timer);
-    // Hidden as long as the page is open.
     setTimeout(done, SIGN_IN_MS).unref();
+  }
+
+  /** The sign-in in a process of its own that returns to claude-ui's page. Undefined: Codex cannot. */
+  async function redirected(name: string, redirectUri: string): Promise<McpAuthResult | undefined> {
+    let own: CodexServer | undefined;
+    try {
+      const port = await freePort();
+      own = server.signIn([`mcp_oauth_callback_url=${redirectUri}`, `mcp_oauth_callback_port=${port}`]);
+      // Before the request: the end can come at once.
+      let flow: Flow | undefined;
+      own.onGlobal("mcpServer/oauthLogin/completed", (p) => {
+        const other = flows.get(name)?.own;
+        if (!other || other === own) completed(p);
+      });
+      own.onEnd(() => flow?.settle({ success: false, error: "Codex stopped." }));
+      const r = await own.request<Json>("mcpServer/oauth/login", { name, timeoutSecs: SIGN_IN_MS / 1000 });
+      const url = r?.authorizationUrl;
+      const hit = ours(url, redirectUri);
+      if (!isPage(url) || !hit?.state) throw new Error("not our redirect");
+      holdSignIn(name, url);
+      // Codex appends an ID of the server to the path.
+      flow = newFlow(`http://127.0.0.1:${port}${new URL(hit.redirectUri).pathname}`, hit.state, own);
+      // Also the one of a request that ran beside this one: its process would have no owner.
+      dropFlow(name);
+      flows.set(name, flow);
+      return { authUrl: url, requiresUserAction: true };
+    } catch {
+      void own?.close();
+      return undefined;
+    }
+  }
+
+  async function signIn(cwd: string, name: string, threadId: string, here: boolean, redirectUri?: string): Promise<McpAuthResult> {
+    const now = await configured(cwd);
+    known(now, name);
+    signInErrors.delete(name);
+    dropFlow(name);
+    const entry = now.servers[name]!;
+    // Only a server of the user configuration is in a process without a thread; a client ID has its own registered address, and so has a callback URL of the user.
+    if (redirectUri && now.scopeOf(name) === "user" && !entry.oauth?.client_id && !entry.client_id && !now.callbackUrl) {
+      const r = await redirected(name, redirectUri);
+      if (r) return r;
+    }
+    const r = await call("mcpServer/oauth/login", { name, ...(threadId && now.scopeOf(name) === "project" && { threadId }) });
+    const url = r?.authorizationUrl;
+    if (!isPage(url)) throw fail("codex_login_failed", "Codex gave no usable sign-in address.");
+    if (!here) {
+      // A browser on another machine pastes the address of Codex's own listener, which the daemon opens.
+      const query = new URL(url).searchParams;
+      const redirect = query.get("redirect_uri") ?? "";
+      const at = URL.canParse(redirect) ? new URL(redirect) : undefined;
+      const state = query.get("state");
+      if (!at || at.protocol !== "http:" || !LOOPBACK.has(at.hostname) || !state)
+        throw fail("config_unsupported", `Sign in on the computer that runs Codex${SAFE_NAME.test(name) ? `: codex mcp login ${name}` : ", with codex mcp login."}`);
+      dropFlow(name);
+      flows.set(name, newFlow(at.origin + at.pathname, state));
+    }
+    holdSignIn(name, url);
     return { authUrl: url, requiresUserAction: true };
+  }
+
+  /** The address of the page after the sign-in: only its query reaches the listener Codex named, never its host, port or path. */
+  async function finish(name: string, pasted: string): Promise<void> {
+    const flow = flows.get(name);
+    if (!flow) throw fail("login_failed", "The sign-in expired. Start it again.");
+    const url = URL.canParse(pasted.trim()) ? new URL(pasted.trim()) : undefined;
+    const code = url?.searchParams.get("code");
+    if (!url || (!code && !url.searchParams.get("error"))) throw fail("invalid_input", NO_CODE);
+    if (url.searchParams.get("state") !== flow.state) throw fail("invalid_input", "This address belongs to another sign-in.");
+    const values = [pasted.trim(), code, flow.state].filter((v): v is string => !!v);
+    const forget = secret(values);
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await fetch(flow.listener + url.search, { redirect: "manual", signal: AbortSignal.timeout(LISTENER_MS) })
+        .then((r) => r.body?.cancel())
+        .catch(() => Promise.reject(fail("login_failed", "Codex's sign-in listener did not answer. Start the sign-in again.")));
+      // The HTTP status says nothing: 200 also for a code the server does not accept.
+      const late = new Promise<Outcome>((r) => (timer = setTimeout(() => r({ success: false, error: "Codex did not report the sign-in." }), COMPLETED_MS)));
+      const r = await Promise.race([flow.done, late]);
+      if (!r.success) throw fail("login_failed", firstLine(values.reduce((t, v) => t.replaceAll(v, "***"), server.redact.text(r.error ?? "The sign-in failed."))));
+      reads.clear();
+    } finally {
+      clearTimeout(timer);
+      if (flows.get(name) === flow) dropFlow(name);
+      forget();
+    }
   }
 
   const plugins = createCodexPlugins({
@@ -367,11 +472,12 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
           await remove(cwd, msg.name);
           return {};
         case "mcp.authenticate":
-          return signIn(cwd, msg.name, threadId, page);
+          return signIn(cwd, msg.name, threadId, page, msg.redirectUri);
         case "mcp.clearAuth":
           throw fail("config_unsupported", NO_CLEAR);
         case "mcp.oauthCallback":
-          throw fail("config_unsupported", "Codex takes no pasted address. Sign in on the computer that runs Codex.");
+          await finish(msg.name, msg.callbackUrl);
+          return {};
       }
     },
     async skills(msg, cwd): Promise<SkillsResult | SkillsSetStateResult> {

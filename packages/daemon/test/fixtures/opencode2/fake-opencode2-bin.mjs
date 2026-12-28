@@ -581,19 +581,29 @@ const server = createServer((req, res) => {
         const a = { attemptID: id("con"), integrationID: iid, methodID: body.methodID, mode: body.methodID === "code" ? "code" : "auto", status: "pending", polls: 0 };
         attempts.set(a.attemptID, a);
         const time = { created: Date.now(), expires: Date.now() + 600_000 };
-        return json(res, 200, { location: { directory: dir }, data: { attemptID: a.attemptID, url: `https://example.com/fake-login?provider=${iid}`, instructions: a.mode === "code" ? "Paste the code" : "Code: ABCD-1234", mode: a.mode, time } });
+        // The redirect address the server's (runtime) configuration names.
+        const own = iid.startsWith("mcp-") ? mcps.get(`${dir}\0${iid.slice(4)}`)?.oauth?.redirect_uri : undefined;
+        const redirect = iid.startsWith("mcp-") ? `&state=fake&redirect_uri=${encodeURIComponent(own ?? "http://127.0.0.1:19877/mcp/oauth/callback")}` : "";
+        return json(res, 200, { location: { directory: dir }, data: { attemptID: a.attemptID, url: `https://example.com/fake-login?provider=${iid}${redirect}`, instructions: a.mode === "code" ? "Paste the code" : "Code: ABCD-1234", mode: a.mode, time } });
       }
       const a = attempts.get(aid);
       const missing = () => json(res, 404, { _tag: "IntegrationAttemptNotFoundError", message: `OAuth attempt not found: ${aid}` });
       if (req.method === "DELETE") return (attempts.delete(aid), res.writeHead(204), res.end());
       if (!a) return missing();
+      if (complete && iid.startsWith("mcp-")) {
+        if (!URL.canParse(body?.code)) return json(res, 400, { _tag: "InvalidRequestError", message: "Paste the full URL from the browser's address bar" });
+        const q = new URL(body.code).searchParams;
+        if (q.get("code") === "good") (a.status = "complete"), credit(iid, "oauth");
+        else (a.status = "failed"), (a.message = q.get("error") ?? "The code is not valid");
+        return (res.writeHead(204), res.end());
+      }
       if (complete) {
         if (body?.code !== "good") return json(res, 400, { _tag: "InvalidRequestError", message: "The code is not valid" });
         attempts.delete(aid);
         return (credit(iid, "oauth"), res.writeHead(204), res.end());
       }
       if (iid.startsWith("mcp-") && a.status === "pending" && ++a.polls >= 2) (a.status = "complete"), credit(iid, "oauth");
-      return json(res, 200, { location: { directory: dir }, data: { status: a.status, ...(a.status === "failed" && { message: "The browser login failed" }), time: { created: 0, expires: 1 } } });
+      return json(res, 200, { location: { directory: dir }, data: { status: a.status, ...(a.status === "failed" && { message: a.message ?? "The browser login failed" }), time: { created: 0, expires: 1 } } });
     }
     if (p === "/api/credential") return json(res, 200, { data: [...credentials.values()].map((c) => ({ id: c.id, integrationID: c.integrationID, label: c.integrationID, active: true, value: { type: c.method, key: "x" } })) });
     if ((m = /^\/api\/credential\/([^/]+)$/.exec(p)) && req.method === "DELETE") return (credentials.delete(m[1]), res.writeHead(204), res.end());

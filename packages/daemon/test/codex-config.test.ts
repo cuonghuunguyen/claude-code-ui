@@ -1,5 +1,6 @@
 // @module-tag user-visible
 // The MCP servers and Skills dialogs of a Codex session (docs/spec.md "Config dialogs"), against the fake `codex`. No sign-in of a real one is ever run.
+import { get } from "node:http";
 import { expect, it, vi } from "vitest";
 import { createConfigArea } from "../src/area-config.ts";
 import { createCodexConfig } from "../src/codex-config.ts";
@@ -176,10 +177,10 @@ it("a sign-in that failed keeps its reason until the next one", async () => {
 it("a sign-in needs a browser on the same computer and a safe page; the rest of it is not Codex's", async () => {
   const d = await on({ user: { web: { url: "https://example.com/mcp" } }, login: { url: "http://evil.example.com/?state=s" } });
   const phone = await d.connect(OTHER_HOST);
-  expect(await phone.request({ type: "mcp.authenticate", cwd: d.project, engine: "codex", name: "web" })).toMatchObject({ type: "error", message: "Sign in on the computer that runs Codex: codex mcp login web" });
-  expect(d.sent("mcpServer/oauth/login")).toEqual([]);
+  expect(await phone.request({ type: "mcp.authenticate", cwd: d.project, engine: "codex", name: "web" })).toMatchObject({ type: "error", message: "Codex gave no usable sign-in address." });
   expect(await ask(d, { type: "mcp.authenticate", name: "web" })).toMatchObject({ type: "error", message: "Codex gave no usable sign-in address." });
-  for (const msg of [{ type: "mcp.clearAuth", name: "web" }, { type: "mcp.oauthCallback", name: "web", callbackUrl: "http://127.0.0.1/?code=1" }]) expect(await ask(d, msg)).toMatchObject({ type: "error", code: "config_unsupported" });
+  expect(await ask(d, { type: "mcp.clearAuth", name: "web" })).toMatchObject({ type: "error", code: "config_unsupported" });
+  expect(await ask(d, { type: "mcp.oauthCallback", name: "web", callbackUrl: "http://127.0.0.1/?code=1" })).toMatchObject({ type: "error", message: "The sign-in expired. Start it again." });
 });
 
 it("a sign-in is refused for the Hub of a WSL Side: the page would open on the computer of the Hub", async () => {
@@ -189,11 +190,11 @@ it("a sign-in is refused for the Hub of a WSL Side: the page would open on the c
   for (const fromHub of [false, true]) await createConfigArea(ctx as never, { sameHost: true, fromHub }).handlers["mcp.authenticate"]({ type: "mcp.authenticate", cwd: at, engine: "codex", name: "web" } as never, { reply: () => {}, fail: () => {} } as never);
   // OpenCode takes a request of the Hub as local (it has a paste field too).
   expect(mcp.mock.calls.map((c: unknown[]) => c[2])).toEqual([{ local: true, page: true }, { local: true, page: false }]);
-  const request = vi.fn(async () => ({ config: { mcp_servers: { web: { url: "https://example.com/mcp" } } }, layers: [] }));
+  const request = vi.fn(async (method: string) => (method === "config/read" ? { config: { mcp_servers: { web: { url: "https://example.com/mcp" } } }, layers: [] } : { authorizationUrl: "https://auth.example.com/authorize?state=s" }));
   const server = { request, onGlobal: () => {}, onEnd: () => {}, env: () => ({}), redact: createCodexRedact() };
   const config = createCodexConfig(server as never, { changed: () => {}, runsIn: () => false });
   await expect(config.mcp({ type: "mcp.authenticate", cwd: at, name: "web" } as never, at, { local: true, page: false })).rejects.toMatchObject({ message: "Sign in on the computer that runs Codex: codex mcp login web" });
-  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledTimes(2);
 });
 
 it("a sign-in elsewhere names no command for a name that a shell reads otherwise", async () => {
@@ -206,6 +207,61 @@ it("writes an environment value as it was sent", async () => {
   const d = await on();
   await ask(d, stdio("one", { env: ["S=  sp  "] }));
   expect(d.sent("config/batchWrite")[0].edits[0].value.env).toEqual({ S: "  sp  " });
+});
+
+const WEB = { user: { web: { url: "https://example.com/mcp" } } };
+const comeBack = (d: Daemon, path: string) =>
+  new Promise<string>((resolve) =>
+    get(`http://127.0.0.1:${d.port}${path}`, { headers: { host: OTHER_HOST } }, (res) => {
+      let body = "";
+      res.on("data", (c) => (body += c));
+      res.on("end", () => resolve(body));
+    }),
+  );
+const starts = (d: Daemon) => d.log().filter((l: any) => l.argv?.includes("app-server")) as any[];
+const alive = (pid: number) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+
+it("a sign-in from another computer runs in its own Codex with claude-ui's address, which is stopped after it", async () => {
+  const d = await on(WEB);
+  const phone = await d.connect(OTHER_HOST, "https");
+  const r = (await phone.request({ type: "mcp.authenticate", cwd: d.project, engine: "codex", name: "web" })).result;
+  const page = `https://${OTHER_HOST}/mcp/callback/cb1`;
+  expect(new URL(r.authUrl).searchParams.get("redirect_uri")).toBe(page);
+  const own = starts(d).at(-1)!;
+  expect(own.argv).toContain(`mcp_oauth_callback_url=https://${OTHER_HOST}/mcp/callback`);
+  expect(own.argv.some((a: string) => /^mcp_oauth_callback_port=\d+$/.test(a))).toBe(true);
+  expect(await comeBack(d, "/mcp/callback/cb1?code=good&state=s1")).toContain("Signed in");
+  expect((await phone.request({ type: "mcp.authResult", id: r.callback })).result).toEqual({ state: "done" });
+  await until(() => !alive(own.pid));
+});
+
+it("a pasted address reaches only the listener Codex named; one of another sign-in is refused", async () => {
+  const d = await on({ ...WEB, login: { listen: true } });
+  const phone = await d.connect(OTHER_HOST);
+  const at = { cwd: d.project, engine: "codex", name: "web" };
+  expect((await phone.request({ type: "mcp.authenticate", ...at })).result).toMatchObject({ requiresUserAction: true });
+  expect(await phone.request({ type: "mcp.oauthCallback", ...at, callbackUrl: "http://evil.example.com/x?code=good&state=other" })).toMatchObject({ type: "error", message: "This address belongs to another sign-in." });
+  expect(await phone.request({ type: "mcp.oauthCallback", ...at, callbackUrl: "http://evil.example.com:9/other?code=good&state=s1" })).toMatchObject({ type: "reply" });
+  expect(d.log().filter((l: any) => l.callback).map((l: any) => l.callback)).toEqual(["/callback?code=good&state=s1"]);
+});
+
+it("the late end of an older sign-in leaves the newer one waiting", { tags: ["regression"] }, async () => {
+  const older = `https://auth.example.com/authorize?redirect_uri=${encodeURIComponent("http://127.0.0.1:1/callback")}&state=old`;
+  const d = await on({ ...WEB, login: { url: older, error: "timed out", ms: 1500 } });
+  const at = { cwd: d.project, engine: "codex", name: "web" };
+  const plain = await d.connect(OTHER_HOST);
+  await plain.request({ type: "mcp.authenticate", ...at, manual: true });
+  const secure = await d.connect(OTHER_HOST, "https");
+  const r = (await secure.request({ type: "mcp.authenticate", ...at })).result;
+  await new Promise((res) => setTimeout(res, 2000));
+  expect(await comeBack(d, "/mcp/callback/cb1?code=good&state=s1")).toContain("Signed in");
+  expect((await secure.request({ type: "mcp.authResult", id: r.callback })).result).toEqual({ state: "done" });
 });
 
 const SKILLS = [
