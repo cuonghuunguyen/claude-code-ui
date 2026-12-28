@@ -1,7 +1,7 @@
 // What the OpenCode 1 and OpenCode 2 adapters share (ADR 0015): the daemon's MCP servers a session attaches to OpenCode (their names, which apply, their
 // timeouts), the permission cards of their tools and the wait for a running call. Only code that is the same for both versions lives here.
 import { isAside } from "./aside.ts";
-import { ASSISTANT_SERVER, DAEMON_SERVER, type McpEngine } from "./daemon-mcp.ts";
+import { ASSISTANT_SERVER, DAEMON_SERVER, type McpEngine, type PermissionDetails } from "./daemon-mcp.ts";
 import { MAX_WAIT_MS } from "./orchestration.ts";
 import type { SessionOpts } from "./session.ts";
 
@@ -29,14 +29,14 @@ export const isDaemonCardTool = (tool: string) => tool === WORKER_START || tool.
  * `worker_start` over a limit gets no card (`allowOnce`: the call runs and the tool repeats the refusal, orchestration.ts preflight), else the orchestration
  * card (title, `onAllow`). `show` runs only while `pending()`. False when the tool is neither: the caller shows its own card.
  */
-export function showDaemonCard(o: { opts: SessionOpts; id: string; tool: string; input: Record<string, unknown>; pending: () => boolean; show: (title?: string, onAllow?: () => void) => void; allowOnce: () => void }): boolean {
+export function showDaemonCard(o: { opts: SessionOpts; id: string; tool: string; input: Record<string, unknown>; pending: () => boolean; show: (title?: string, onAllow?: () => void, details?: PermissionDetails) => void; allowOnce: () => void }): boolean {
   const { opts, id, tool, input } = o;
   if (!isDaemonCardTool(tool)) return false;
   const daemon = tool !== WORKER_START;
   if (!daemon && opts.preflight?.(id, tool, input, ORCHESTRATION) !== undefined) return (o.allowOnce(), true);
   void Promise.resolve(opts.permissionCard?.(id, tool, input, daemon ? { name: tool.startsWith(`mcp__${ASSISTANT_SERVER}__`) ? ASSISTANT_SERVER : DAEMON_SERVER, source: "sdk" } : ORCHESTRATION))
     .catch(() => undefined)
-    .then((card) => o.pending() && o.show(card?.title, card?.onAllow));
+    .then((card) => o.pending() && o.show(card?.title, card?.onAllow, card?.details));
   return true;
 }
 

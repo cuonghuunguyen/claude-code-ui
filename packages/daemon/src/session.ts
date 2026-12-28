@@ -37,7 +37,7 @@ import { tierAsync, type Tier, type TierContext } from "./risk-tier.ts";
 import { claudeEngine, ClaudeSession, type Options, type Query, type QueryFn, type SessionMessage, type Transcript } from "./claude-engine.ts";
 import type { Engine, EngineSession, Reply, Restored } from "./engine.ts";
 import { DeniedRetryError } from "./denied-retry.ts";
-import type { McpEngine, PermissionBatch } from "./daemon-mcp.ts";
+import type { McpEngine, PermissionBatch, PermissionDetails } from "./daemon-mcp.ts";
 import type { ToolKey, ToolList, ToolServers } from "./codex-tools.ts";
 import { answerPrompt, DETACHED_RESULT } from "./coordinator-question.ts";
 
@@ -45,7 +45,7 @@ import { answerPrompt, DETACHED_RESULT } from "./coordinator-question.ts";
 export { withQuery, openQuery, queuedQuery, listModels, transcriptModel, THROWAWAY_TIMEOUT_MS, CLI_TURN_WAIT_MS, EXTERNAL_TURN_QUIET_MS, STALE_TURN_MS, INTERRUPT_GRACE_MS, BASH_BACKGROUND_WAIT_MS, type Transcript } from "./claude-engine.ts";
 
 type Listener = (e: Event) => void;
-type PermissionCard = { input: Record<string, unknown>; title?: string; onAllow?: () => void; batch?: PermissionBatch };
+type PermissionCard = { input: Record<string, unknown>; title?: string; onAllow?: () => void; batch?: PermissionBatch; details?: PermissionDetails };
 type PermissionPart = Extract<Part, { type: "permission_request" }>;
 type QuestionPart = Extract<Part, { type: "question" }>;
 

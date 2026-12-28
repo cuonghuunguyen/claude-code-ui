@@ -132,6 +132,8 @@ export type Part = { parentId?: string } & (
       noEdit?: true;
       /** A batch tool's card (Assistant session_send, GH-1288): `input[key]` is an array and `rows[i]` names its item i. The user unticks rows; the answer's `updatedInput` keeps the ticked items and lists the dropped row ids in `unticked`. */
       batch?: { key: string; rows: { id: string; label: string; detail?: string; side?: string }[]; /** Issued with the card: the answer echoes it as `untickedToken` in `updatedInput`, else the daemon ignores `unticked` (the model cannot set it). */ token?: string };
+      /** What the call does, in words (Assistant schedule tools): shown in place of the raw input. */
+      details?: { label: string; value: string }[];
       suggestions: PermissionUpdate[];
       settled: boolean;
       decision?: PermissionDecision;
