@@ -457,6 +457,12 @@ const server = createServer((req, res) => {
       emit("command.updated", {}, where);
       return json(res, 200, {});
     }
+    // POST /__models {add}: a model was added to a provider of OpenCode's config; `quiet`: without the event.
+    if (url.pathname === "/__models") {
+      models.push(body.add);
+      if (!body.quiet) emit("model.updated", {});
+      return json(res, 200, {});
+    }
     // POST /__oauth {result}: the browser ended every pending auto OAuth attempt.
     if (url.pathname === "/__oauth") {
       for (const a of attempts.values()) if (a.mode === "auto" && a.status === "pending") (a.status = body.result === "success" ? "complete" : "failed"), a.status === "complete" && credit(a.integrationID, "oauth");

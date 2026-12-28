@@ -402,6 +402,41 @@ describe("OpenCode 2 sessions", { timeout: TEST_MS }, () => {
   });
 });
 
+describe("OpenCode 2 models after a change of OpenCode's config", { timeout: TEST_MS }, () => {
+  const added = { id: "chat", modelID: "chat", providerID: "acme", name: "Acme chat", enabled: true };
+  const values = async (d: Awaited<ReturnType<typeof boot>>) => (await d.ok({ type: "models.list", cwd: d.project, engine: "opencode" })).models.map((m: { value: string }) => m.value);
+
+  it("a model of a provider added while a session is open is listed, and the clients are told once", { tags: ["regression"] }, async () => {
+    const d = await boot();
+    await d.open();
+    expect(await values(d)).toEqual(["default", "fake/m", "fake/n"]);
+    const told = () => d.inbox.filter((m) => m.type === "opencode.providersChanged").length;
+    const before = told();
+    await d.fake("/__models", { add: added });
+    await until(() => told() > before);
+    expect(await values(d)).toEqual(["default", "fake/m", "fake/n", "acme/chat"]);
+    await sleep(600);
+    expect(told()).toBe(before + 1);
+  });
+
+  it("without an open session a changed list is read again after a minute", { tags: ["regression"] }, async () => {
+    vi.useFakeTimers();
+    cleanups.push(() => vi.useRealTimers());
+    const list = [{ id: "m", providerID: "fake", name: "Fake M" }];
+    const client = { model: { list: async () => ({ data: [...list] }), default: async () => ({ data: list[0] }) } };
+    const engine = createOpenCode2Engine({ client: async () => client, running: () => true } as never);
+    const told = vi.fn();
+    engine.onModels = told;
+    const read = async () => (await engine.modelInfos("/p")).map((m) => m.value);
+    expect(await read()).toEqual(["default", "fake/m"]);
+    list.push({ id: "chat", providerID: "acme", name: "Acme chat" });
+    expect(await read()).toEqual(["default", "fake/m"]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await read()).toEqual(["default", "fake/m", "acme/chat"]);
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("OpenCode 2 models of a folder with no provider", { timeout: TEST_MS }, () => {
   it("a folder that stays empty after the polls is remembered: the next call does not wait again (GH-1309)", { tags: ["regression"] }, async () => {
     const d = await boot({ env: { FAKE_OPENCODE2_COLD_MODELS: "100000" } });
