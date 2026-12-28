@@ -245,14 +245,24 @@ export async function loadMessages(client: OpenCodeClient, sessionID: string): P
   }
 }
 
+/** The quick-compact digest that waits in the session's inbox as the message it becomes (same id): OpenCode stores it as a message only with the next prompt. */
+async function pendingDigest(client: OpenCodeClient, sessionID: string): Promise<OpenCode2Message[]> {
+  // An inbox that cannot be read hides the card only: the session still opens.
+  const items = await (async () => (await client.session.inbox.list({ sessionID })) as unknown as Json[])().catch(() => []);
+  return items.filter((i) => i.type === "synthetic" && i.payload?.metadata?.source === "quick-compact").map((i) => ({ id: i.id, type: "synthetic", time: i.time, text: i.payload.text, metadata: i.payload.metadata }));
+}
+
 export async function loadOpenCode2History(client: OpenCodeClient, id: string, cwd: string, isOurs: (sessionID: string) => Promise<boolean> = async (sid) => sid === id, forkLinks: readonly ForkLink[] = [], inlineLinks: readonly InlineLink[] = []): Promise<OpenCode2History> {
-  const [all, info, active, requests, forms] = await Promise.all([
+  // Read before the messages: a digest delivered meanwhile is in both, never in none.
+  const digest = await pendingDigest(client, id);
+  const [stored, info, active, requests, forms] = await Promise.all([
     loadMessages(client, id),
     client.session.get({ sessionID: id }),
     client.session.active().catch(() => ({}) as Record<string, unknown>),
     client.permission.request.list({ location: { directory: cwd } }).then((r) => r.data as unknown as Json[], () => [] as Json[]),
     client.form.list({ location: { directory: cwd } }).then((r) => r.data as unknown as Json[], () => [] as Json[]),
   ]);
+  const all = [...digest.filter((x) => !stored.some((m) => m.id === x.id)), ...stored];
   // The requests of this session and of its subagents' sessions.
   const ours = async (list: Json[]) => (await Promise.all(list.map(async (r) => ((await isOurs(r.sessionID)) ? [r] : [])))).flat();
   const revert = info.revert?.messageID;

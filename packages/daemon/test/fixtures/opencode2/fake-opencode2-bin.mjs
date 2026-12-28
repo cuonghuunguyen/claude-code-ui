@@ -37,7 +37,7 @@
 //   {form: {fields, title?, sessionID?, kind?}}  asks a question form (of `sessionID`, default the turn's) (`form.created`, metadata kind question, tool `$A1`/`$CALL`); {wait: "form"} holds until it is answered ("replied")
 //     or cancelled ("cancelled": the call fails aborted and the turn ends interrupted); `$ANSWER` is the answer
 // FAKE_OPENCODE2_MODEL_DELAY / _PROMPT_DELAY / _MESSAGE_DELAY: ms the model routes / the prompt route / the message read wait. FAKE_OPENCODE2_STAGE_EVENT_MS / _CLEAR_EVENT_MS: ms before `session.revert.staged` of a POST …/revert/stage / `session.revert.cleared` of a DELETE …/revert is sent. FAKE_OPENCODE2_SWALLOW_STOP: an interrupt sends no end events. POST /__drop ends the event streams; POST /__forget/<id> drops a session; POST /__stage/<id>/<message id> and /__clear/<id> revert as OpenCode's own app.
-// POST …/synthetic {text}: stored as a `synthetic` message, no turn. Instruction entries: PUT/DELETE …/instructions/entries/:key and GET …/entries.
+// POST …/synthetic {text}: waits in the inbox (GET …/inbox), a `synthetic` message with the next prompt (as 2.3.0), no turn. Instruction entries: PUT/DELETE …/instructions/entries/:key and GET …/entries.
 // Provider login (GH-879, as 2.3.0): GET /api/integration (per folder; FAKE_OPENCODE2_COLD_INTEGRATIONS: the first n reads list none, a folder not loaded yet), POST /api/integration/:id/connect/key
 // {key, answer?} (a credential), POST …/connect/oauth {methodID, answer?} -> an attempt (`browser`: auto, ended by POST /__oauth {result: "success"|"failed"}; `code`: mode code, an answer
 // `team: bad` answers 400), GET/DELETE …/connect/oauth/:attempt, POST …/connect/oauth/:attempt/complete {code} (`good` connects, else 400); GET /api/credential, DELETE /api/credential/:id.
@@ -319,7 +319,8 @@ function takePrompt(s, body, res, command = false) {
   const held = running.get(s.id);
   const steer = held?.steerable && !held.steerId && !command;
   const user = { id: userId, time: { created: Date.now() }, text: body.text, ...(process.env.FAKE_OPENCODE2_USER_DIFF && { diff: JSON.parse(process.env.FAKE_OPENCODE2_USER_DIFF) }), ...(body.files && { files: body.files.map((f) => ({ data: f.uri.split(",")[1], mime: /^data:([^;,]+)/.exec(f.uri)?.[1], source: f.source, name: f.name })) }), type: "user" };
-  messages.get(s.id).push(user);
+  // The waiting inbox items become messages before the prompt.
+  messages.get(s.id).push(...(s.inbox ?? []).splice(0).map((i) => ({ id: i.id, type: i.type, time: i.time, ...i.payload })), user);
   s.time.updated = Date.now();
   if (steer) {
     // The steering prompt of a held turn: stored and queued, no turn of its own.
@@ -669,12 +670,14 @@ const server = createServer((req, res) => {
         messages.set(fid, (cut < 0 ? list : list.slice(0, cut)).map((x) => ({ ...x, id: id("msg") })));
         return json(res, 200, { data: f });
       }
-      // A hidden message for the model (`resume: false` starts no turn); stored as OpenCode 2.3.0 does (type synthetic).
+      // A hidden message for the model (`resume: false` starts no turn): OpenCode 2.3.0 keeps it in the inbox until the next prompt.
       if (sub === "synthetic") {
-        const msg = { id: body.id ?? id("msg"), time: { created: Date.now() }, text: body.text, type: "synthetic" };
-        messages.get(s.id).push(msg);
-        return json(res, 200, { data: { id: msg.id, sessionID: s.id, time: msg.time, type: "synthetic", payload: { text: body.text }, delivery: body.delivery ?? "steer" } });
+        const { text, description, metadata } = body;
+        const item = { id: body.id ?? id("msg"), sessionID: s.id, time: { created: Date.now() }, type: "synthetic", payload: { text, ...(description && { description }), ...(metadata && { metadata }) }, delivery: body.delivery ?? "steer" };
+        (s.inbox ??= []).push(item);
+        return json(res, 200, { data: item });
       }
+      if (sub === "inbox") return json(res, 200, { data: s.inbox ?? [] });
       if (sub === "model") return (s.model = body.model, res.writeHead(204), res.end());
       if (sub === "agent") {
         emit("session.agent.selected", { sessionID: s.id, agent: body.agent, previous: s.agent }, s.directory);
