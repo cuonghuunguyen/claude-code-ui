@@ -5,9 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { ScheduledRun, ScheduledTaskRow, ScheduleSpec } from "@claude-ui/protocol";
-import { ScheduleError } from "../src/schedule-start.ts";
+import { createScheduleStart, ScheduleError } from "../src/schedule-start.ts";
 import { createScheduleStore } from "../src/schedule-store.ts";
 import { createScheduler, type SchedulerDeps } from "../src/scheduler.ts";
+import { createSettings } from "../src/settings.ts";
 
 const at = (iso: string) => Date.parse(iso);
 const HOUR = 3_600_000;
@@ -36,6 +37,7 @@ function daemon(dir: string, clock: { now: number }, o: { fail?: string; busy?: 
     isAssistantDir: () => false,
     isRepo: () => true,
     sessionState: (id) => (busy.has(id) ? "here" : undefined),
+    hasSession: () => true,
     changed: () => {},
     now: () => clock.now,
     everyMs: 0,
@@ -216,6 +218,32 @@ describe("scheduler", () => {
     rmdirSync(join(dir, `scheduled-runs.json.${process.pid}.tmp`));
     await d.tick();
     expect(d.starts).toHaveLength(1);
+  });
+
+  it("keeps the defaults of a field that a patch unsets", async () => {
+    const { dir, clock } = fresh();
+    const d = daemon(dir, clock);
+    const t = await d.create(hourly, { enabled: false });
+    expect(await d.s.update(t.id, { timeZone: null, enabled: null })).toMatchObject({ timeZone: expect.any(String), enabled: true });
+  });
+
+  it("does not send the prompt when the session did not take the task's mode", async () => {
+    const { dir } = fresh();
+    const sent: string[] = [];
+    const deleted: string[] = [];
+    const start = createScheduleStart({
+      settings: () => createSettings().get(),
+      catalogue: () => ({ startMode: async () => "default" }) as never,
+      allowed: (p) => p,
+      createSession: async () => ({ id: "s1", info: () => ({ permissionMode: "default" }) }) as never,
+      sendPrompt: async (_s, text) => void sent.push(text),
+      createWorktree: async () => undefined,
+      deleteSession: async (id) => void deleted.push(id),
+      link: () => {},
+    });
+    const task = { id: "t", name: "t", prompt: "p", cwd: dir, target: { kind: "main" }, schedule: { kind: "manual" }, mode: "plan" } as never;
+    await expect(start(task, { id: "r" }, { session: async () => {}, wanted: () => true })).rejects.toMatchObject({ code: "set_failed" });
+    expect([sent, deleted]).toEqual([[], ["s1"]]);
   });
 
   it.each([

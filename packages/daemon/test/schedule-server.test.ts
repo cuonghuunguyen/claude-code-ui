@@ -1,6 +1,7 @@
 // @module-tag user-visible
 // GH-1448: a due Scheduled task starts a session in the daemon, with no browser connected.
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,6 +58,24 @@ async function harness(extra: Partial<Parameters<typeof createDaemon>[0]> = {}) 
   return { dir, appSettings, clock, client, connect, task, create, history, ended, sessions };
 }
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" });
+/** A turn that ends while a subagent it started still runs: the session is idle and working. */
+function backgroundQuery(a: Parameters<typeof fakeQuery>[0]) {
+  let close = () => {};
+  const closed = new Promise<void>((r) => (close = r));
+  const stream = (async function* () {
+    for await (const _ of a.prompt) {
+      const base = { uuid: randomUUID(), session_id: a.options!.sessionId };
+      yield { type: "system", subtype: "init", ...base };
+      yield { type: "system", subtype: "background_tasks_changed", ...base, tasks: [{ task_id: "t1", task_type: "local_agent", description: "d" }] };
+      yield { type: "system", subtype: "task_started", ...base, task_id: "t1", tool_use_id: "call1", description: "d", task_type: "local_agent" };
+      yield { type: "result", subtype: "success", ...base, is_error: false, duration_ms: 1, total_cost_usd: 0, result: "", usage: { input_tokens: 0, output_tokens: 0 }, permission_denials: [] };
+      await closed;
+      return;
+    }
+  })();
+  const controls = Object.entries(fakeQuery(a)).filter(([k]) => !["next", "return", "throw"].includes(k));
+  return Object.assign(stream, Object.fromEntries(controls), { close });
+}
 const promptsSent = () => inputs.map((m) => JSON.stringify(m.message.content));
 
 describe("scheduled tasks in the daemon", { timeout: 30_000 }, () => {
@@ -113,18 +132,46 @@ describe("scheduled tasks in the daemon", { timeout: 30_000 }, () => {
 
   });
 
-  it("removes the new session and worktree when the prompt is not taken", async () => {
+  it.each(["main", "worktree"] as const)("removes the new session (and worktree) when the prompt is not taken, target %s", async (kind) => {
     // The CLI of the run cannot start.
     const h = await harness({ query: ((a: Parameters<typeof fakeQuery>[0]) => { if (a.options?.title) throw new Error("no CLI"); return fakeQuery(a); }) as never });
     git(h.dir, "init", "-q", "-b", "main");
     git(h.dir, "commit", "-qm", "first", "--allow-empty");
-    const t = await h.create({ target: { kind: "worktree" } });
+    const t = await h.create({ target: { kind } });
     await h.client.request({ type: "schedule.run", taskId: t.id });
     const [run] = await h.ended(t.id);
     expect(run).toMatchObject({ outcome: "failed", reason: { code: "prompt_failed" } });
+    // The record must not point at the deleted session or folder.
+    expect([run!.sessionId, run!.cwd]).toEqual([undefined, undefined]);
     expect(await h.sessions()).toEqual([]);
     expect(git(h.dir, "worktree", "list").trim().split("\n")).toHaveLength(1);
     expect(git(h.dir, "branch", "--list").trim().split("\n")).toHaveLength(1);
+  });
+
+  // GH-1448: closing a session brings no busy change, and the run stayed active until a daemon restart.
+  it("ends the run of a session deleted while its background work runs", { tags: ["regression"] }, async () => {
+    const h = await harness({ query: backgroundQuery as never });
+    const t = await h.create();
+    await h.client.request({ type: "schedule.run", taskId: t.id });
+    const sessionId = await vi.waitFor(async () => {
+      const [run] = await h.history(t.id);
+      const s = (await h.sessions()).find((x) => x.id === run?.sessionId);
+      expect(run?.startedAt && s?.state).toBe("idle");
+      return run!.sessionId!;
+    });
+    expect((await h.client.request({ type: "session.delete", sessionId })).type).toBe("reply");
+    const [run] = await h.ended(t.id);
+    expect(run).toMatchObject({ outcome: "stopped", reason: { code: "session_closed" } });
+    expect((await h.client.request({ type: "schedule.run", taskId: t.id })).type).toBe("reply");
+  });
+
+  // GH-1448: an Engine that lists its new session late showed it as "New session".
+  it("shows a run's session with its title before the store lists it", { tags: ["regression"] }, async () => {
+    const h = await harness({ history: { listSessions: async () => [], getSessionInfo: async () => ({ summary: "Nightly check" }) } as never });
+    const t = await h.create();
+    await h.client.request({ type: "schedule.run", taskId: t.id });
+    const [run] = await h.ended(t.id);
+    expect((await h.sessions()).find((s) => s.id === run!.sessionId)).toMatchObject({ title: "Nightly check", transcript: false });
   });
 
   it("refuses a folder on a Side", async () => {

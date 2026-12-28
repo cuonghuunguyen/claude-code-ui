@@ -32,6 +32,8 @@ export type SchedulerDeps = {
   isRepo(cwd: string): boolean;
   /** `here`: the session is busy in this daemon; `elsewhere`: in another process. */
   sessionState(id: string): "here" | "elsewhere" | undefined;
+  /** This daemon holds the session. */
+  hasSession(id: string): boolean;
   changed(): void;
   allowBypass?: boolean;
   now?: () => number;
@@ -120,7 +122,12 @@ export function createScheduler(deps: SchedulerDeps) {
     } catch (e) {
       for (const [id, t] of tracked) if (t.runId === runId) tracked.delete(id);
       const code = (e as { code?: unknown }).code;
-      await write(task.id, runId, (r) => ending(r, "failed", fail(typeof code === "string" ? code : "start_failed", (e as Error).message)));
+      await write(task.id, runId, (r) => {
+        // The start removed its session and worktree: the record must not point at them.
+        delete r.sessionId;
+        delete r.cwd;
+        ending(r, "failed", fail(typeof code === "string" ? code : "start_failed", (e as Error).message));
+      });
     } finally {
       starting.delete(runId);
     }
@@ -137,9 +144,11 @@ export function createScheduler(deps: SchedulerDeps) {
   }
   const newRun = (due: number, trigger: ScheduledRun["trigger"]): StoredRun => ({ id: randomUUID(), due, at: now(), trigger, outcome: "starting", owner: claim(), attempts: 1 });
 
-  /** Takes over the runs of daemons that stopped. */
+  /** Takes over the runs of daemons that stopped, and ends those whose session was closed here (a close brings no busy change). */
   async function reconcile(task: ScheduledTask) {
-    const orphan = (r: StoredRun) => isActive(r) && !starting.has(r.id) && !chains.has(r.id) && !(r.owner?.pid !== pid && live(r.owner)) && !(r.sessionId && tracked.get(r.sessionId)?.runId === r.id);
+    const mine = (r: StoredRun) => !!r.sessionId && tracked.get(r.sessionId)?.runId === r.id;
+    const closed = (r: StoredRun) => mine(r) && !deps.hasSession(r.sessionId!);
+    const orphan = (r: StoredRun) => isActive(r) && !starting.has(r.id) && !chains.has(r.id) && !(r.owner?.pid !== pid && live(r.owner)) && (!mine(r) || closed(r));
     if (!stateOf(task.id)?.runs.some(orphan)) return;
     const restart = await store.lock(() => {
       let restart: string | undefined;
@@ -147,6 +156,12 @@ export function createScheduler(deps: SchedulerDeps) {
       store.runs.change((d) => {
         for (const r of d.tasks[task.id]?.runs ?? []) {
           if (!orphan(r)) continue;
+          if (closed(r)) {
+            tracked.delete(r.sessionId!);
+            wrote = true;
+            ending(r, "stopped", fail("session_closed", "The session was closed during the run"));
+            continue;
+          }
           const session = r.sessionId && deps.sessionState(r.sessionId);
           if (session === "elsewhere") continue;
           wrote = true;
@@ -337,26 +352,26 @@ export function createScheduler(deps: SchedulerDeps) {
     },
 
     async update(id: string, patch: unknown): Promise<ScheduledTaskRow | ScheduleFailure> {
-      const current = taskOf(id);
-      if (!current || !deps.visible(current.cwd)) return fail("unknown_task", `no scheduled task ${id}`);
       const change = set(patch);
       if (!change) return bad("patch is missing");
       for (const k of Object.keys(change)) {
         if (!(FIELDS as readonly string[]).includes(k)) return bad(`unknown or unsupported field: ${k}`);
         if (change[k] === null && (REQUIRED as readonly string[]).includes(k)) return bad(`${k} cannot be unset`);
       }
-      const merged: Record<string, unknown> = Object.fromEntries(FIELDS.flatMap((k) => (current[k] === undefined ? [] : [[k, current[k]]])));
-      for (const [k, v] of Object.entries(change)) v === null ? delete merged[k] : (merged[k] = v);
-      const resumed = !current.enabled && merged.enabled !== false;
-      const retimed = "schedule" in change || "timeZone" in change;
-      const checked = check(merged, { placed: "cwd" in change || "target" in change, timed: retimed || resumed });
-      if (!("task" in checked)) return checked;
+      // In the lock: the patch applies to the task as it is now, not to what another daemon has changed since.
       return save(() => {
-        const old = taskOf(id);
-        if (!old) return fail("unknown_task", `no scheduled task ${id}`);
+        const current = taskOf(id);
+        if (!current || !deps.visible(current.cwd)) return fail("unknown_task", `no scheduled task ${id}`);
+        const merged: Record<string, unknown> = Object.fromEntries(FIELDS.flatMap((k) => (current[k] === undefined ? [] : [[k, current[k]]])));
+        for (const [k, v] of Object.entries(change)) v === null ? delete merged[k] : (merged[k] = v);
+        const resumed = !current.enabled && merged.enabled !== false;
+        const retimed = "schedule" in change || "timeZone" in change;
+        const checked = check(merged, { placed: "cwd" in change || "target" in change, timed: retimed || resumed });
+        if (!("task" in checked)) return checked;
         const t = now();
         const unset = Object.fromEntries(Object.keys(change).filter((k) => change[k] === null).map((k) => [k, undefined]));
-        const task = JSON.parse(JSON.stringify({ ...old, ...checked.task, ...unset, updatedAt: t, ...((retimed || resumed) && { from: t }) })) as ScheduledTask;
+        // `checked.task` last: it carries the defaults of the unset fields.
+        const task = JSON.parse(JSON.stringify({ ...current, ...unset, ...checked.task, updatedAt: t, ...((retimed || resumed) && { from: t }) })) as ScheduledTask;
         store.tasks.change((d) => (d.tasks[id] = task));
         changed();
         return row(task);

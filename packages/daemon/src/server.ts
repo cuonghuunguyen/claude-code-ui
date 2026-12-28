@@ -1957,6 +1957,7 @@ export function createDaemon(opts: {
       // Another daemon's turn, or a CLI that outlived its daemon.
       return (!s && claimLive(settings.get(id)?.busy)) || (!s && cliTurnRunning(claudeDir, id)) ? "elsewhere" : undefined;
     },
+    hasSession: (id) => sessions.has(id),
     changed: () => broadcast({ type: "schedule.changed" }),
     allowBypass: opts.allowBypass,
     now: opts.scheduler?.now,
@@ -2025,7 +2026,8 @@ export function createDaemon(opts: {
       }
     // Sessions whose stored data was never seen in this run (no prompt sent, or its first prompt failed before the CLI wrote one).
     for (const s of sessions.values())
-      if (!items.has(s.id) && !offOf(s.id, s) && !read().linked.get(s.id)?.ownerId) items.set(s.id, { ...s.info(), title: "New session", lastActivity: s.createdAt, archived: false, transcript: false, ...(!s.live() && { live: false as const }), ...read().links(s.id) });
+      // A Scheduled run has its name before its Engine lists it.
+      if (!items.has(s.id) && !offOf(s.id, s) && !read().linked.get(s.id)?.ownerId) items.set(s.id, { ...s.info(), title: read().linked.get(s.id)?.scheduled ? await titleOf(s) : "New session", lastActivity: s.createdAt, archived: false, transcript: false, ...(!s.live() && { live: false as const }), ...read().links(s.id) });
     const listed = [...items.values()];
     // Upgrade from "every transcript cwd is a project": the projects with saved claude-ui state stay, once.
     if (!projects.seeded)

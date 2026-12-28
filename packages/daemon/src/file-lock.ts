@@ -77,7 +77,8 @@ export function createFileLock(file: string | undefined): <T>(fn: () => T) => Pr
     try {
       return fn();
     } finally {
-      rmSync(file, { force: true });
+      // A holder stuck for longer than STALE_MS was broken: the lock is another's now.
+      if (holderOf(file)?.token === token) rmSync(file, { force: true });
     }
   };
 }
