@@ -132,6 +132,14 @@ describe("Assistant session", () => {
     const card = await daemon.assistant.permissionCard(id, "mcp__assistant__schedule_create", args, { name: "assistant", source: "sdk" });
     expect(card!.details!.map((d) => d.label)).not.toContain("Problem");
     const options = await prompted(id);
+    // The Claude engine puts the rows on the request it shows.
+    const stop = new AbortController();
+    await request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
+    void options.canUseTool!("mcp__assistant__schedule_create", args, { signal: stop.signal, toolUseID: "tu_sched", suggestions: [], mcpServer: { name: "assistant", source: "sdk" } } as never);
+    const request_ = () => inbox.flatMap((m) => (m.type === "event" && m.part.type === "permission_request" && m.part.toolUseId === "tu_sched" ? [m.part] : []))[0];
+    for (const end = Date.now() + 5_000; !request_() && Date.now() < end; await new Promise((r) => setTimeout(r, 5)));
+    expect(request_()?.details).toEqual(card!.details);
+    stop.abort();
     const c = await connectTo((options.mcpServers!.assistant as unknown as { instance: never }).instance);
     expect((await c.callTool({ name: "schedule_create", arguments: args })).isError).toBeFalsy();
     expect((await request({ type: "schedule.list" })).result.tasks).toMatchObject([{ name: "Triage", cwd: project }]);

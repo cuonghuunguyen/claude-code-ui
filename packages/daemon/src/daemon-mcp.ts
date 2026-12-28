@@ -25,6 +25,7 @@ export function checkLive(signal: AbortSignal | undefined) {
 export type PermissionBatch = NonNullable<Extract<Part, { type: "permission_request" }>["batch"]>;
 /** What an approval card says about a call (permission_request.details). */
 export type PermissionDetails = NonNullable<Extract<Part, { type: "permission_request" }>["details"]>;
+export type PermissionCardDetails = { details: PermissionDetails; onAllow?: () => void };
 export type DaemonToolCtx = { sessionId: string; cwd: string; signal?: AbortSignal; /** Claude and Codex: the id of this call. */ toolUseId?: string };
 export type DaemonTool<S extends z.ZodRawShape = z.ZodRawShape> = {
   name: string;
@@ -36,8 +37,8 @@ export type DaemonTool<S extends z.ZodRawShape = z.ZodRawShape> = {
   title?: (ctx: Pick<DaemonToolCtx, "sessionId" | "cwd">, input: Record<string, unknown>) => Promise<string | undefined> | string | undefined;
   /** A batch "ask" tool's card rows (permission_request.batch); undefined: the plain card. */
   batch?: (ctx: Pick<DaemonToolCtx, "sessionId" | "cwd">, input: Record<string, unknown>) => Promise<PermissionBatch | undefined> | PermissionBatch | undefined;
-  /** An "ask" tool's card in words (permission_request.details), shown in place of the input. */
-  details?: (ctx: Pick<DaemonToolCtx, "sessionId" | "cwd">, input: Record<string, unknown>) => Promise<PermissionDetails | undefined> | PermissionDetails | undefined;
+  /** An "ask" tool's card in words (permission_request.details), shown in place of the input. `onAllow`: the user approved this card. */
+  details?: (ctx: Pick<DaemonToolCtx, "sessionId" | "cwd">, input: Record<string, unknown>) => Promise<PermissionCardDetails | undefined> | PermissionCardDetails | undefined;
   run: (ctx: DaemonToolCtx, args: z.infer<z.ZodObject<S>>) => Promise<unknown>;
   /** Claude: keep the full schema in the first prompt instead of behind tool search (the OpenCode route ignores it). */
   alwaysLoad?: boolean;
@@ -113,7 +114,7 @@ export function createDaemonMcp(deps: { /** The MCP server name (tools show as `
       return find(toolName.slice(prefix.length))?.permission === "allow" ? "allow" : undefined;
     },
     /** The card of an "ask" tool: its title (the input stays). */
-    async permissionCard(id: string, toolName: string, input: Record<string, unknown>, mcpServer?: Source): Promise<{ input: Record<string, unknown>; title: string; batch?: PermissionBatch; details?: PermissionDetails } | undefined> {
+    async permissionCard(id: string, toolName: string, input: Record<string, unknown>, mcpServer?: Source): Promise<{ input: Record<string, unknown>; title: string; batch?: PermissionBatch; details?: PermissionDetails; onAllow?: () => void } | undefined> {
       if (!own(mcpServer) || !toolName.startsWith(prefix)) return undefined;
       const t = find(toolName.slice(prefix.length));
       const s = deps.session(id);
@@ -122,7 +123,7 @@ export function createDaemonMcp(deps: { /** The MCP server name (tools show as `
       if (title === undefined) return undefined;
       const batch = await t.batch?.({ sessionId: id, cwd: s.cwd }, input);
       const details = await t.details?.({ sessionId: id, cwd: s.cwd }, input);
-      return { input, title, ...(batch && { batch }), ...(details && { details }) };
+      return { input, title, ...(batch && { batch }), ...details };
     },
     /** OpenCode's rules for the session's own server `name` (its tool keys are `<name>_<tool>`): allow-tools allow, ask-tools take the mode's action. */
     openCodeRules(name: string, askAction: "ask" | "allow" | "deny"): Rule[] {

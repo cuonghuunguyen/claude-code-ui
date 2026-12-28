@@ -25,11 +25,15 @@ export function createAssistant(deps: AssistantDeps) {
     return await access.runAs(id, () => fn(id));
   };
   const tools = assistantTools(deps, access, watch).map((t) => {
-    const details = t.details;
+    const { details, title } = t;
     return {
       ...t,
       run: (ctx: DaemonToolCtx, a: unknown) => as(ctx.sessionId, (id) => t.run({ ...ctx, sessionId: id }, a)),
-      ...(details && { details: (ctx: Pick<DaemonToolCtx, "sessionId" | "cwd">, i: Record<string, unknown>) => as(ctx.sessionId, (id) => details({ ...ctx, sessionId: id }, i)) }),
+      // Their title looks at access too.
+      ...(details && {
+        details: (ctx: Pick<DaemonToolCtx, "sessionId" | "cwd">, i: Record<string, unknown>) => as(ctx.sessionId, (id) => details({ ...ctx, sessionId: id }, i)),
+        ...(title && { title: (ctx: Pick<DaemonToolCtx, "sessionId" | "cwd">, i: Record<string, unknown>) => as(ctx.sessionId, (id) => title({ ...ctx, sessionId: id }, i)) }),
+      }),
     };
   });
   const mcp = createDaemonMcp({

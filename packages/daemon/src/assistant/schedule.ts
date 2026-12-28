@@ -154,7 +154,7 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
     }
     let note: string | undefined;
     let resolved: PermissionMode | undefined;
-    // What runs changes: the mode is resolved again, so no text of the Assistant runs above its own mode.
+    // What runs changes: the mode is resolved again, so no text of the Assistant runs in bypass or with an unset mode.
     if ((["prompt", "project", "newWorktree", "engine", "model", "effort", "mode"] as const).some((k) => a[k] !== undefined)) {
       const defaults = projectDefaults(after.cwd);
       const engine = after.engine ?? defaults.engine;
@@ -168,6 +168,8 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
       if (a.model !== undefined) set("model", r.model);
       resolved = r.mode;
       note = r.note;
+      // An unset mode means OpenCode's config only while the Engine is pinned: a later Project default could run it higher.
+      if (r.mode === "config" && after.engine === undefined) set("engine", engine);
       const mode = r.mode === "config" ? undefined : r.mode;
       if (mode !== task.mode) set("mode", mode);
     }
@@ -176,14 +178,14 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
     return { before, after, patch, note, resolved };
   }
 
-  /** The mode each open card shows, by call. */
-  const shown = new Map<string, PermissionMode>();
+  /** The mode of each approved card, by call. A denied one leaves nothing. */
+  const allowed = new Map<string, PermissionMode>();
   const key = (sessionId: string, op: Op, a: unknown) => `${sessionId}\0${op}\0${JSON.stringify(a)}`;
   /** The plan of an approved call: refused when it is not what the card showed. */
   async function approved(ctx: DaemonToolCtx, op: Op, a: Args) {
     const k = key(ctx.sessionId, op, a);
-    const card = shown.get(k);
-    shown.delete(k);
+    const card = allowed.get(k);
+    allowed.delete(k);
     const p = await plan(ctx.sessionId, op, a);
     if (card !== undefined && card !== p.resolved) throw new ToolError("Your permission mode changed while the user looked at the card. Call the tool again.");
     return p;
@@ -239,8 +241,8 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
   }
 
   const card = (op: Op, shape: z.ZodRawShape, verb: (i: Record<string, unknown>) => string): Pick<AssistantTool, "title" | "details"> => ({
-    title: (_c, i) => {
-      const name = op === "create" ? i.name : (deps.scheduler().list().tasks.find((t) => t.id === i.taskId)?.name ?? i.taskId);
+    title: async (_c, i) => {
+      const name = op === "create" ? i.name : ((await visible()).find((t) => t.task.id === i.taskId)?.task.name ?? i.taskId);
       return `${verb(i)} scheduled task "${String(name ?? "").replace(/\s+/g, " ").trim().slice(0, 80)}"`;
     },
     details: async (ctx, i) => {
@@ -248,14 +250,16 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
       try {
         if (!parsed.success) throw new ToolError(`Invalid input: ${z.prettifyError(parsed.error)}`);
         const p = await plan(ctx.sessionId, op, parsed.data as Args);
-        if (p.resolved !== undefined) {
-          shown.set(key(ctx.sessionId, op, parsed.data), p.resolved);
-          if (shown.size > SHOWN_MAX) shown.delete(shown.keys().next().value!);
-        }
-        return rows(op, p);
+        const { resolved } = p;
+        const onAllow = () => {
+          allowed.set(key(ctx.sessionId, op, parsed.data), resolved!);
+          if (allowed.size > SHOWN_MAX) allowed.delete(allowed.keys().next().value!);
+        };
+        return { details: rows(op, p), ...(resolved !== undefined && { onAllow }) };
       } catch (e) {
         if (!(e instanceof ToolError)) console.error(`assistant: scheduled task card failed:`, e);
-        return [...rawRows(i), { label: "Problem", value: `${(e as Error).message} The call will fail.` }];
+        const reason = (e as Error).message.replace(/([^.!?])$/, "$1.");
+        return { details: [...rawRows(i), { label: "Problem", value: `${reason} The call will fail.` }] };
       }
     },
   });
@@ -297,7 +301,8 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
   const project = z.string().min(1).max(4096);
   const fields = {
     name: z.string().trim().min(1).max(200),
-    prompt: z.string().min(1).max(100_000),
+    // Stored as written, so no trim.
+    prompt: z.string().max(100_000).refine((v) => !!v.trim(), "prompt must not be blank"),
     project,
     schedule: z.discriminatedUnion("kind", [
       z.object({ kind: z.literal("cron"), expr: z.string().min(1).max(200) }),
@@ -360,7 +365,7 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "schedule_update",
-      description: `Change a Scheduled task: only the fields you give. ${SCHEDULE} A change of what runs (prompt, project, newWorktree, engine, model, effort, mode) sets the mode again, never above your own. The user approves this call.`,
+      description: `Change a Scheduled task: only the fields you give. ${SCHEDULE} A change of what runs (prompt, project, newWorktree, engine, model, effort, mode) sets the mode again: never bypass and never unset; a task in another mode keeps it unless you give \`mode\`. The user approves this call.`,
       shape: updateShape,
       permission: "ask",
       searchHint,

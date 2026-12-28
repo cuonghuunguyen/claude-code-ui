@@ -11,6 +11,7 @@ import type { AccessLevel } from "../src/assistant/access.ts";
 import type { AssistantDeps } from "../src/assistant/deps.ts";
 import { scheduleWords } from "../src/assistant/schedule-words.ts";
 import { scheduleTools } from "../src/assistant/schedule.ts";
+import { showDaemonCard } from "../src/opencode-shared.ts";
 import { createScheduleStore } from "../src/schedule-store.ts";
 import { createScheduler } from "../src/scheduler.ts";
 
@@ -40,6 +41,7 @@ function setup(o: { mode?: string } = {}) {
     },
   };
   let mode = o.mode ?? "default";
+  const settings: { sessions: { engine?: string }; projects: { overrides: object } } = { sessions: {}, projects: { overrides: {} } };
   const store = createScheduleStore(undefined);
   const started: unknown[] = [];
   const scheduler = createScheduler({
@@ -67,7 +69,7 @@ function setup(o: { mode?: string } = {}) {
       { value: "haiku", supportsAutoMode: false },
     ],
     catalogues: { byName: () => ({}) },
-    appSettings: { get: () => ({ sessions: {}, projects: { overrides: {} } }) },
+    appSettings: { get: () => settings },
     scheduler: () => scheduler,
   } as unknown as AssistantDeps;
   const tools = scheduleTools(deps, access as never);
@@ -75,11 +77,13 @@ function setup(o: { mode?: string } = {}) {
   const ctx = { sessionId: ME, cwd: join(root, "assistant") };
   // As daemon-mcp does: the parsed input.
   const call = async (name: string, args: Record<string, unknown> = {}) => (await tool(name).run(ctx, z.object(tool(name).shape).parse(args) as never)) as any;
-  const card = async (name: string, args: Record<string, unknown>) => ({
-    title: await tool(name).title!(ctx, args),
-    rows: Object.fromEntries((await tool(name).details!(ctx, args))!.map((r) => [r.label, r.value])),
-  });
-  return { call, card, tool, scheduler, store, started, setMode: (m: string) => void (mode = m), tasks: () => scheduler.list().tasks };
+  // A card stays unanswered (or is denied) until `allow`.
+  const card = async (name: string, args: Record<string, unknown>) => {
+    const title = await tool(name).title!(ctx, args);
+    const c = (await tool(name).details!(ctx, args))!;
+    return { title, rows: Object.fromEntries(c.details.map((r) => [r.label, r.value])), allow: () => c.onAllow?.() };
+  };
+  return { call, card, tool, settings, scheduler, store, started, setMode: (m: string) => void (mode = m), tasks: () => scheduler.list().tasks };
 }
 
 const PROMPT = "Triage the new issues.\nLabel each one.";
@@ -118,16 +122,28 @@ describe("schedule_create", () => {
 
   it("is refused when the Assistant's mode changed while the card was open", async () => {
     const { call, card, setMode, tasks } = setup();
-    await card("schedule_create", weekdays);
+    (await card("schedule_create", weekdays)).allow();
     setMode("acceptEdits");
     await expect(call("schedule_create", weekdays)).rejects.toThrow("permission mode changed");
     expect(tasks()).toEqual([]);
   });
 
+  it("a denied card leaves nothing behind: the same call later runs", async () => {
+    const { call, card, setMode } = setup();
+    await card("schedule_create", weekdays);
+    setMode("bypassPermissions");
+    await expect(call("schedule_create", weekdays)).resolves.toBeTruthy();
+  });
+
+  it("a blank prompt is refused before the card", () => {
+    const { tool } = setup();
+    expect(z.object(tool("schedule_create").shape).safeParse({ ...weekdays, prompt: "  " }).success).toBe(false);
+  });
+
   it("says on the card that a one-time task in the past will fail", async () => {
     const { call, card, tasks } = setup();
     const past = { ...weekdays, schedule: { kind: "once", at: "2026-12-01T09:00" } };
-    expect((await card("schedule_create", past)).rows.Problem).toBe("The time is in the past The call will fail.");
+    expect((await card("schedule_create", past)).rows.Problem).toBe("The time is in the past. The call will fail.");
     await expect(call("schedule_create", past)).rejects.toThrow("The time is in the past");
     expect(tasks()).toEqual([]);
   });
@@ -143,8 +159,9 @@ describe("a task of a project without access", () => {
       for (const taskId of [hidden.id, "made-up"]) {
         await expect(call(name, { taskId, ...extra }), name).rejects.toThrow(new RegExp(`^unknown scheduled task ${taskId}$`));
         if (name === "schedule_read") continue;
-        const { rows } = await card(name, { taskId, ...extra });
-        expect(rows.Problem).toBe(`unknown scheduled task ${taskId} The call will fail.`);
+        const { title, rows } = await card(name, { taskId, ...extra });
+        expect(title).not.toContain("Invoices");
+        expect(rows.Problem).toBe(`unknown scheduled task ${taskId}. The call will fail.`);
         expect(JSON.stringify(rows)).not.toContain("secret");
       }
     await expect(call("schedules_list", { project: "billing" })).rejects.toThrow("call request_access");
@@ -171,6 +188,16 @@ describe("managing a task", () => {
       await call("schedule_update", { taskId: id, prompt: "new prompt" });
       expect(tasks()[0]).toMatchObject({ prompt: "new prompt", mode: "default", name: "Renamed" });
     }
+  });
+
+  it("a new prompt on a task without an engine never stays without both engine and mode", async () => {
+    const { call, scheduler, tasks, settings } = setup({ mode: "config" });
+    settings.sessions.engine = "opencode";
+    const { id } = (await scheduler.create({ name: "n", prompt: "old", cwd: FULL, target: { kind: "main" }, schedule: { kind: "manual" } })) as { id: string };
+    await call("schedule_update", { taskId: id, prompt: "model text" });
+    // Unset mode means OpenCode's config only while the Engine is pinned: a later Project default could be Claude with bypass.
+    expect(tasks()[0]).toMatchObject({ engine: "opencode", prompt: "model text" });
+    expect(tasks()[0]!.mode).toBeUndefined();
   });
 
   it("another engine clears model and effort", async () => {
@@ -201,6 +228,13 @@ describe("managing a task", () => {
     expect(await call("schedule_delete", { taskId: id })).toEqual({ deleted: true });
     expect(tasks()).toEqual([]);
   });
+});
+
+it("the card's rows reach the request the OpenCode engines show", async () => {
+  const shown: unknown[][] = [];
+  const details = [{ label: "Prompt", value: "x" }];
+  showDaemonCard({ opts: { permissionCard: async () => ({ input: {}, title: "t", details }) } as never, id: "s", tool: "mcp__assistant__schedule_run", input: {}, pending: () => true, show: (...a) => void shown.push(a), allowOnce: () => {} });
+  await vi.waitFor(() => expect(shown).toEqual([["t", undefined, details]]));
 });
 
 it.each([
