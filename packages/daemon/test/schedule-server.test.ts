@@ -12,7 +12,7 @@ import type { ScheduledRun, ScheduledTaskInput, ServerMessage } from "@claude-ui
 import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@claude-ui/protocol";
 import { createDaemon } from "../src/server.ts";
 import { createSettings } from "../src/settings.ts";
-import { calls, fakeQuery, inputs, permissionQuery, permissionResults } from "./fake-query.ts";
+import { calls, fakeQuery, inputs, limitQuery, limitState, permissionQuery, permissionResults } from "./fake-query.ts";
 import { FINISH_DELAY_MS } from "../src/push.ts";
 
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
@@ -213,7 +213,7 @@ describe("scheduled tasks in the daemon", { timeout: 30_000 }, () => {
     h.later(61_000);
     const [run] = await h.ended(t.id);
     expect(run).toMatchObject({ outcome: "finished", reason: { code: "permission_timeout" }, requestTimedOut: { minutes: 1 } });
-    expect(permissionResults[before]).toMatchObject({ behavior: "deny", message: expect.stringContaining("within 1 minutes") });
+    expect(permissionResults[before]).toMatchObject({ behavior: "deny", message: expect.stringContaining("within 1 minute,") });
     expect(permissionResults[before]).not.toHaveProperty("interrupt", true);
   });
 
@@ -253,5 +253,76 @@ describe("scheduled tasks in the daemon", { timeout: 30_000 }, () => {
     expect(h.pushes.map((p) => p.body)).toEqual(["Two tests fail."]);
     expect((await h.sessions()).find((s) => s.id === run!.sessionId)!.archived).toBeFalsy();
   });
-});
 
+  // GH-1449: the archive of a quiet run was cancelled by a prompt, not by a queued message.
+  it("keeps the session of a quiet run that the user goes on with through the queue", { tags: ["regression"] }, async () => {
+    const tagged: string[] = [];
+    const history = { listSessions: async () => [], getSessionInfo: async () => undefined, tagSession: async (id: string, tag: string | null) => void (tag && tagged.push(id)) };
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let turns = 0;
+    const query = ((a: Parameters<typeof fakeQuery>[0]) => {
+      const stream = (async function* () {
+        for await (const _ of a.prompt) {
+          const base = { uuid: randomUUID(), session_id: a.options!.sessionId };
+          yield { type: "system", subtype: "init", ...base };
+          const first = !turns++;
+          if (first) await gate;
+          yield { type: "assistant", ...base, parent_tool_use_id: null, message: { id: `m${turns}`, role: "assistant", content: [{ type: "text", text: first ? "NOTHING_TO_REPORT" : "Because." }], usage: { input_tokens: 1, output_tokens: 1 } } };
+          yield { type: "result", subtype: "success", ...base, is_error: false, duration_ms: 1, total_cost_usd: 0, result: "", usage: { input_tokens: 0, output_tokens: 0 }, permission_denials: [] };
+        }
+      })();
+      const controls = Object.entries(fakeQuery(a)).filter(([k]) => !["next", "return", "throw"].includes(k));
+      return Object.assign(stream, Object.fromEntries(controls));
+    }) as never;
+    const h = await watched({ query, history: history as never });
+    const t = await h.create();
+    await h.client.request({ type: "schedule.run", taskId: t.id });
+    const sessionId = await vi.waitFor(async () => {
+      const [run] = await h.history(t.id);
+      expect(run?.startedAt).toBeTruthy();
+      return run!.sessionId!;
+    });
+    expect((await h.client.request({ type: "session.enqueue", sessionId, text: "why?", images: [] })).type).toBe("reply");
+    release();
+    await h.ended(t.id);
+    await vi.waitFor(() => expect(turns).toBe(2));
+    // Over the 2 s grace of the archive.
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(tagged).toEqual([]);
+  });
+
+  it("sends one push, the pause, for the third failed turn", async () => {
+    const h = await watched({
+      query: ((a: Parameters<typeof fakeQuery>[0]) => {
+        const stream = (async function* () {
+          for await (const _ of a.prompt) {
+            const base = { uuid: randomUUID(), session_id: a.options!.sessionId };
+            yield { type: "system", subtype: "init", ...base };
+            yield { type: "result", subtype: "error_during_execution", ...base, is_error: true, duration_ms: 1, total_cost_usd: 0, errors: ["broken"], usage: { input_tokens: 0, output_tokens: 0 }, permission_denials: [] };
+          }
+        })();
+        const controls = Object.entries(fakeQuery(a)).filter(([k]) => !["next", "return", "throw"].includes(k));
+        return Object.assign(stream, Object.fromEntries(controls));
+      }) as never,
+    });
+    const t = await h.create();
+    for (const n of [1, 2, 3]) {
+      await h.client.request({ type: "schedule.run", taskId: t.id });
+      await h.ended(t.id, n);
+      await settle();
+    }
+    expect(h.pushes).toHaveLength(3);
+    expect(h.pushes[2]!.body).toMatch(/^Paused after 3 failed runs/);
+  });
+
+  it("keeps a run at the usage limit active until the turn after the continue ended", async () => {
+    Object.assign(limitState, { inSeconds: 1, resetsAt: 0 });
+    const h = await watched({ query: limitQuery as never, autoContinue: { graceMs: 20, gapMs: 20, retryMs: 50 } });
+    const t = await h.create({ prompt: "limit" });
+    await h.client.request({ type: "schedule.run", taskId: t.id });
+    const [run] = await h.ended(t.id);
+    expect(run).toMatchObject({ outcome: "finished" });
+    expect(promptsSent().filter((p) => p.includes("continue"))).not.toEqual([]);
+  });
+});

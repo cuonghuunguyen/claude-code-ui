@@ -231,7 +231,7 @@ describe("Codex engine", () => {
     const { task } = (await d.request({ type: "schedule.create", task: { name: "nightly", prompt: "p", cwd: d.project, target: { kind: "main" }, schedule: { kind: "manual" }, engine: "codex", permissionTimeoutMinutes: 1 } })).result;
     await d.request({ type: "schedule.run", taskId: task.id });
     await until(() => d.answers().length > 0);
-    expect(d.answers()).toEqual([{ answers: { colour: { answers: [expect.stringContaining("within 1 minutes")] } } }]);
+    expect(d.answers()).toEqual([{ answers: { colour: { answers: [expect.stringContaining("within 1 minute,")] } } }]);
   });
 
   it("a version 7 id with a Claude transcript opens as Claude, an unknown one does not reach Claude, version 4 is unchanged", async () => {

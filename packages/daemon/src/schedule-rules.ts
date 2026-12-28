@@ -12,5 +12,7 @@ This includes a check that found no problem and a search that found nothing new;
 /** The last non-empty line is the marker, Markdown emphasis around it allowed. */
 export const nothingToReport = (text?: string) => /^[\s>*_`"]*NOTHING_TO_REPORT[\s*_`".]*$/.test(text?.trimEnd().split("\n").at(-1) ?? "");
 
+export const minutesText = (n: number) => `${n} ${n === 1 ? "minute" : "minutes"}`;
+
 export const timeoutMessage = (minutes: number) =>
-  `No user was available to answer this request within ${minutes} minutes, so claude-ui denied it (scheduled run). Do not ask for it again: go on without it, and say in your last message what you could not do.`;
+  `No user was available to answer this request within ${minutesText(minutes)}, so claude-ui denied it (scheduled run). Do not ask for it again: go on without it, and say in your last message what you could not do.`;

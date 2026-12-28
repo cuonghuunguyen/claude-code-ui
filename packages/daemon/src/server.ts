@@ -1165,6 +1165,8 @@ export function createDaemon(opts: {
       if (item.discussion) return sendAnnounce(s, item);
       const err = item.bash ? await runBash(s, item.text) : await sendPrompt(s, item.text, item.images);
       if (!err && !item.bash) autoContinue.cancel(id);
+      // As a prompt sent at once: the session the user goes on with is not archived.
+      if (!err) compactArchive.cancel(id);
       return err;
     },
     show: (id, items, held) =>

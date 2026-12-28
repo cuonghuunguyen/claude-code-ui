@@ -453,7 +453,7 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     await d.ok({ type: "schedule.run", taskId: task.id });
     const path = new RegExp(`/${kind}/.+/reply$`);
     await until(() => d.requests("POST", path).length > 0);
-    const message = expect.stringContaining("within 1 minutes");
+    const message = expect.stringContaining("within 1 minute,");
     expect(d.requests("POST", path)[0]!.body).toEqual(kind === "permission" ? { reply: "reject", message } : { answers: [[message]] });
   });
 

@@ -199,7 +199,7 @@ describe("OpenCode 2 sessions", { timeout: TEST_MS }, () => {
     await d.ok({ type: "schedule.run", taskId: task.id });
     const [method, path] = kind === "question" ? ["DELETE", /\/form\/[^/]+$/] as const : ["POST", /\/permission\/.+\/reply$/] as const;
     await until(() => d.requests(method, path).length > 0);
-    const message = expect.stringContaining("within 1 minutes");
+    const message = expect.stringContaining("within 1 minute,");
     // The client sends a cancel's message in the query.
     const sent = d.requests(method, path)[0]!;
     expect(kind === "question" ? sent.query : sent.body).toMatchObject(kind === "question" ? { message } : { decision: "reject", message });

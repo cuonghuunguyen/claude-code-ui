@@ -345,10 +345,27 @@ describe("scheduler", () => {
     expect(idle.notes).toEqual([]);
     await bad.run(t.id);
     expect(bad.row(t.id).enabled).toBe(false);
-    expect(bad.notes).toEqual(["Failed · it failed", "Failed · it failed", expect.stringMatching(/^Paused after 3 failed runs · it failed/)]);
+    expect(bad.notes).toEqual(["Failed · it failed", "Failed · it failed", "Paused after 3 failed runs · it failed"]);
+    expect(bad.history(t.id)[0]!.reason?.message).toBe("it failed. The task was paused after 3 failed runs in a row");
     await bad.s.update(t.id, { enabled: true });
     await bad.run(t.id);
     expect(bad.row(t.id).enabled).toBe(true);
+  });
+
+  it("does not archive a session that got a prompt while the end of its run was saved", { tags: ["regression"] }, async () => {
+    const { dir, clock } = fresh();
+    const d = daemon(dir, clock);
+    const t = await d.create({ kind: "manual" });
+    await d.run(t.id);
+    const id = d.starts[0]!.sessionId;
+    d.s.observe({ id }, { part: { type: "assistant_text", id: "a", text: "NOTHING_TO_REPORT" } as never });
+    const ended = d.end(id);
+    await Promise.resolve();
+    await Promise.resolve();
+    await d.s.busyChanged(id, true);
+    await ended;
+    expect(d.history(t.id)[0]!.outcome).toBe("nothing_to_report");
+    expect(d.archived).toEqual([]);
   });
 
   it("starts the count again after a run that succeeded", async () => {
