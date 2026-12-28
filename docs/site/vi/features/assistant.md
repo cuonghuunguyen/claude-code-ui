@@ -6,7 +6,7 @@
 
 1. Bấm **+** ở nhóm **Assistant** được ghim trên thanh bên, dưới Focus. Hoặc bấm nút tròn Assistant ở góc dưới bên phải trang (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>, trên macOS <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>) để mở nó đè lên trang hiện tại. Trên điện thoại, dùng nút Assistant trong ngăn kéo.
 2. Chọn engine và model trong bản nháp mới như ở phiên mới: Claude hoặc OpenCode.
-3. Hỏi bằng lời thường, ví dụ: "Phiên nào đang chờ tôi?", "Bắt đầu một phiên trong *dự án* sửa test đang lỗi và báo tôi khi xong", "Bật thông báo ở đâu?".
+3. Hỏi bằng lời thường, ví dụ: "Phiên nào đang chờ tôi?", "Bắt đầu một phiên trong *dự án* sửa test đang lỗi và báo tôi khi xong", "Bật thông báo ở đâu?", "Mỗi ngày làm việc lúc 9 giờ, phân loại các issue mới trong *dự án*".
 4. Khi Assistant cần một dự án chưa có quyền, một thẻ hỏi bạn **Approve** hoặc **Deny**.
 
 ## Quyền truy cập {#access}
@@ -25,6 +25,7 @@
 | --- | --- |
 | Xem | Liệt kê dự án và phiên, đọc bản ghi, tìm trong bản ghi, git status và diff, mức dùng |
 | Điều khiển | Bắt đầu, gửi tới, ngắt, đóng, cấu hình, fork, tua lại, đổi tên, lưu trữ và xóa phiên của dự án có quyền. Gửi tới nhiều phiên cùng lúc hiện một thẻ với một hàng cho mỗi phiên; bỏ chọn hàng bạn không muốn |
+| Lịch chạy | Tạo, đổi, tạm dừng, chạy và xóa tác vụ định kỳ của dự án có quyền, và cho biết các lần chạy đã làm gì. Mỗi thay đổi sẽ xin phép bạn và hiện dự án, lịch, chế độ quyền và toàn bộ prompt |
 | Theo dõi | Được đánh thức khi phiên được theo dõi xong, hỏi, cần quyền hoặc lỗi. Phiên do Assistant bắt đầu được theo dõi theo mặc định |
 | Cài đặt | Đọc và đổi cài đặt, cài đặt dự án, dự án, worktree và side. Một thay đổi sẽ xin phép bạn |
 | Mod, MCP, skill | Liệt kê, cài, bật hoặc tắt (phạm vi người dùng) |

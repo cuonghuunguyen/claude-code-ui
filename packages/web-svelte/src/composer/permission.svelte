@@ -116,6 +116,13 @@
           </li>
         {/each}
       </ul>
+    {:else if part.details}
+      <dl class="grid gap-x-3 gap-y-1 rounded-md bg-muted p-2 sm:grid-cols-[auto_1fr]" data-testid="permission-details">
+        {#each part.details as d, i (i)}
+          <dt class="text-muted-foreground text-xs sm:pt-0.5">{d.label}</dt>
+          <dd class="max-h-48 min-w-0 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] max-sm:mb-1">{d.value}</dd>
+        {/each}
+      </dl>
     {:else if draft === undefined}
       <pre class="max-h-48 overflow-auto rounded-md bg-muted p-2 font-mono text-xs">{inputText(part.input)}</pre>
     {:else}

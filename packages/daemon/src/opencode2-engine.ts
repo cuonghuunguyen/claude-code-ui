@@ -1480,7 +1480,7 @@ class OpenCode2Session implements EngineSession {
       tool,
       input,
       pending: () => this.reqs.has(id),
-      show: (cardTitle, onAllow) => this.session.request({ part: { ...part, ...(cardTitle !== undefined && { title: cardTitle }) }, onAllow, reply }),
+      show: (cardTitle, onAllow, details) => this.session.request({ part: { ...part, ...(cardTitle !== undefined && { title: cardTitle }), ...(details && { details }) }, onAllow, reply }),
       allowOnce: () => this.answer(id, { kind: "allow", decision: "allow" }),
     });
     if (!daemonCard) this.session.request({ part: { ...part, ...(title !== undefined && { title }) }, reply });

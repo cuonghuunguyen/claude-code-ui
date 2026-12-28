@@ -173,6 +173,26 @@ describe("edit before accept", () => {
   });
 });
 
+describe("card details (GH-1451)", () => {
+  it("shows the rows as plain text instead of the raw input; Allow once sends no updatedInput", async () => {
+    const answers: PermissionAnswer[] = [];
+    const details = [
+      { label: "Schedule", value: "Weekdays, 09:00 (Europe/Prague)" },
+      { label: "Prompt", value: "<b>triage</b> new issues" },
+    ];
+    const el = await render({ part: request({ tool: "mcp__assistant__schedule_create", input: { expr: "0 9 * * 1-5" }, details, suggestions: [] }), onRespond: (a: PermissionAnswer) => answers.push(a) });
+    const dl = el.querySelector('[data-testid="permission-details"]')!;
+    expect([...dl.querySelectorAll("dt")].map((n) => n.textContent)).toEqual(["Schedule", "Prompt"]);
+    expect([...dl.querySelectorAll("dd")].map((n) => n.textContent)).toEqual(["Weekdays, 09:00 (Europe/Prague)", "<b>triage</b> new issues"]);
+    expect(dl.querySelector("b")).toBeNull();
+    expect(el.textContent).not.toContain("0 9 * * 1-5");
+    [...el.querySelectorAll<HTMLButtonElement>(".flex-wrap.justify-end button")].find((b) => b.textContent!.trim() === "Allow once")!.click();
+    flushSync();
+    expect(answers).toHaveLength(1);
+    expect((answers[0] as { updatedInput?: unknown }).updatedInput).toBeUndefined();
+  });
+});
+
 describe("batch card (GH-1288)", () => {
   const rows = [{ id: "a", label: "Fix login" }, { id: "b", label: "Docs" }, { id: "c", label: "API" }];
   const batch = (over: Partial<PermissionRequest> = {}) =>

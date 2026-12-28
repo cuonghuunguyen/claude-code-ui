@@ -198,7 +198,7 @@ export class ToolCalls {
     const shown = card?.input ?? input;
     call.card = `codex:${randomUUID()}`;
     session.request({
-      part: { type: "permission_request", id: call.card, requestId: call.card, toolUseId: call.id, tool: call.name, input: shown, ...(card?.title && { title: card.title }), noEdit: true, suggestions: [], settled: false, at: Date.now() },
+      part: { type: "permission_request", id: call.card, requestId: call.card, toolUseId: call.id, tool: call.name, input: shown, ...(card?.title && { title: card.title }), ...(card?.details && { details: card.details }), noEdit: true, suggestions: [], settled: false, at: Date.now() },
       onAllow: card?.onAllow,
       reply: (r) => {
         this.o.settled();

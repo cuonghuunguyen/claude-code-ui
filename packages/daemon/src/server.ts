@@ -1916,6 +1916,7 @@ export function createDaemon(opts: {
     deleteSessionById,
     createIn,
     removeIn,
+    scheduler: () => scheduler,
     settingsWrite: (patch) => {
       const r = writeSettings(ctx, { sameHost: false, fromHub: false }, patch, () => appSettings.set(patch));
       return "code" in r ? r : undefined;
