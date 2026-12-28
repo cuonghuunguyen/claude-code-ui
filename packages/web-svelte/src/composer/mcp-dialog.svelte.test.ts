@@ -254,6 +254,55 @@ it("Authenticate opens the sign-in page, waits with Check connection and the pas
   open.mockRestore();
 });
 
+async function signInByPage(result: () => unknown) {
+  vi.spyOn(window, "open").mockReturnValue({ opener: {}, location: { href: "" }, close: vi.fn() } as never);
+  const d = await render(
+    {
+      "mcp.authenticate": (m) => ({ authUrl: "https://auth/x", requiresUserAction: true, ...(!(m as { manual?: boolean }).manual && { callback: "f1" }) }),
+      "mcp.authResult": result,
+    },
+    { server: "auth" },
+  );
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  await click(d.button("Authenticate"));
+  const poll = async () => {
+    vi.advanceTimersByTime(2000);
+    await settle();
+  };
+  return { ...d, poll };
+}
+
+it("a sign-in that returns to claude-ui shows no paste field and ends with Connected", async () => {
+  let state = "waiting";
+  const d = await signInByPage(() => ({ state }));
+  expect(q("mcp-auth-wait")!.textContent).toContain("Finish signing in in the browser tab. This window updates by itself.");
+  expect(q("mcp-callback")).toBeNull();
+  await d.poll();
+  expect(d.calls.filter((c) => c.type === "mcp.authResult")).toEqual([{ type: "mcp.authResult", id: "f1" }]);
+  state = "done";
+  d.setServers(SERVERS.map((s) => (s.name === "auth" ? { ...s, status: "connected" as const } : s)));
+  await d.poll();
+  expect(q("mcp-auth-wait")).toBeNull();
+  expect(q("banner-success")).not.toBeNull();
+});
+
+it("a refused sign-in ends the waiting and says so", async () => {
+  const d = await signInByPage(() => ({ state: "denied" }));
+  await d.poll();
+  expect(q("mcp-auth-wait")).toBeNull();
+  expect(q("banner-error")!.textContent).toContain("The sign-in was cancelled or refused.");
+  expect(d.button("Authenticate")).toBeTruthy();
+});
+
+it("Paste the address instead starts the sign-in again with the paste field", async () => {
+  const d = await signInByPage(() => ({ state: "waiting" }));
+  await click(q("mcp-paste-instead") as HTMLElement);
+  expect(d.calls.filter((c) => c.type === "mcp.authenticate").at(-1)).toMatchObject({ manual: true });
+  expect(q("mcp-callback")).not.toBeNull();
+  expect(q("mcp-paste-instead")).toBeNull();
+  expect(document.activeElement).toBe(q("mcp-callback"));
+});
+
 it("Authenticate does not open a sign-in URL that is not https (or http on this machine)", async () => {
   const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
   const open = vi.spyOn(window, "open").mockReturnValue(tab as never);

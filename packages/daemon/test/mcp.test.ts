@@ -3,6 +3,7 @@
 import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { get } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
@@ -40,6 +41,10 @@ const started: Options[] = [];
 const closedQueries: Options[] = [];
 /** Set: the next toggles reject, as the CLI does when the server it just enabled cannot connect. */
 let toggleError: string | undefined;
+/** Set: the authorization server refuses claude-ui's redirect address. */
+let refuseRedirect = false;
+/** The `state` of the next sign-ins. */
+let oauthState = "s";
 
 function mcpQuery(args: { prompt: AsyncIterable<SDKUserMessage>; options?: Options }) {
   const options = args.options ?? {};
@@ -54,7 +59,10 @@ function mcpQuery(args: { prompt: AsyncIterable<SDKUserMessage>; options?: Optio
       if (toggleError) throw new Error(toggleError);
     }),
     reconnectMcpServer: rec("reconnectMcpServer"),
-    mcpAuthenticate: rec("mcpAuthenticate", () => ({ authUrl: "https://auth.example/authorize?state=s", requiresUserAction: true, callbackExpected: true })),
+    mcpAuthenticate: rec("mcpAuthenticate", (_n, redirectUri) => {
+      if (redirectUri && refuseRedirect) throw new Error("redirect_uri not allowed");
+      return { authUrl: `https://auth.example/authorize?state=${oauthState}${redirectUri ? `&redirect_uri=${encodeURIComponent(String(redirectUri))}` : ""}`, requiresUserAction: true, callbackExpected: true };
+    }),
     mcpClearAuth: rec("mcpClearAuth"),
     mcpSubmitOAuthCallbackUrl: rec("mcpSubmitOAuthCallbackUrl", (_n, url) => {
       if (!String(url).includes("code=")) throw new Error("Invalid callback URL — no authorization code, or it belongs to a different sign-in attempt (state mismatch). The flow is still open; retry");
@@ -73,13 +81,16 @@ const http = createDaemon({
   token,
   cli: async (args, cwd) => (cliCalls.push({ args, cwd }), { ...cliResult }),
   configHoldMs: HOLD_MS,
+  hostnames: ["box.example.com"],
 });
 await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
 const { port } = http.address() as AddressInfo;
 afterAll(() => void http.close());
 
-function client() {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { origin: `http://127.0.0.1:${port}` });
+/** `remote`: a browser that reaches the daemon as `box.example.com` over this scheme. */
+function client(remote?: "http" | "https") {
+  const at = remote ? { origin: `${remote}://box.example.com`, headers: { host: "box.example.com" } } : { origin: `http://127.0.0.1:${port}` };
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], at);
   const inbox: ServerMessage[] = [];
   ws.on("message", (d) => inbox.push(JSON.parse(String(d))));
   const waitFor = (pred: (m: ServerMessage) => boolean) =>
@@ -292,6 +303,65 @@ describe("mcp.*", () => {
     Object.assign(cliResult, { code: 1, stderr: "MCP server ok already exists in local config\nmore" });
     expect(await c.request({ type: "mcp.add", cwd: project, name: "ok", scope: "local", config: http })).toMatchObject({ type: "error", message: "MCP server ok already exists in local config" });
     Object.assign(cliResult, { code: 0, stderr: "" });
+    c.ws.close();
+  });
+
+  const CALLBACK = "https://box.example.com/mcp/callback";
+  /** The sign-in page sends the browser to the callback page of the daemon. */
+  // Not `fetch`: it sends `sec-fetch-mode: cors`, which the page refuses.
+  const comeBack = (query: string) =>
+    new Promise<string>((resolve) =>
+      get(`http://127.0.0.1:${port}/mcp/callback?${query}`, (res) => {
+        let body = "";
+        res.on("data", (d) => (body += d));
+        res.on("end", () => resolve(body));
+      }),
+    );
+  const submitted = () => mcpCalls.filter((x) => x.call === "mcpSubmitOAuthCallbackUrl");
+
+  it("a browser on another machine over HTTPS signs in without a pasted address", async () => {
+    await sleep(HOLD_MS + 100);
+    oauthState = "remote1";
+    const c = await client("https");
+    const r = (await c.request({ type: "mcp.authenticate", cwd: quiet, name: "ctx", redirectUri: "https://evil.example/mcp/callback" })).result as { callback: string; authUrl: string };
+    const start = mcpCalls.at(-1)!;
+    expect(start).toMatchObject({ call: "mcpAuthenticate", args: ["ctx", CALLBACK, { redirectUriOnly: true }] });
+    // Longer than the hold, without any poll: a phone suspends the tab.
+    await sleep(HOLD_MS * 2);
+    expect(await comeBack("code=abc&state=remote1")).toContain("Signed in");
+    expect(submitted().at(-1)).toMatchObject({ args: ["ctx", `${CALLBACK}?code=abc&state=remote1`], options: start.options });
+    // The fake's list still says needs-auth for no server of this name.
+    expect((await c.request({ type: "mcp.authResult", id: r.callback })).result).toEqual({ state: "done" });
+    expect(closedQueries).toContain(start.options);
+    c.ws.close();
+  });
+
+  it.each(["plain HTTP", "a client ID", "a refused address"])("keeps the pasted address for %s", async (why) => {
+    oauthState = `paste-${why.length}`;
+    const c = await client(why === "plain HTTP" ? "http" : "https");
+    const config = statuses[0]!.config as { oauth?: object };
+    if (why === "a client ID") config.oauth = { clientId: "abc" };
+    refuseRedirect = why === "a refused address";
+    try {
+      const r = (await c.request({ type: "mcp.authenticate", cwd: project, name: "ctx" })).result;
+      expect(r).toEqual({ authUrl: `https://auth.example/authorize?state=${oauthState}`, requiresUserAction: true });
+      expect(mcpCalls.at(-1)).toMatchObject({ call: "mcpAuthenticate", args: ["ctx"] });
+    } finally {
+      delete config.oauth;
+      refuseRedirect = false;
+      c.ws.close();
+    }
+  });
+
+  it("gives the callback to the process that started the sign-in, also when a session started since", { tags: ["regression"] }, async () => {
+    oauthState = "before-session";
+    const c = await client("https");
+    await c.request({ type: "mcp.authenticate", cwd: project, name: "ctx" });
+    const start = mcpCalls.at(-1)!;
+    const { result } = (await c.request({ type: "session.create", cwd: project })) as unknown as { result: { session: { id: string } } };
+    await c.request({ type: "session.prompt", sessionId: result.session.id, text: "hi" });
+    await c.request({ type: "mcp.oauthCallback", cwd: project, sessionId: result.session.id, name: "ctx", callbackUrl: "http://localhost:5555/callback?code=x&state=before-session" });
+    expect(submitted().at(-1)!.options).toBe(start.options);
     c.ws.close();
   });
 });

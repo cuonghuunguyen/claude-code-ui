@@ -1,3 +1,5 @@
+import { appendFileSync } from "node:fs";
+import { createServer } from "node:http";
 // The configuration of the fake `codex` binary: MCP servers and skills. Shapes and texts are those of Codex 0.179.0, recorded with a throwaway CODEX_HOME;
 // the sign-in follows the schema only: it was never run.
 // FAKE_CODEX_MCP: JSON {user, project, untrusted, system: {name: entry of config.toml}, status: {name: {toolsError, authStatus, tools, plugin}}, ms: how long each list takes (a list of
@@ -83,12 +85,31 @@ export function createConfig({ env, send }) {
       case "config/mcpServer/reload":
         return reply({});
       case "mcpServer/oauth/login": {
-        const { url = "https://auth.example.com/authorize?state=fake-state", error, ms = 50 } = mcp.login ?? {};
-        reply({ authorizationUrl: url, loginId: "login-1" });
-        setTimeout(() => {
+        let { url = "https://auth.example.com/authorize?state=fake-state", error, ms = 50, listen } = mcp.login ?? {};
+        const option = (key) => process.argv.find((a) => a.startsWith(`${key}=`))?.slice(key.length + 1);
+        const own = option("mcp_oauth_callback_url");
+        const done = () => {
           if (!error) mcp.status[params.name] = { authStatus: "oAuth" };
           send({ method: "mcpServer/oauthLogin/completed", params: { name: params.name, threadId: null, loginId: "login-1", success: !error, ...(error && { error: error.replaceAll("{URL}", url) }) } });
-        }, ms);
+        };
+        if (!own && !listen) {
+          reply({ authorizationUrl: url, loginId: "login-1" });
+          setTimeout(done, ms);
+          return true;
+        }
+        // A callback listener as the real one: the redirect arrives at it; `code=bad` fails the sign-in.
+        const listener = createServer((req, res) => {
+          env.FAKE_CODEX_LOG && appendFileSync(env.FAKE_CODEX_LOG, `${JSON.stringify({ pid: process.pid, callback: req.url })}\n`);
+          res.end("ok");
+          listener.close();
+          if (new URL(req.url, "http://x").searchParams.get("code") === "bad") error = "invalid_grant for {URL}";
+          done();
+        });
+        listener.listen(Number(option("mcp_oauth_callback_port") ?? 0), "127.0.0.1", () => {
+          const redirect = own ? `${own}/cb1` : `http://127.0.0.1:${listener.address().port}/callback`;
+          reply({ authorizationUrl: `https://auth.example.com/authorize?redirect_uri=${encodeURIComponent(redirect)}&state=s1`, loginId: "login-1" });
+        });
+        listener.unref();
         return true;
       }
       case "skills/list":

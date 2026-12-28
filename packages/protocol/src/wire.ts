@@ -627,7 +627,19 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** Reply McpListResult. */
   | { type: "mcp.reconnect"; cwd: string; sessionId?: string; engine?: Engine; name: string }
   /** Reply McpAuthResult; the CLI then waits for the OAuth redirect on its callback port. */
-  | { type: "mcp.authenticate"; cwd: string; sessionId?: string; engine?: Engine; name: string }
+  | {
+      type: "mcp.authenticate";
+      cwd: string;
+      sessionId?: string;
+      engine?: Engine;
+      name: string;
+      /** The user pastes the address: do not let the sign-in page return to claude-ui. */
+      manual?: boolean;
+      /** Set by the Hub only (deleted from a browser's message): the address of this Hub's callback page. An Engine that cannot use it answers its default flow. */
+      redirectUri?: string;
+    }
+  /** How the sign-in with the flow id `McpAuthResult.callback` ended; reply McpAuthState. */
+  | { type: "mcp.authResult"; id: string }
   /** The redirect URL pasted from a browser that could not reach the CLI's callback port. */
   | { type: "mcp.oauthCallback"; cwd: string; sessionId?: string; engine?: Engine; name: string; callbackUrl: string }
   /** HTTP/SSE servers only. */
@@ -1558,7 +1570,8 @@ export type McpServerInfo = {
 /** `applied` false: saved, but the Engine loads it when the sessions of the folder are idle (OpenCode). Absent = applied. */
 export type McpListResult = { servers: McpServerInfo[]; applied?: boolean };
 /** `requiresUserAction`: the user signs in at `authUrl`; the server connects once the CLI got the redirect. */
-export type McpAuthResult = { authUrl?: string; requiresUserAction: boolean; /** OpenCode on a browser from the daemon machine: OpenCode opened the sign-in tab itself (no `authUrl`, nothing to paste). */ opened?: boolean };
+export type McpAuthResult = { authUrl?: string; requiresUserAction: boolean; /** OpenCode on a browser from the daemon machine: OpenCode opened the sign-in tab itself (no `authUrl`, nothing to paste). */ opened?: boolean; /** The sign-in page returns to claude-ui: ask `mcp.authResult` with this id; nothing to paste. */ callback?: string };
+export type McpAuthState = { state: "waiting" | "done" | "denied" | "failed" | "expired"; error?: string };
 /** Add form values as `claude mcp add` takes them: `env` "KEY=value", `headers` "Header-Name: value". */
 export type McpAddConfig =
   | { transport: "stdio"; command: string; args: string[]; env: string[] }

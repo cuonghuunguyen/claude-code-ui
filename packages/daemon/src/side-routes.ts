@@ -3,7 +3,7 @@
 import type { ClientMessage } from "@claude-ui/protocol";
 
 /** What the router does when the destination is a Side (the Hub's own daemon always runs the message as is). */
-export type OnSide = "forward" | "unsupported" | "media" | "page" | "wslApp";
+export type OnSide = "forward" | "unsupported" | "media" | "page" | "signIn" | "wslApp";
 
 /**
  * `by` = how the destination is found; each class reads only its own field(s):
@@ -24,6 +24,8 @@ const HUB: Route = { by: "hub" };
 const REQUEST: Route = { by: "request" };
 const FAN_OUT: Route = { by: "fanOut" };
 const SESSION: Route = { by: "session" };
+/** `mcp.authenticate`: the sign-in page returns to the Hub, which hands the address to the Side (`opts.signIn`). */
+const SESSION_OR_PATH_SIGN_IN: Route = { by: "sessionOrPath", onSide: "signIn" };
 /** `artifact.preview`: the side builds the preview, the hub issues its own URL and streams the bytes (`opts.page`). */
 const SESSION_PAGE: Route = { by: "session", onSide: "page" };
 const SESSION_OR_PATH: Route = { by: "sessionOrPath" };
@@ -237,7 +239,8 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "mcp.list": SESSION_OR_PATH,
   "mcp.toggle": SESSION_OR_PATH,
   "mcp.reconnect": SESSION_OR_PATH,
-  "mcp.authenticate": SESSION_OR_PATH,
+  "mcp.authenticate": SESSION_OR_PATH_SIGN_IN,
+  "mcp.authResult": HUB,
   "mcp.oauthCallback": SESSION_OR_PATH,
   "mcp.clearAuth": SESSION_OR_PATH,
   "mcp.add": PATH,

@@ -7,6 +7,7 @@ import type { InstalledPlugin, McpAddConfig, McpAuthResult, McpListResult, McpSe
 import { ASSISTANT_SERVER, DAEMON_SERVER } from "./daemon-mcp.ts";
 import { EngineError, type EngineConfig } from "./engine-catalogue.ts";
 import { ConfigFileError, displayPath, docsOf, editFileAt, editFiles, editLists, editProjectFile, editProjectList, fileShape, globalDir, listsOf, globalFiles, globalWriteTarget, projectDocs, readProjectValue, shapeOf, writeTarget } from "./opencode-config-file.ts";
+import { freePort } from "./mcp-callback.ts";
 import { MCP_WAIT_MS, NAME, mapStatus, pairs } from "./opencode-config-mcp.ts";
 import { canon, inPluginFolder, normalize, REMOVE_GAP, specOf } from "./opencode-config-plugins.ts";
 import { matches } from "./opencode-config-skills.ts";
@@ -87,12 +88,19 @@ function globalEntry(user: Map<string, { file: string; shape: "v1" | "v2" }[]>, 
   return isObject(v) ? (v as { type?: string; command?: string[]; url?: string }) : undefined;
 }
 
+/** How long a server keeps claude-ui's redirect address when the sign-in never ends. */
+const OVERRIDE_MS = 10 * 60_000;
+/** How long the exchange of a pasted or returned address is waited for. */
+const COMPLETE_MS = 30_000;
+
 export function createOpenCode2McpConfig(o: Config2Deps): EngineConfig["mcp"] {
   const { server } = o;
   const waitMs = o.waitMs ?? MCP_WAIT_MS;
   type Row = { name: string; status: { status: string; error?: string }; integrationID?: string };
   /** The sign-in attempt of each server being signed in (one at a time), by `<folder>\0<name>`. OpenCode 2 has no MCP sign-in route: it signs a server in through the OAuth attempt of its integration (as the provider login). */
   const attempts = new Map<string, { integrationID: string; attemptID: string }>();
+  /** The configuration of a server whose redirect address is claude-ui's for one sign-in (runtime only, by `<folder>\0<name>`). */
+  const overrides = new Map<string, { original: object; timer: NodeJS.Timeout }>();
   /** `GET /api/mcp` of a folder in flight: concurrent reads share it. */
   const reads = new Map<string, Promise<Row[]>>();
   const read = (cwd: string): Promise<Row[]> => {
@@ -108,6 +116,34 @@ export function createOpenCode2McpConfig(o: Config2Deps): EngineConfig["mcp"] {
     return hit;
   };
   const doc = async (cwd: string) => (await server.client().then((c) => documents(c, cwd))).reverse();
+
+  /** Gives the server its own configuration again. */
+  async function restore(key: string) {
+    const o = overrides.get(key);
+    if (!o) return;
+    forget(key);
+    const [cwd, name] = key.split("\0") as [string, string];
+    await server.client().then((c) => c.experimental.mcp.add({ server: name, location: { directory: cwd }, config: o.original as never })).catch(() => {});
+  }
+  function forget(key: string) {
+    clearTimeout(overrides.get(key)?.timer);
+    overrides.delete(key);
+  }
+  /**
+   * Runs the server with claude-ui's redirect address until the sign-in ends. False: it cannot (no runtime entry to take it from, its own redirect address or client ID).
+   * Only OpenCode's documents: `{env:…}` is resolved there, and a file of claude-ui's own reading is raw.
+   */
+  async function override(cwd: string, name: string, redirectUri: string): Promise<boolean> {
+    const entry = (await doc(cwd)).find((x) => x.info.mcp?.servers?.[name])?.info.mcp?.servers?.[name] as { type?: string; oauth?: false | { client_id?: string; redirect_uri?: string } } | undefined;
+    if (!entry || entry.type !== "remote" || entry.oauth === false || entry.oauth?.client_id || entry.oauth?.redirect_uri) return false;
+    const key = `${cwd}\0${name}`;
+    const timer = setTimeout(() => void restore(key), OVERRIDE_MS);
+    timer.unref();
+    overrides.set(key, { original: entry, timer });
+    const config = { ...entry, oauth: { ...entry.oauth, redirect_uri: redirectUri, callback_port: await freePort() } };
+    await (await server.client()).experimental.mcp.add({ server: name, location: { directory: cwd }, config: config as never });
+    return true;
+  }
 
   /** The server's row (with its `integrationID`). */
   const rowOf = async (cwd: string, name: string) => (await read(cwd)).find((r) => r.name === name);
@@ -130,46 +166,72 @@ export function createOpenCode2McpConfig(o: Config2Deps): EngineConfig["mcp"] {
       const s = await server.client().then((c) => c.integration.oauth.status({ integrationID: a.integrationID, attemptID: a.attemptID, location: { directory: cwd } })).then((r) => (r.data as unknown as { status: string }).status, () => "failed");
       if (s === "pending") continue;
       attempts.delete(key);
+      await restore(key);
       changed = true;
       if (s === "complete") await server.client().then((c) => c.experimental.mcp.connect({ server: name, location: { directory: cwd } })).catch(() => {});
     }
     return changed;
   }
-  async function authenticate(cwd: string, name: string): Promise<McpAuthResult> {
+  async function authenticate(cwd: string, name: string, redirectUri?: string): Promise<McpAuthResult> {
+    const key = `${cwd}\0${name}`;
+    await restore(key);
     const row = await rowOf(cwd, name);
     if (!row?.integrationID) throw fail("unsupported", "OpenCode 2 offers no sign-in for this server.");
-    const key = `${cwd}\0${name}`;
+    const integrationID = row.integrationID;
     const c = await server.client();
     const old = attempts.get(key);
     attempts.delete(key);
     if (old) await c.integration.oauth.cancel({ integrationID: old.integrationID, attemptID: old.attemptID, location: { directory: cwd } }).catch(() => {});
-    const methodID = await oauthMethod(cwd, row.integrationID);
-    const r = (await c.integration.oauth.connect({ integrationID: row.integrationID, location: { directory: cwd }, methodID })).data as unknown as { attemptID: string; url?: string };
-    if (!r.url) throw fail("login_failed", "OpenCode gave no sign-in page for this server.");
-    attempts.set(key, { integrationID: row.integrationID, attemptID: r.attemptID });
-    return { requiresUserAction: true, authUrl: r.url };
+    const connect = async (): Promise<McpAuthResult> => {
+      const methodID = await oauthMethod(cwd, integrationID);
+      const r = (await c.integration.oauth.connect({ integrationID, location: { directory: cwd }, methodID })).data as unknown as { attemptID: string; url?: string };
+      if (!r.url) throw fail("login_failed", "OpenCode gave no sign-in page for this server.");
+      attempts.set(key, { integrationID, attemptID: r.attemptID });
+      return { requiresUserAction: true, authUrl: r.url };
+    };
+    if (redirectUri)
+      try {
+        if (await override(cwd, name, redirectUri)) return await connect();
+      } catch {
+        // OpenCode refuses the address: its own flow, with the server's configuration.
+        await restore(key);
+      }
+    return connect();
   }
-  /** The code of the page that opened after the sign-in: the `code` of the pasted address, or the pasted code itself. */
+  /** The page that opened after the sign-in: OpenCode 2 takes its whole address. */
   async function finish(cwd: string, name: string, pasted: string) {
-    const a = attempts.get(`${cwd}\0${name}`);
+    const key = `${cwd}\0${name}`;
+    const a = attempts.get(key);
     if (!a) throw fail("login_failed", "The sign-in expired. Start it again.");
-    let code: string | null = pasted.trim();
-    try {
-      code = new URL(code).searchParams.get("code");
-    } catch {
-      // Not an address: the code itself.
+    const text = pasted.trim();
+    if (URL.canParse(text)) {
+      const q = new URL(text).searchParams;
+      if (!q.get("code") && !q.get("error")) throw fail("invalid_input", "The pasted address has no code. Paste the address of the page that opened after you signed in.");
     }
-    if (!code) throw fail("invalid_input", "The pasted address has no code. Paste the address of the page that opened after you signed in.");
+    const at = { integrationID: a.integrationID, attemptID: a.attemptID, location: { directory: cwd } };
+    const c = await server.client();
     try {
-      await server.client().then((c) => c.integration.oauth.complete({ integrationID: a.integrationID, attemptID: a.attemptID, location: { directory: cwd }, code: code! }));
+      await c.integration.oauth.complete({ ...at, code: text });
     } catch (e) {
       throw fail("login_failed", (e as { body?: { message?: string } }).body?.message ?? (e as Error).message);
     }
-    attempts.delete(`${cwd}\0${name}`);
-    await server.client().then((c) => c.experimental.mcp.connect({ server: name, location: { directory: cwd } })).catch(() => {});
+    // `complete` only hands the address over: the attempt says how the exchange went (a gone attempt: done).
+    for (const stop = Date.now() + COMPLETE_MS; ; await sleep(500)) {
+      const s = await c.integration.oauth.status(at).then((r) => r.data as unknown as { status: string; message?: string }, () => ({ status: "complete", message: undefined }));
+      if (s.status === "failed") {
+        attempts.delete(key);
+        await restore(key);
+        throw fail("login_failed", s.message ?? "The sign-in failed.");
+      }
+      if (s.status !== "pending" || Date.now() >= stop) break;
+    }
+    attempts.delete(key);
+    await restore(key);
+    await c.experimental.mcp.connect({ server: name, location: { directory: cwd } }).catch(() => {});
   }
   /** Signs the server out: its credentials go, then it connects again (and asks for the sign-in). */
   async function clearAuth(cwd: string, name: string) {
+    await restore(`${cwd}\0${name}`);
     const row = await rowOf(cwd, name);
     if (!row?.integrationID) throw fail("unsupported", "OpenCode 2 offers no sign-in for this server.");
     const c = await server.client();
@@ -246,6 +308,8 @@ export function createOpenCode2McpConfig(o: Config2Deps): EngineConfig["mcp"] {
 
   return async (msg, cwd) => {
     try {
+      // A removed or switched server must not come back with the old configuration.
+      if (msg.type === "mcp.remove" || msg.type === "mcp.toggle") forget(`${cwd}\0${msg.name}`);
       switch (msg.type) {
         case "mcp.list":
           return await list(cwd);
@@ -281,7 +345,7 @@ export function createOpenCode2McpConfig(o: Config2Deps): EngineConfig["mcp"] {
         }
         case "mcp.authenticate":
           named(msg.name);
-          return await authenticate(cwd, msg.name);
+          return await authenticate(cwd, msg.name, msg.redirectUri);
         case "mcp.oauthCallback":
           named(msg.name);
           await finish(cwd, msg.name, msg.callbackUrl);

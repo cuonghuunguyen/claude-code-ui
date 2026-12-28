@@ -46,6 +46,8 @@ export type CodexServerOptions = {
   version?: string;
   /** A process of `alone`: what it started (git, npm) is killed with it. With plugins on, its start would update every Git marketplace and its plugins (measured); an install, add or update works without. */
   helper?: true;
+  /** `-c` values of the process (`key=value`, no quotes: a value that is no TOML is taken as text). */
+  config?: string[];
 };
 
 type Json = Record<string, any>;
@@ -74,6 +76,11 @@ export type CodexServer = {
   alone<T>(method: string, params: unknown, timeoutMs: number): Promise<T>;
   /** A process of `alone` runs. */
   helping(): boolean;
+  /**
+   * A process of its own for one MCP sign-in, ended by its `close`: the callback address is a start option, and the sessions stay on the main process.
+   * It is not part of `helping`: other work goes on beside it.
+   */
+  signIn(config: string[]): CodexServer;
   running(): boolean;
   /** Codex is turned off: every request that does not stop something fails. */
   off(): boolean;
@@ -125,6 +132,8 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
   const probes = new Set<ChildProcess>();
   /** The processes of `alone`. */
   const helpers = new Set<CodexServer>();
+  /** The processes of `signIn`. */
+  const logins = new Set<CodexServer>();
   /** Bumped by reset() and close(): a start of before is dropped. */
   let gen = 0;
   let closed = false;
@@ -334,7 +343,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
   }
 
   function launch(cmd: string[]): Proc {
-    const run = invocation(cmd[0]!, [...cmd.slice(1), "app-server", ...(o.helper ? ["-c", "features.plugins=false"] : [])]);
+    const run = invocation(cmd[0]!, [...cmd.slice(1), "app-server", ...(o.helper ? ["-c", "features.plugins=false"] : []), ...(o.config ?? []).flatMap((c) => ["-c", c])]);
     const child = spawn(run.file, run.args, { env: env(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: run.verbatim, ...(o.helper && { detached: process.platform !== "win32" }) });
     if (o.helper) trackTree(child.pid);
     let done!: () => void;
@@ -464,6 +473,13 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
       }
     },
     helping: () => helpers.size > 0,
+    signIn(config) {
+      if (closed) throw stopped();
+      const own = createCodexServer({ ...o, helper: true, config });
+      const login: CodexServer = { ...own, close: () => (logins.delete(login), own.close()) };
+      logins.add(login);
+      return login;
+    },
     running: () => !!proc?.ready,
     off: () => !!o.off?.(),
     onUp: (cb) => void upListeners.push(cb),
@@ -491,7 +507,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     closed: () => closed,
     close: async () => {
       closed = true;
-      await Promise.all([drop(), ...[...helpers].map((h) => h.close())]);
+      await Promise.all([drop(), ...[...helpers, ...logins].map((h) => h.close())]);
     },
   };
 }

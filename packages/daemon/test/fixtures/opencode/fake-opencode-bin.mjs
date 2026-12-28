@@ -9,7 +9,7 @@
 // POST /session/:id/shell plays turn-shell.json (a bash command run without a model call) and answers when it is done.
 // GET /skill lists the built-in `customize-opencode` and the folders with a SKILL.md under <dir>/.opencode/skills, <dir>/.claude/skills, $XDG_CONFIG_HOME/opencode/skills and $HOME/.claude/skills (a denied skill stays listed, like the real server).
 // GET /command lists `init`, `review` and `fail`; POST /session/:id/command plays the next script (command `fail` answers 500).
-// MCP: GET|POST /mcp and POST /mcp/:name/disconnect keep a status map per directory (POST connects, disconnect sets `disabled`).
+// MCP: GET|POST /mcp and POST /mcp/:name/disconnect keep a status map per directory (POST connects and keeps the config for /auth, disconnect sets `disabled`). FAKE_OPENCODE_AUTH_STATUS: what /auth/callback and /auth/authenticate answer (default connected).
 // MCP load and OpenCode 1.19.5's broken state (GH-682): with FAKE_OPENCODE_MCP_LOAD_MS the first GET|POST /mcp or GET /command of a directory starts its "MCP load" (one shared wait per directory); those requests wait for it, and one whose connection closes before the load ends puts the directory into `broken` (OpenCode keeps the interruption as the folder's MCP state). A broken directory answers 499 (empty body) to GET|POST /mcp, GET /command and POST /mcp/:name/disconnect, and its prompt_async plays a turn OpenCode aborts on its own: assistant message `msg_selfabort_<n>` with MessageAbortedError, idle, NO session.error. POST /instance/dispose?directory= (authed) repairs it (and drops the directory's MCP servers and load).
 // Fork, DELETE and PATCH {title|time} of a session. Revert: POST /session/:id/revert|unrevert set and clear `revert` of the row (session.updated); the next prompt_async removes the cut messages (message.removed) and clears it.
 // Test routes (no auth): POST /__revert {sessionId, messageID} and /__unrevert {sessionId} (an unrevert from OpenCode's own UI), POST /__script {files} queues turns, POST /__emit {directory?, events} sends payloads, POST /__drop closes the event streams, POST /__status {sessionId, status?} sets what GET /session/status answers for a session (a `retry` status; no status clears it; a played session.status clears it too; an abort while it is `retry` ends the session with idle and no session.error, like OpenCode 1.19.5), POST /__agents {agents} sets what GET /agent answers, POST /__config {config} what GET /config answers, POST /__fail {path} makes the next request to that path answer 500 (a path "PATCH /x": only that method), POST /__break {directory} puts a directory into the broken MCP state, POST /__heal {directory} takes it out (OpenCode repaired itself), POST /__zombie stops listening but keeps the open connections and resets every one that sends a request (a server that died while the kernel has not closed its sockets yet), POST /__deaf stops listening and drops every connection while the process stays (a dead server whose exit is not seen), POST /__dying keeps listening but resets every new connection before reading it while the process stays (Windows: the pid of a killed server is gone, its exit not seen yet, and its listening socket still completes the handshake, then resets: read or write ECONNRESET after the connect).
@@ -111,6 +111,8 @@ const AUTH_METHODS = {
 };
 const waiting = new Map(); // provider -> resolve of an auto callback
 const mcp = {}; // directory -> MCP server name -> {status}
+/** `<directory>\0<name>` -> the config of the last POST /mcp (runtime only). */
+const runtime = new Map();
 const configCache = new Map(); // directory -> the project config GET /config answers (FAKE_OPENCODE_CONFIG_CACHE=1)
 // The project config files OpenCode 1.19.5 reads, lowest precedence first (comments allowed); merged one level deep, like the real server for the keys the tests use.
 const CONFIG_FILES = ["opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"];
@@ -383,19 +385,21 @@ const server = createServer(async (req, res) => {
   if (url.pathname === "/mcp") {
     if (!(await mcpGate(dir, res))) return;
     const map = mcpMap(dir);
-    if (req.method === "POST") map[body.name] = { status: "connected" };
+    if (req.method === "POST") (map[body.name] = { status: "connected" }), runtime.set(`${dir}\0${body.name}`, body.config);
     return json(200, map);
   }
   // OAuth: /auth gives the page and keeps the flow for /auth/callback {code}; /auth/authenticate answers after FAKE_OPENCODE_AUTH_MS (the redirect reached the listener) with connected; DELETE /auth keeps the status until a dispose.
   const oauth = /^\/mcp\/([^/]+)\/auth(\/authenticate|\/callback)?$/.exec(url.pathname);
   if (oauth) {
-    const c = (projectConfig(dir).mcp ?? {})[oauth[1]];
+    const c = runtime.get(`${dir}\0${oauth[1]}`) ?? (projectConfig(dir).mcp ?? {})[oauth[1]];
     if (req.method === "DELETE") return json(200, { success: true });
     if (!c || c.type !== "remote") return json(400, { name: "UnknownError", data: { message: `MCP server ${oauth[1]} does not support OAuth` } });
-    if (!oauth[2]) return json(200, { authorizationUrl: `${c.url}/authorize?state=fake`, oauthState: "fake" });
+    const redirect = c.oauth?.redirectUri ? `&redirect_uri=${encodeURIComponent(c.oauth.redirectUri)}` : "";
+    if (!oauth[2]) return json(200, { authorizationUrl: `${c.url}/authorize?state=fake${redirect}`, oauthState: "fake" });
     if (oauth[2] === "/authenticate") await sleep(Number(process.env.FAKE_OPENCODE_AUTH_MS ?? 0));
-    mcpMap(dir)[oauth[1]] = { status: "connected" };
-    return json(200, { status: "connected" });
+    const status = process.env.FAKE_OPENCODE_AUTH_STATUS ?? "connected";
+    mcpMap(dir)[oauth[1]] = { status };
+    return json(200, { status });
   }
   m3 = /^\/mcp\/([^/]+)\/disconnect$/.exec(url.pathname);
   if (m3 && req.method === "POST" && process.env.FAKE_OPENCODE_DISCONNECT_DELAY_MS && (await mcpGate(dir, res))) {

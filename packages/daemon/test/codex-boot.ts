@@ -90,8 +90,8 @@ export async function boot(o: { codex?: false | "switch"; env?: Record<string, s
   const port = (http.address() as AddressInfo).port;
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { origin: `http://127.0.0.1:${port}` });
   /** A second connection: `host` = the name its browser uses. */
-  const connect = async (host = `127.0.0.1:${port}`) => {
-    const other = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { headers: { host, origin: `http://${host}` } });
+  const connect = async (host = `127.0.0.1:${port}`, scheme: "http" | "https" = "http") => {
+    const other = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { headers: { host, origin: `${scheme}://${host}` } });
     const got: ServerMessage[] = [];
     other.on("message", (d) => got.push(JSON.parse(String(d))));
     await new Promise((r, no) => (other.once("open", r), other.once("error", no)));

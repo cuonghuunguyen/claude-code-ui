@@ -28,14 +28,14 @@ const sideSession = "5d1e2f3a-4b5c-4d6e-8f70-81a2b3c4d5e6";
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
 
 /** A side daemon in this process, wired like the attach server of a Hub (`claude-ui side --attach`). */
-function inProcessSide(root = wslRoot, session = sideSession, onDaemon?: (d: ReturnType<typeof createDaemon>) => void): SideProcess {
+function inProcessSide(root = wslRoot, session = sideSession, onDaemon?: (d: ReturnType<typeof createDaemon>) => void, query: unknown = fakeQuery): SideProcess {
   const side = createDaemon({
     openExternal: sideOpen,
     webRoot,
     token: "",
     roots: [root],
     appSettings: createSettings(),
-    query: fakeQuery as never,
+    query: query as never,
     projects: createProjects(),
     history: {
       listSessions: (async () => [session, ...Object.keys(sideMessages)].map((id) => ({ sessionId: id, cwd: root, summary: "side work", lastModified: 1000 }))) as never,
@@ -97,8 +97,8 @@ const get = (url: string, headers: Record<string, string> = {}, method = "GET") 
     req.end();
   });
 
-async function client(p = port) {
-  const ws = new WebSocket(`ws://127.0.0.1:${p}/ws`, [WS_PROTOCOL, TOKEN_PROTOCOL_PREFIX + token], { origin: `http://127.0.0.1:${p}` });
+async function client(p = port, host?: string) {
+  const ws = new WebSocket(`ws://127.0.0.1:${p}/ws`, [WS_PROTOCOL, TOKEN_PROTOCOL_PREFIX + token], host ? { origin: `https://${host}`, headers: { host } } : { origin: `http://127.0.0.1:${p}` });
   const inbox: ServerMessage[] = [];
   ws.on("message", (d) => inbox.push(JSON.parse(String(d))));
   await new Promise((r) => ws.once("open", r));
@@ -1453,4 +1453,49 @@ describe("git frames", () => {
     await expect(s.git("wsl:Ubuntu", { cwd: "/", args: [], env: {} })).rejects.toThrow("no git");
     s.close();
   });
+});
+
+it("a Side's sign-in comes back to the Hub, which hands it to that Side", async () => {
+  const onSide: { call: string; args: unknown[] }[] = [];
+  const onHub = vi.fn();
+  const hubQuery = (args: Parameters<typeof fakeQuery>[0]) => Object.assign(fakeQuery(args), { mcpAuthenticate: onHub, mcpSubmitOAuthCallbackUrl: onHub });
+  const mcpQuery = (args: Parameters<typeof fakeQuery>[0]) => {
+    const rec = (call: string, answer: (...a: unknown[]) => unknown = () => undefined) =>
+      async (...a: unknown[]) => (onSide.push({ call, args: a }), answer(...a));
+    return Object.assign(fakeQuery(args), {
+      mcpServerStatus: rec("status", () => [{ name: "ctx", status: "connected", config: { type: "http", url: "https://mcp.example.com" } }]),
+      reconnectMcpServer: rec("reconnect"),
+      mcpAuthenticate: rec("authenticate", (_n, redirectUri) => ({ authUrl: `https://auth.example.com/a?state=side1&redirect_uri=${encodeURIComponent(String(redirectUri))}`, requiresUserAction: true })),
+      mcpSubmitOAuthCallbackUrl: rec("submit"),
+    });
+  };
+  const own = createSides({ targets: [wslSide("Ubuntu")], spawn: () => inProcessSide(wslRoot, sideSession, undefined, mcpQuery), posixLocal: true });
+  const h = createDaemon({ webRoot, token, roots: [winRoot], hostnames: ["box.example.com"], query: hubQuery as never, projects: createProjects(), history: { listSessions: (async () => []) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: (async () => []) as never }, sides: own });
+  await new Promise<void>((r) => h.listen(0, "127.0.0.1", r));
+  const p = (h.address() as AddressInfo).port;
+  try {
+    const c = await client(p, "box.example.com");
+    await c.request({ type: "side.start", side: "wsl:Ubuntu" });
+    await c.request({ type: "project.open", cwd: wslRoot, side: "wsl:Ubuntu" });
+    const r = await c.request({ type: "mcp.authenticate", side: "wsl:Ubuntu", cwd: wslRoot, name: "ctx" });
+    expect(onSide.find((x) => x.call === "authenticate")!.args[1]).toBe("https://box.example.com/mcp/callback");
+    // A phone's tab is suspended meanwhile.
+    c.ws.close();
+    const page = await new Promise<string>((resolve) =>
+      httpRequest({ host: "127.0.0.1", port: p, path: "/mcp/callback?code=x&state=side1", headers: { host: "box.example.com" } }, (res) => {
+        let body = "";
+        res.on("data", (d) => (body += d));
+        res.on("end", () => resolve(body));
+      }).end(),
+    );
+    expect(page).toContain("Signed in");
+    expect(onSide.find((x) => x.call === "submit")!.args).toEqual(["ctx", "https://box.example.com/mcp/callback?code=x&state=side1"]);
+    expect(onHub).not.toHaveBeenCalled();
+    const again = await client(p, "box.example.com");
+    expect((await again.request({ type: "mcp.authResult", id: r.result.callback })).result).toEqual({ state: "done" });
+    again.ws.close();
+  } finally {
+    h.close();
+    await own.close();
+  }
 });
