@@ -235,7 +235,8 @@ export async function loadMessages(client: OpenCodeClient, sessionID: string): P
   const all: OpenCode2Message[] = [];
   let cursor: string | undefined;
   for (;;) {
-    const page = await client.message.list({ sessionID, order: "asc", limit: PAGE, ...(cursor && { cursor }) });
+    // The cursor carries the order of the first page: OpenCode refuses a request with both.
+    const page = await client.message.list({ sessionID, limit: PAGE, ...(cursor ? { cursor } : { order: "asc" as const }) });
     all.push(...(page.data as unknown as OpenCode2Message[]));
     cursor = page.data.length >= PAGE ? (page.cursor.next ?? undefined) : undefined;
     if (!cursor) return all;

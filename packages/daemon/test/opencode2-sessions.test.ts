@@ -432,6 +432,20 @@ describe("OpenCode 2 sessions: list and restore", { timeout: TEST_MS }, () => {
     return d;
   }
 
+  it("a stored session of more than one page of messages opens with all of them in order", { tags: ["regression"] }, async () => {
+    const d = await boot();
+    const texts = Array.from({ length: 250 }, (_, i) => `prompt ${i}`);
+    const long = texts.map((text, i) => ({ id: `msg_${String(i).padStart(4, "0")}`, type: "user", time: { created: i + 1 }, text }));
+    writeFileSync(join(d.root, "data.json"), JSON.stringify({ sessions: [row("ses_long", d.project, "Long", 5000)], messages: { ses_long: long } }));
+    await d.ok({ type: "settings.set", patch: { sessions: { engine: "opencode" } } });
+    await d.ok({ type: "session.list" });
+    await d.ok({ type: "session.subscribe", sessionId: "ses_long", sinceSeq: 0 });
+    const s = d.view("ses_long");
+    await until(() => s.parts().some((p) => p.type === "user_text" && p.text === texts.at(-1)));
+    // The resync after the stream connected may send a part again under its id.
+    expect([...new Map(s.parts().flatMap((p) => (p.type === "user_text" ? [[p.id, p.text] as const] : []))).values()]).toEqual(texts);
+  });
+
   it("a prompt right after opening a stored session is not ended by the open's resync whose reads began before the prompt", async () => {
     const d = await bootWith({ script: ["hold"], env: { FAKE_OPENCODE2_MESSAGE_DELAY: "400" } });
     await d.ok({ type: "settings.set", patch: { sessions: { engine: "opencode" } } });

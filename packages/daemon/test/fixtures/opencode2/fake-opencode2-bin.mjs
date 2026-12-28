@@ -710,13 +710,21 @@ const server = createServer((req, res) => {
         return one ? json(res, 200, { data: one }) : json(res, 404, { _tag: "MessageNotFoundError", message: `Message not found: ${mm[1]}` });
       }
       if (sub === "message") {
-        let list = messages.get(s.id) ?? [];
-        const limit = Number(url.searchParams.get("limit") ?? 100);
-        // Stored oldest first; `order=desc` reads newest first (OpenCode's default order).
-        if (url.searchParams.get("order") === "desc") list = [...list].reverse();
+        const all = messages.get(s.id) ?? [];
+        const q = url.searchParams;
+        // As OpenCode 2: the cursor carries the order of its first page, so a request with both is refused.
+        if (q.get("cursor") && q.has("order")) return json(res, 400, { _tag: "InvalidCursorError", message: "Cursor cannot be combined with order" });
+        const at = q.get("cursor") ? JSON.parse(Buffer.from(q.get("cursor"), "base64url").toString("utf8")) : undefined;
+        // Stored oldest first; without `order` it reads newest first (OpenCode's default order).
+        const order = at?.order ?? q.get("order") ?? "desc";
+        const list = order === "desc" ? [...all].reverse() : all;
+        const from = at ? list.findIndex((x) => x.id === at.id) + 1 : 0;
+        const page = list.slice(from, from + Number(q.get("limit") ?? 50));
+        const next = page.length ? Buffer.from(JSON.stringify({ id: page.at(-1).id, order, direction: "next" })).toString("base64url") : null;
+        const answer = { data: page, cursor: { previous: null, next } };
         // FAKE_OPENCODE2_MESSAGE_DELAY: ms a message read waits (its answer is as of the time it was asked).
-        if (process.env.FAKE_OPENCODE2_MESSAGE_DELAY) return setTimeout(() => json(res, 200, { data: list.slice(0, limit), cursor: { previous: null, next: null } }), Number(process.env.FAKE_OPENCODE2_MESSAGE_DELAY));
-        return json(res, 200, { data: list.slice(0, limit), cursor: { previous: null, next: list.length >= limit ? "next" : null } });
+        if (process.env.FAKE_OPENCODE2_MESSAGE_DELAY) return setTimeout(() => json(res, 200, answer), Number(process.env.FAKE_OPENCODE2_MESSAGE_DELAY));
+        return json(res, 200, answer);
       }
       if (sub === "background") {
         running.get(s.id)?.background?.();
