@@ -20,6 +20,8 @@ export const PRUNE_GRACE_MS = 24 * 60 * 60 * 1000;
  * started it. A coordinator is any session that has a worker. (Files from before may still hold `role: "coordinator"`: ignored.)
  */
 export type Link = { coordinatorId?: string; name?: string; cwd?: string; port?: number; /** The agent the session runs as: worker_start `agent` (Claude: qualified agent type name), or (OpenCode) the agent the user chose. */ agent?: string;
+  /** The run of a Scheduled task that started this session. */
+  scheduled?: { taskId: string; runId: string };
   /** Aside (docs/spec.md "Aside"): the owner session while not kept. */
   ownerId?: string;
   /** Aside: until the user changes its permission mode (stays after Keep as session). */

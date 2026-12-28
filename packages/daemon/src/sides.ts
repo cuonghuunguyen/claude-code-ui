@@ -1579,6 +1579,8 @@ export function createRouter(opts: {
     if (m.type === "side.engine_usage" || m.type === "side.codex.account") return;
     // The browser's connection has the Hub's identity and epoch (GH-771); a side's hello would replace it.
     if (m.type === "daemon_hello") return;
+    // Scheduled tasks are the Hub's own (a Side's scheduler runs what its own UI saved).
+    if (m.type === "schedule.changed") return;
     // The Side's whole settings never reach the browser (they would replace the Hub's): its Back marks and Discussions join the Hub's view.
     if (m.type === "settings_changed") return sides.setRecords(id, m.settings);
     // A side deletes its own sessions from the list only.

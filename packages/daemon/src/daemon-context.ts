@@ -1,5 +1,6 @@
 // What the areas (area-*.ts) may reach of the daemon: one object, built once in createDaemon, named after the closures it replaces.
 // Type only. Each area narrows it with `Pick<DaemonContext, ...>`, so a test fakes only what its area reads.
+import type { Scheduler } from "./scheduler.ts";
 import type { OutsideGrants } from "./outside-grants.ts";
 import type { Session } from "./session.ts";
 import type { Conn, DaemonOptions } from "./server.ts";
@@ -182,6 +183,7 @@ export type DaemonContext = {
   saveSettings(change: () => void): void;
   orchestration: ReturnType<typeof createOrchestration>;
   assistant: Assistant;
+  scheduler: Scheduler;
   deleteSessionById(id: string, force?: boolean): Promise<{ code: string; message: string } | undefined>;
   broadcast(m: ServerMessage): void;
   clock: () => number;

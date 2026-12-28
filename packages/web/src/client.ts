@@ -51,6 +51,8 @@ export function connect(opts: {
   onEngineUsage?: (engine: Engine, u: PlanUsage | null, side?: string) => void;
   /** A config write (e.g. an MCP server added) in a project: an open config dialog of it refreshes. */
   onConfigChanged?: (m: Extract<ServerMessage, { type: "config.changed" }>) => void;
+  /** A Scheduled task or one of its runs changed. */
+  onScheduleChanged?: () => void;
   /** OpenCode read a changed provider set (login, logout): its model list is stale. */
   onProvidersChanged?: (engine: Engine) => void;
   /** The login of Codex changed, or a sign-in of it ended. */
@@ -168,6 +170,7 @@ export function connect(opts: {
     if (m.type === "engine_usage") return opts.onEngineUsage?.(m.engine, m.usage), false;
     if (m.type === "side.engine_usage") return opts.onEngineUsage?.(m.engine, m.usage, m.side), false;
     if (m.type === "config.changed") return opts.onConfigChanged?.(m), false;
+    if (m.type === "schedule.changed") return opts.onScheduleChanged?.(), false;
     if (m.type === "settings_changed") return opts.onSettingsChanged?.(m), false;
     if (m.type === "opencode.providersChanged") return opts.onProvidersChanged?.("opencode"), false;
     if (m.type === "codex.account") return opts.onCodexAccount?.({ account: m.account, login: m.login }), false;

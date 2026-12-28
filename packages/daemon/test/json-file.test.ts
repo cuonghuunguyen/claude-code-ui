@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import { mkdtempSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -31,5 +31,20 @@ describe("json-file", () => {
     store.change((d) => (d.a = 1));
     writeFileSync(file, "{}");
     expect(store.get()).toEqual({});
+  });
+});
+
+describe("json-file, strict", () => {
+  it("drops a change whose save failed, so nothing lives in memory only", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "json-file-")), "s.json");
+    const store = createJsonFile(file, (raw) => (raw ?? {}) as Record<string, number>, "test", { strict: true });
+    store.change((d) => (d.a = 1));
+    // The temp file of this process is a folder: the write fails.
+    mkdirSync(`${file}.${process.pid}.tmp`);
+    expect(() => store.change((d) => (d.a = 2))).toThrow();
+    expect(store.get()).toEqual({ a: 1 });
+    rmdirSync(`${file}.${process.pid}.tmp`);
+    store.change((d) => (d.b = 3));
+    expect(store.get()).toEqual({ a: 1, b: 3 });
   });
 });
