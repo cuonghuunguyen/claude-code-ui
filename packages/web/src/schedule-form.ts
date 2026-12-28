@@ -112,6 +112,8 @@ export function patchOf(task: ScheduledTask, f: Form, features: readonly Schedul
 
 const NAME_MAX = 200;
 const PROMPT_MAX = 100_000;
+/** The daemon's limit of `permissionTimeoutMinutes` (a week). */
+const TIMEOUT_MINUTES_MAX = 10_080;
 
 /** A preset field that is empty or out of range: told in our words, not the parser's. */
 function emptyField(w: When): Key | undefined {
@@ -129,7 +131,7 @@ export function formErrors(f: Form, now: number, task?: ScheduledTask): Partial<
   text("name", NAME_MAX);
   text("prompt", PROMPT_MAX);
   if (!f.cwd) errors.project = t("schedule.error.project");
-  if (f.timeout.trim() && !/^\d+$/.test(f.timeout.trim())) errors.timeout = t("schedule.error.timeout");
+  if (f.timeout.trim() && !within(f.timeout.trim(), TIMEOUT_MINUTES_MAX)) errors.timeout = t("schedule.error.timeout", { max: TIMEOUT_MINUTES_MAX });
   if (!task || !unchanged(task, f)) {
     const spec = specOf(f.when);
     const empty = emptyField(f.when);

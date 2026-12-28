@@ -123,6 +123,12 @@ describe("Scheduled page", () => {
     expect(changes(d)).toEqual([]);
   });
 
+  it("a press on Save or Cancel leaves the field focused, so its error cannot move the button away", { tags: ["regression"] }, async () => {
+    await render(daemon([]));
+    await click("scheduled-new");
+    for (const id of ["scheduled-save", "scheduled-cancel"]) expect(q(id)!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))).toBe(false);
+  });
+
   it("shows a refusal of the daemon at the field it belongs to", async () => {
     const d = daemon([]);
     d.replies["schedule.create"] = () => Promise.reject(Object.assign(new Error("A new worktree needs a git repository"), { code: "not_git" }));
@@ -200,6 +206,28 @@ describe("Scheduled page", () => {
     expect(q("scheduled-empty")).not.toBeNull();
     await new Promise((r) => requestAnimationFrame(r));
     expect(document.activeElement).toBe(q("scheduled-new"));
+  });
+
+  it("keeps an action's error and result with its own task", { tags: ["regression"] }, async () => {
+    const d = daemon([task("a"), task("b"), task("c")]);
+    let fail!: (e: Error) => void;
+    let done!: () => void;
+    d.replies["schedule.run"] = () => new Promise((_, r) => (fail = r));
+    d.replies["schedule.delete"] = () => new Promise((r) => (done = () => ((d.tasks = d.tasks.filter((x) => x.id !== "a")), r({}))));
+    await render(d);
+    const pick = async (id: string) => (document.querySelector<HTMLElement>(`[data-task-id="${id}"]`)!.click(), await settle());
+    await click("scheduled-run");
+    await pick("b");
+    fail(new Error("boom a"));
+    await settle();
+    expect(q("scheduled-action-error")).toBeNull();
+    await pick("a");
+    await click("scheduled-delete");
+    await click("scheduled-delete-confirm");
+    await pick("c");
+    done();
+    await settle();
+    expect(q("scheduled-task")!.querySelector("h2")!.textContent).toBe("Task c");
   });
 
   it("tells why a run was skipped, failed, caught up or ended in a way it does not know, and opens its session", async () => {

@@ -12,7 +12,7 @@ A scheduled task starts a new session with a saved prompt at the times you set, 
 
 ## Follow the runs
 
-Each task lists its history: time, trigger, outcome and, for a skipped, failed or caught-up run, the reason. A run with a session opens it. **Run now** starts a run at once; **Pause** stops the schedule until **Resume**. A run that asks for permission waits for your answer, and the task shows **Needs you**.
+Each task lists its history: time, trigger, outcome and, for a skipped, failed or caught-up run, the reason. A run with a session opens it. **Run now** starts a run at once; **Pause** stops the schedule until **Resume**. A run that asks for permission shows **Needs you**. Without an answer, the request is denied after the permission timeout (**Advanced**; default 30 minutes, 0 waits without limit).
 
 ## The computer must be awake
 

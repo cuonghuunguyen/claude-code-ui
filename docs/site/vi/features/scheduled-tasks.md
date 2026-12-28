@@ -12,7 +12,7 @@ Tác vụ theo lịch mở một phiên mới với prompt đã lưu vào giờ 
 
 ## Theo dõi các lần chạy
 
-Mỗi tác vụ có lịch sử: thời điểm, cách kích hoạt, kết quả và, với lần bị bỏ qua, thất bại hoặc chạy bù, lý do. Lần chạy có phiên thì mở được phiên đó. **Chạy ngay** chạy tức thì; **Tạm dừng** ngừng lịch đến khi **Tiếp tục**. Lần chạy cần xin quyền sẽ chờ bạn trả lời, và tác vụ hiện **Cần bạn**.
+Mỗi tác vụ có lịch sử: thời điểm, cách kích hoạt, kết quả và, với lần bị bỏ qua, thất bại hoặc chạy bù, lý do. Lần chạy có phiên thì mở được phiên đó. **Chạy ngay** chạy tức thì; **Tạm dừng** ngừng lịch đến khi **Tiếp tục**. Lần chạy cần xin quyền làm tác vụ hiện **Cần bạn**. Không có trả lời thì yêu cầu bị từ chối sau thời hạn chờ quyền (**Nâng cao**; mặc định 30 phút, 0 là chờ không giới hạn).
 
 ## Máy phải thức
 

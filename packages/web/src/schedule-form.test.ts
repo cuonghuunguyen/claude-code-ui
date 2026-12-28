@@ -116,6 +116,10 @@ describe("form errors", () => {
   ] as const)("says what an emptied field needs: %j", (when, message) => {
     expect(formErrors(valid({ when: { ...valid().when, ...when } }), NOW).schedule).toBe(message);
   });
+  it("refuses a permission timeout above a week", { tags: ["regression"] }, () => {
+    expect(formErrors(valid({ timeout: "10080" }), NOW).timeout).toBeUndefined();
+    expect(formErrors(valid({ timeout: "10081" }), NOW).timeout).toBe("Enter a whole number from 0 to 10080");
+  });
   it("lets another field of a finished one-time task be edited", () => {
     const done = task({ schedule: { kind: "once", at: "2026-03-01T07:00" }, enabled: false });
     expect(formErrors(formOf(done), NOW, done)).toEqual({});

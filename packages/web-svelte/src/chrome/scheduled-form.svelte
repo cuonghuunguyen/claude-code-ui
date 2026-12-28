@@ -162,6 +162,8 @@
 
   const INPUT = "w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-destructive md:text-sm max-md:min-h-11 pointer-coarse:min-h-11";
   const SIZE = "max-md:h-11 pointer-coarse:h-11";
+  // A press must not blur the field: its error would move the buttons from under the pointer and the click would be lost.
+  const keepFocus = (e: MouseEvent) => e.preventDefault();
 </script>
 
 <form bind:this={element} novalidate class="flex max-w-2xl flex-col gap-3" onsubmit={submit} data-testid="scheduled-form">
@@ -279,7 +281,7 @@
         {/snippet}
       </ScheduledField>
     {/if}
-    <ScheduledField id="schedule-mode" label={t("schedule.form.mode")} optional hint={t("schedule.form.modeHint")}>
+    <ScheduledField id="schedule-mode" label={t("schedule.form.mode")} optional hint={t(features.includes("permissionTimeout") ? "schedule.form.modeHintTimeout" : "schedule.form.modeHint")}>
       {#snippet children(c)}
         <ScheduledSelect {...c} value={form.mode} options={modeOptions} unset={t("schedule.form.default")} onChange={(v) => (form.mode = v as PermissionMode | undefined)} />
       {/snippet}
@@ -314,8 +316,8 @@
   {#if topError}<p bind:this={errorLine} tabindex="-1" role="alert" class="text-destructive text-sm outline-none [overflow-wrap:anywhere]" data-testid="scheduled-form-error">{topError}</p>{/if}
 
   <div class="flex justify-end gap-2">
-    <Button type="button" variant="ghost" class={SIZE} onclick={onCancel} data-testid="scheduled-cancel">{t("schedule.form.cancel")}</Button>
-    <Button type="submit" class="{SIZE} aria-disabled:opacity-50" aria-disabled={saving || undefined} data-testid="scheduled-save">
+    <Button type="button" variant="ghost" class={SIZE} onclick={onCancel} onmousedown={keepFocus} data-testid="scheduled-cancel">{t("schedule.form.cancel")}</Button>
+    <Button type="submit" class="{SIZE} aria-disabled:opacity-50" aria-disabled={saving || undefined} onmousedown={keepFocus} data-testid="scheduled-save">
       {#if saving}<LoaderCircle class="animate-spin motion-reduce:animate-none" aria-hidden="true" />{/if}
       {task ? t("schedule.form.save") : t("schedule.form.create")}
     </Button>
