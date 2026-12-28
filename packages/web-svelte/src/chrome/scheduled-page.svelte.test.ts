@@ -173,6 +173,8 @@ describe("Scheduled page", () => {
     await click("scheduled-delete-confirm");
     expect(changes(d)).toEqual([{ type: "schedule.delete", taskId: "a" }]);
     expect(q("scheduled-empty")).not.toBeNull();
+    await new Promise((r) => requestAnimationFrame(r));
+    expect(document.activeElement).toBe(q("scheduled-new"));
   });
 
   it("tells why a run was skipped, failed, caught up or ended in a way it does not know, and opens its session", async () => {
@@ -196,7 +198,7 @@ describe("Scheduled page", () => {
   it("says Needs you while the session of the active run waits for input", async () => {
     await render(daemon([task("a", { active: run("1", { outcome: "running", sessionId: "s1" }) })]), { sessionState: () => "needs_input" });
     expect(q("scheduled-row")!.dataset.state).toBe("needs_you");
-    expect((q("scheduled-run") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("scheduled-run")!.getAttribute("aria-disabled")).toBe("true");
   });
 
   it.each([

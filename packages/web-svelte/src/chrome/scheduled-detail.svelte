@@ -30,7 +30,9 @@
   };
   let { row, state, now, runs, pending, error, heading = $bindable(null), onRun, onToggle, onEdit, onDelete, onOpenSession }: Props = $props();
 
-  const SIZE = "max-md:h-11 pointer-coarse:h-11";
+  // `aria-disabled`, not `disabled`: a disabled button drops the keyboard focus to the page.
+  const SIZE = "max-md:h-11 pointer-coarse:h-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
+  const busy = $derived(pending || !!row.active);
   const manual = $derived(row.schedule.kind === "manual");
   // Pause and Resume mean nothing for a finished or a manual task; a paused manual task can be resumed.
   const toggle = $derived(state === "done" || (manual && row.enabled) ? undefined : row.enabled ? "pause" : "resume");
@@ -50,15 +52,15 @@
     <ScheduledStateBadge {state} />
   </div>
   <div class="flex flex-wrap gap-2">
-    <Button type="button" variant="outline" class={SIZE} disabled={pending || !!row.active} title={row.active ? t("schedule.runActive") : undefined} onclick={onRun} data-testid="scheduled-run"><Play />{t("schedule.run")}</Button>
+    <Button type="button" variant="outline" class={SIZE} aria-disabled={busy || undefined} title={row.active ? t("schedule.runActive") : undefined} onclick={() => !busy && onRun()} data-testid="scheduled-run"><Play />{t("schedule.run")}</Button>
     {#if toggle}
-      <Button type="button" variant="outline" class={SIZE} disabled={pending} onclick={onToggle} data-testid="scheduled-toggle">
+      <Button type="button" variant="outline" class={SIZE} aria-disabled={pending || undefined} onclick={() => !pending && onToggle()} data-testid="scheduled-toggle">
         {#if toggle === "pause"}<Pause />{:else}<Play />{/if}
         {t(`schedule.${toggle}`)}
       </Button>
     {/if}
-    <Button type="button" variant="outline" class={SIZE} disabled={pending} onclick={onEdit} data-testid="scheduled-edit"><Pencil />{t("schedule.edit")}</Button>
-    <Button type="button" variant="destructive" class="ml-auto {SIZE}" disabled={pending} onclick={onDelete} data-testid="scheduled-delete"><Trash2 />{t("schedule.delete")}</Button>
+    <Button type="button" variant="outline" class={SIZE} aria-disabled={pending || undefined} onclick={() => !pending && onEdit()} data-testid="scheduled-edit"><Pencil />{t("schedule.edit")}</Button>
+    <Button type="button" variant="destructive" class="ml-auto {SIZE}" aria-disabled={pending || undefined} onclick={() => !pending && onDelete()} data-testid="scheduled-delete"><Trash2 />{t("schedule.delete")}</Button>
   </div>
   {#if row.active}<p class="text-muted-foreground text-xs">{t("schedule.runActive")}</p>{/if}
   {#if error}<p role="alert" class="text-destructive text-sm [overflow-wrap:anywhere]" data-testid="scheduled-action-error">{error}</p>{/if}

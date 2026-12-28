@@ -56,6 +56,7 @@
   /** Below two columns: the detail or the form is over the list. */
   let shown = $state(false);
   let page = $state<HTMLElement>();
+  let title = $state<HTMLHeadingElement>();
   let heading = $state<HTMLElement | null>(null);
 
   const stateOf = (row: ScheduledTaskRow) => {
@@ -157,8 +158,27 @@
     } finally {
       pending = false;
       void load();
+      // The control that had the focus may be gone (a deleted task, a Resume that a manual task has not).
+      await tick();
+      requestAnimationFrame(refocus);
     }
   }
+  /** Keeps the keyboard focus on the page: the task's heading, else its row, else New task. */
+  function refocus() {
+    const at = document.activeElement;
+    // A closing confirm dialog still holds it.
+    if (at && at !== document.body && at.isConnected && !at.closest('[role="alertdialog"]')) return;
+    for (const el of [heading, page?.querySelector<HTMLElement>('[data-testid="scheduled-row"]'), page?.querySelector<HTMLElement>('[data-testid="scheduled-new"]')]) {
+      el?.focus();
+      if (el && document.activeElement === el) return;
+    }
+  }
+  // Opened from the palette or a shortcut, nothing has the focus: the page takes it.
+  $effect(() => {
+    if (!active) return;
+    const frame = requestAnimationFrame(() => (!document.activeElement || document.activeElement === document.body) && title?.focus());
+    return () => cancelAnimationFrame(frame);
+  });
   const runNow = (id: string) => act(async () => void (await request({ type: "schedule.run", taskId: id })));
   const toggle = (row: ScheduledTaskRow) => act(async () => upsert(((await request({ type: "schedule.update", taskId: row.id, patch: { enabled: !row.enabled } })) as ScheduleTaskResult).task));
   const remove = (row: ScheduledTaskRow) =>
@@ -185,7 +205,7 @@
 
 <div bind:this={page} class="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border bg-card shadow-raised" style:display={active ? undefined : "none"} data-testid="scheduled-page">
   <header class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-3">
-    <h1 class="min-w-0 flex-1 font-medium text-base">{t("schedule.title")}</h1>
+    <h1 bind:this={title} tabindex="-1" class="min-w-0 flex-1 font-medium text-base outline-none">{t("schedule.title")}</h1>
     {#if !editing}
       <Button type="button" class={SIZE} onclick={() => openForm()} data-testid="scheduled-new"><Plus />{t("schedule.new")}</Button>
     {/if}
@@ -198,7 +218,7 @@
     </p>
   </header>
   <div class="grid min-h-0 flex-1 grid-cols-1 @2xl:grid-cols-[minmax(260px,360px)_1fr]">
-    <div class="flex min-h-0 flex-col gap-1 overflow-y-auto border-r p-3 @max-2xl:border-r-0 {shown ? '@max-2xl:hidden' : ''}" data-testid="scheduled-list">
+    <div class="flex min-h-0 flex-col gap-1 overflow-y-auto border-r p-3 @max-2xl:border-r-0 {shown ? '@max-2xl:hidden' : ''}" style="padding-bottom: var(--assistant-bubble-top, 0.75rem)" data-testid="scheduled-list">
       {#if loadError}
         <div role="alert" class="flex flex-col items-start gap-2 text-sm">
           <p class="text-destructive [overflow-wrap:anywhere]">{loadError}</p>
@@ -223,7 +243,7 @@
         </ul>
       {/if}
     </div>
-    <div class="flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto p-4 @max-2xl:p-3 {shown ? '' : '@max-2xl:hidden'}" data-testid="scheduled-pane">
+    <div class="flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto p-4 @max-2xl:p-3 {shown ? '' : '@max-2xl:hidden'}" style="padding-bottom: var(--assistant-bubble-top, 1rem)" data-testid="scheduled-pane">
       {#if shown}
         <Button type="button" variant="ghost" class="w-fit @2xl:hidden {SIZE}" onclick={back} data-testid="scheduled-back"><ArrowLeft />{t("schedule.back")}</Button>
       {/if}
