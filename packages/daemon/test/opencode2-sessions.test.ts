@@ -1112,7 +1112,7 @@ describe("OpenCode 2 sessions: rename, archive, delete and Aside", { timeout: TE
     expect(r.requests("POST", "/api/session/ses_own/fork")[0]!.body).toEqual({ before: "msg_u2" });
   });
 
-  it("quick compact creates a session with the digest as a hidden message that starts no turn", async () => {
+  it("quick compact creates a session that shows the digest, a hidden message that starts no turn", { tags: ["regression"] }, async () => {
     // The digest's files go under the config dir: a temporary one, never the user's.
     vi.stubEnv("XDG_CONFIG_HOME", mkdtempSync(join(tmpdir(), "qc-cfg-")));
     const d = await owned([msg("msg_u1", "user", { text: "remember ZEBRA-7781" }), msg("msg_a1", "assistant", { ...done, content: [{ type: "text", text: "ok" }] })]);
@@ -1127,6 +1127,14 @@ describe("OpenCode 2 sessions: rename, archive, delete and Aside", { timeout: TE
     expect(String(sent[0]!.body.text)).toContain("ZEBRA-7781");
     expect(String(sent[0]!.body.text).startsWith("[claude-ui quick compact] source=ses_own")).toBe(true);
     expect(d.requests("POST", new RegExp(`/api/session/${r.session.id}/prompt$`))).toEqual([]);
+    // The new session shows the digest at once, though OpenCode stores it as a message only with the next prompt; the prompt does not show it twice.
+    await d.ok({ type: "session.subscribe", sessionId: r.session.id, sinceSeq: 0 });
+    const s = d.view(r.session.id);
+    const digests = () => new Set(s.parts().flatMap((p) => (p.type === "user_text" && p.text.startsWith("[claude-ui quick compact]") ? [p.id] : [])));
+    expect(digests().size).toBe(1);
+    await s.prompt("go on");
+    await until(() => !!s.find("turn_result"));
+    expect(digests().size).toBe(1);
     const none = await owned([]);
     vi.unstubAllEnvs();
     expect(await none.request({ type: "session.quickCompact", sessionId: "ses_own" })).toMatchObject({ type: "error", code: "quick_compact_unavailable" });
