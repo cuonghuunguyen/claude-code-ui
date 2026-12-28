@@ -2314,6 +2314,7 @@ class OpenCode2EngineImpl implements Engine {
   releaseInline = (id: string) => void this.inlineOwners.delete(id);
 
   private modelsTimer: NodeJS.Timeout | undefined;
+  private tellTimer: NodeJS.Timeout | undefined;
   /** The model lists are read again: at once by the next caller, else in a moment, so the clients learn of a changed list (`onModels`). */
   private modelsChanged() {
     this.modelLists.clear();
@@ -2505,12 +2506,17 @@ class OpenCode2EngineImpl implements Engine {
       // A failure is read again next time. A list that stayed empty after the polls is kept for EMPTY_MODELS_MS (every call would wait the polls again), then read again.
       read.then((m) => {
         setTimeout(forget, m.list.length ? MODELS_MS : EMPTY_MODELS_MS).unref();
-        if (!m.list.length) return;
-        // Sorted: OpenCode's order can differ between two reads of the same models.
-        const now = JSON.stringify(modelsFrom(m).map((x) => JSON.stringify(x)).sort());
+        // An older read that answers after the next one began says nothing about the list now.
+        if (this.modelLists.get(key) !== read) return;
+        // Sorted: OpenCode's order can differ between two reads of the same models. Without the Default row: it can follow the last used model (2.6.4).
+        const now = JSON.stringify(modelsFrom({ list: m.list, def: undefined }).slice(1).map((x) => JSON.stringify(x)).sort());
         const before = this.modelsSeen.get(key);
         this.modelsSeen.set(key, now);
-        if (before && before !== now) this.onModels?.();
+        if (!before || before === now) return;
+        // One change differs in every folder read: the clients are told once.
+        clearTimeout(this.tellTimer);
+        this.tellTimer = setTimeout(() => this.onModels?.(), AGENT_POLL_MS);
+        this.tellTimer.unref();
       }, forget);
     }
     return hit;

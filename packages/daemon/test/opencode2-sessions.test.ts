@@ -433,6 +433,25 @@ describe("OpenCode 2 models after a change of OpenCode's config", { timeout: TES
     expect(await read()).toEqual(["default", "fake/m"]);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(await read()).toEqual(["default", "fake/m", "acme/chat"]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+
+  it("the first model of a folder that had none is told too", { tags: ["regression"] }, async () => {
+    vi.useFakeTimers();
+    cleanups.push(() => vi.useRealTimers());
+    const list: object[] = [];
+    const client = { model: { list: async () => ({ data: [...list] }), default: async () => ({ data: null }) } };
+    const engine = createOpenCode2Engine({ client: async () => client, running: () => true } as never);
+    const told = vi.fn();
+    engine.onModels = told;
+    const none = engine.modelInfos("/p");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await none).toHaveLength(1);
+    list.push({ id: "chat", providerID: "acme", name: "Acme chat" });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect((await engine.modelInfos("/p")).map((m) => m.value)).toEqual(["default", "acme/chat"]);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(told).toHaveBeenCalledTimes(1);
   });
 });

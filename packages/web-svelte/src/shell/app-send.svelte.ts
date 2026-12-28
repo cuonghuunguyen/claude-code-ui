@@ -206,6 +206,15 @@ export function createSend(app: App): SendSlice {
       if (shownEngine && app.conn.status === "connected") app.conn.catalogue.load(app.conn.sourceOf(shownEngine, shownCwd));
     },
   );
+  // Each time the new-session tab shows, a list it already has is asked again: without an open session nothing tells that OpenCode's config changed (the daemon answers from its cache for a minute).
+  watch(
+    () => [draftShown, shownEngine, shownCwd],
+    () => {
+      if (!draftShown || !shownEngine || !shownCaps.providers || app.conn.status !== "connected") return;
+      const src = app.conn.sourceOf(shownEngine, shownCwd);
+      if (app.conn.catalogue.list(src).length) app.conn.catalogue.retry(src);
+    },
+  );
   // The new-session tab's mode comes from the Claude settings of its project, read again each time the tab is shown.
   watch(
     () => [draftShown, draftProject, app.conn.status, draftOverrides.mode],
