@@ -12,7 +12,7 @@
   import { FOCUS_TAB, SCHEDULED_TAB } from "@web/tabs.ts";
   import KeepAwakeButton from "@/composer/keep-awake-button.svelte";
   import FocusRow from "@/chrome/focus-page-focus-row.svelte";
-import ScheduledRow from "@/chrome/scheduled-row.svelte";
+  import ScheduledRow from "@/chrome/scheduled-row.svelte";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import SessionList from "@/chrome/sidebar.svelte";
   import WorkspaceButton from "@/chrome/workspace-button.svelte";

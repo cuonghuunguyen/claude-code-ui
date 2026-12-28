@@ -88,6 +88,14 @@ describe("saving", () => {
     expect(patchOf(done, { ...form, name: "x" }, [])).toEqual({ name: "x" });
     expect(patchOf(done, { ...form, when: { ...form.when, at: "2026-04-01T07:00" } }, [])).toEqual({ schedule: { kind: "once", at: "2026-04-01T07:00" }, enabled: true });
   });
+  it("turns a one-time task on again that fired while its form was open, and leaves a paused one off", { tags: ["regression"] }, () => {
+    const open = task({ schedule: { kind: "once", at: "2026-04-01T07:00" } });
+    const form = formOf(open);
+    const next = { ...form, when: { ...form.when, at: "2026-05-01T07:00" } };
+    const fired = task({ schedule: { kind: "once", at: "2026-03-01T07:00" }, enabled: false });
+    expect(patchOf(open, next, [], NOW, fired).enabled).toBe(true);
+    expect(patchOf(open, next, [], NOW, { ...open, enabled: false }).enabled).toBeUndefined();
+  });
 });
 
 describe("form errors", () => {
@@ -101,6 +109,12 @@ describe("form errors", () => {
   it("refuses an empty field of a preset and a time in the past", () => {
     expect(formErrors(valid({ when: { ...valid().when, preset: "hourly", minute: "" } }), NOW).schedule).toBeTruthy();
     expect(formErrors(valid({ when: { ...valid().when, preset: "once", at: "2020-01-01T09:00" } }), NOW).schedule).toBe("Choose a time in the future");
+  });
+  it.each([
+    [{ preset: "daily", time: "" }, "Enter a time"],
+    [{ preset: "once", at: "" }, "Enter a date and time"],
+  ] as const)("says what an emptied field needs: %j", (when, message) => {
+    expect(formErrors(valid({ when: { ...valid().when, ...when } }), NOW).schedule).toBe(message);
   });
   it("lets another field of a finished one-time task be edited", () => {
     const done = task({ schedule: { kind: "once", at: "2026-03-01T07:00" }, enabled: false });

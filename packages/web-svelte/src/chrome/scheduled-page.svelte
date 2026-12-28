@@ -42,14 +42,14 @@
   let tasks = $state.raw<ScheduledTaskRow[]>();
   let features = $state.raw<ScheduleFeature[]>([]);
   let loadError = $state<string>();
-  let actionError = $state<string>();
+  let actionError = $state.raw<{ id: string; message: string }>();
   let pending = $state(false);
   let selectedId = $state<string>();
   /** The selection came from a session: a missing task is told, not replaced. */
   let fromAsk = $state(false);
   let history = $state.raw<{ id: string; runs: ScheduledRun[] }>();
   /** The open form: `task` absent for a new one. */
-  let editing = $state.raw<{ task?: ScheduledTaskRow; n: number }>();
+  let editing = $state.raw<{ task?: ScheduledTaskRow; n: number; from: boolean }>();
   let dirty = $state(false);
   let discard = $state.raw<() => void>();
   let deleting = $state.raw<ScheduledTaskRow>();
@@ -125,15 +125,17 @@
   let forms = 0;
   const openForm = (task?: ScheduledTaskRow) =>
     guard(() => {
-      editing = { task, n: ++forms };
+      editing = { task, n: ++forms, from: shown };
       dirty = false;
       shown = true;
     });
   async function cancel() {
+    // Below two columns, back to what the form was opened from.
+    shown = !!editing?.from && !!selected;
     closeForm();
-    if (!selected) shown = false;
     await tick();
     heading?.focus();
+    requestAnimationFrame(refocus);
   }
   function upsert(task: ScheduledTaskRow) {
     tasks = tasks?.some((x) => x.id === task.id) ? tasks.map((x) => (x.id === task.id ? task : x)) : [...(tasks ?? []), task];
@@ -148,13 +150,13 @@
     void load();
   }
 
-  async function act(fn: () => Promise<void>) {
+  async function act(id: string, fn: () => Promise<void>) {
     pending = true;
     actionError = undefined;
     try {
       await fn();
     } catch (e) {
-      actionError = (e as Error).message;
+      actionError = { id, message: (e as Error).message };
     } finally {
       pending = false;
       void load();
@@ -179,13 +181,15 @@
     const frame = requestAnimationFrame(() => (!document.activeElement || document.activeElement === document.body) && title?.focus());
     return () => cancelAnimationFrame(frame);
   });
-  const runNow = (id: string) => act(async () => void (await request({ type: "schedule.run", taskId: id })));
-  const toggle = (row: ScheduledTaskRow) => act(async () => upsert(((await request({ type: "schedule.update", taskId: row.id, patch: { enabled: !row.enabled } })) as ScheduleTaskResult).task));
+  const runNow = (id: string) => act(id, async () => void (await request({ type: "schedule.run", taskId: id })));
+  const toggle = (row: ScheduledTaskRow) => act(row.id, async () => upsert(((await request({ type: "schedule.update", taskId: row.id, patch: { enabled: !row.enabled } })) as ScheduleTaskResult).task));
   const remove = (row: ScheduledTaskRow) =>
-    act(async () => {
+    act(row.id, async () => {
       await request({ type: "schedule.delete", taskId: row.id });
       listSeq += 1;
       tasks = tasks?.filter((x) => x.id !== row.id);
+      // The user may have moved to another task meanwhile.
+      if (selectedId !== row.id) return;
       selectedId = sortTasks(tasks ?? [], stateOf)[0]?.id;
       shown = false;
     });
@@ -249,7 +253,7 @@
       {/if}
       {#if editing}
         {#key editing.n}
-          <ScheduledForm task={editing.task} {features} {projects} {defaultProject} {request} {run} {now} bind:dirty onSaved={saved} onCancel={() => guard(() => void cancel())} {onOpenProject} />
+          <ScheduledForm task={editing.task} current={tasks?.find((x) => x.id === editing?.task?.id)} {features} {projects} {defaultProject} {request} {run} {now} bind:dirty onSaved={saved} onCancel={() => guard(() => void cancel())} {onOpenProject} />
         {/key}
       {:else if gone}
         <p class="text-muted-foreground text-sm" data-testid="scheduled-gone">{t("schedule.gone")}</p>
@@ -260,7 +264,7 @@
           {now}
           runs={history?.id === selected.id ? history.runs : undefined}
           {pending}
-          error={actionError}
+          error={actionError?.id === selected.id ? actionError.message : undefined}
           bind:heading
           onRun={() => runNow(selected.id)}
           onToggle={() => toggle(selected)}

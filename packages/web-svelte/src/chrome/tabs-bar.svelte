@@ -245,9 +245,9 @@
   });
   // When the last swipe on a switcher row ended: the click that follows it must not select the row (the select commits a selection on click).
   const swiped = { at: -Infinity };
-  // Vertical swipe on the switcher button: previous / next tab in the list's order (Focus first), no wrap.
   // The pinned pages: Focus, and Scheduled while it is shown.
   const pages = $derived([...(focus ? [FOCUS_TAB] : []), ...(activeId === SCHEDULED_TAB ? [SCHEDULED_TAB] : [])]);
+  // Vertical swipe on the switcher button: previous / next tab in the list's order (Focus first), no wrap.
   const order = $derived([...pages, ...given]);
   const trigger = createTriggerSwipe({ order: () => order, activeId: () => activeId, onSelect: (id) => onSelect(id), swiped });
   const showSwitcher = $derived(given.length > 0 || pages.length > 0);

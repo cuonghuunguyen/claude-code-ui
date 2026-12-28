@@ -134,6 +134,31 @@ describe("Scheduled page", () => {
     expect(q("schedule-target-error")!.textContent).toContain("needs a git repository");
   });
 
+  it("goes back to the list on Cancel when the form was opened from it, and keeps the focus on the page", async () => {
+    await render(daemon([]));
+    await click("scheduled-new");
+    await click("scheduled-cancel");
+    await new Promise((r) => requestAnimationFrame(r));
+    expect(document.activeElement).toBe(q("scheduled-new"));
+    unmount(app!);
+    document.body.innerHTML = "";
+    await render(daemon([task("a")]));
+    await click("scheduled-new");
+    await click("scheduled-cancel");
+    expect(q("scheduled-list")!.className).not.toContain("@max-2xl:hidden");
+  });
+
+  it("brings a refusal without a field into view", async () => {
+    const d = daemon([]);
+    d.replies["schedule.create"] = () => Promise.reject(new Error("At most 100 tasks"));
+    await render(d);
+    await click("scheduled-new");
+    await type("schedule-name", "n");
+    await type("schedule-prompt", "p");
+    await click("scheduled-save");
+    expect(document.activeElement).toBe(q("scheduled-form-error"));
+  });
+
   it("offers no worktree for a folder without git", async () => {
     const d = daemon([]);
     d.replies["git.status"] = () => ({ status: null });

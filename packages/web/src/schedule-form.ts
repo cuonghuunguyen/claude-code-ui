@@ -98,20 +98,27 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const unchanged = (task: ScheduledTask, f: Form) => same(specOf(formOf(task).when), specOf(f.when));
 const isDone = (task: ScheduledTask, now: number) => !task.enabled && task.schedule.kind === "once" && !nextRuns(task.schedule, task.timeZone, now, 1).length;
 
-/** Only the changed fields; null unsets one. */
-export function patchOf(task: ScheduledTask, f: Form, features: readonly ScheduleFeature[], now = Date.now()): ScheduledTaskPatch {
+/** Only the changed fields; null unsets one. `task`: as it was when the form opened; `current`: as it is now (a one-time task can fire while its form is open). */
+export function patchOf(task: ScheduledTask, f: Form, features: readonly ScheduleFeature[], now = Date.now(), current: ScheduledTask = task): ScheduledTaskPatch {
   const before = inputOf(formOf(task), features) as Record<string, unknown>;
   const after = inputOf(f, features) as Record<string, unknown>;
   const patch: Record<string, unknown> = {};
   for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) if (!same(before[k], after[k])) patch[k] = after[k] ?? null;
   // An unchanged schedule must not be sent: the daemon would count due times from now.
   if (unchanged(task, f)) delete patch.schedule;
-  else if (isDone(task, now)) patch.enabled = true;
+  else if (isDone(current, now)) patch.enabled = true;
   return patch as ScheduledTaskPatch;
 }
 
 const NAME_MAX = 200;
 const PROMPT_MAX = 100_000;
+
+/** A preset field that is empty or out of range: told in our words, not the parser's. */
+function emptyField(w: When): Key | undefined {
+  if (w.preset === "hourly") return within(w.minute, 59) ? undefined : "schedule.error.minute";
+  if (w.preset === "daily" || w.preset === "weekdays" || w.preset === "weekly") return w.time ? undefined : "schedule.error.time";
+  return w.preset === "once" && !w.at ? "schedule.error.at" : undefined;
+}
 
 export function formErrors(f: Form, now: number, task?: ScheduledTask): Partial<Record<Field, string>> {
   const errors: Partial<Record<Field, string>> = {};
@@ -125,7 +132,9 @@ export function formErrors(f: Form, now: number, task?: ScheduledTask): Partial<
   if (f.timeout.trim() && !/^\d+$/.test(f.timeout.trim())) errors.timeout = t("schedule.error.timeout");
   if (!task || !unchanged(task, f)) {
     const spec = specOf(f.when);
-    if (f.when.preset === "custom" && f.when.expr.trim().split(/\s+/).length !== 5) errors.schedule = t("schedule.error.cronFields");
+    const empty = emptyField(f.when);
+    if (empty) errors.schedule = t(empty);
+    else if (f.when.preset === "custom" && f.when.expr.trim().split(/\s+/).length !== 5) errors.schedule = t("schedule.error.cronFields");
     else {
       const message = scheduleError(spec, f.timeZone);
       if (message) errors.schedule = t("schedule.error.schedule", { message });

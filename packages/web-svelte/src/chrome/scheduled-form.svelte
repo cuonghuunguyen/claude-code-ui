@@ -31,6 +31,8 @@
   type Props = {
     /** Edited task; absent: a new one. */
     task?: ScheduledTaskRow;
+    /** The same task as the daemon has it now. */
+    current?: ScheduledTaskRow;
     features: ScheduleFeature[];
     projects: string[];
     defaultProject: string | undefined;
@@ -42,7 +44,7 @@
     onCancel: () => void;
     onOpenProject: () => void;
   };
-  let { task, features, projects, defaultProject, request, run, now, dirty = $bindable(false), onSaved, onCancel, onOpenProject }: Props = $props();
+  let { task, current, features, projects, defaultProject, request, run, now, dirty = $bindable(false), onSaved, onCancel, onOpenProject }: Props = $props();
 
   const first = untrack(() => (task ? formOf(task) : emptyForm({ cwd: defaultProject ?? "", timeZone: browserZone(), now: Date.now() })));
   let form = $state<Form>({ ...first, when: { ...first.when } });
@@ -57,6 +59,7 @@
   let gitless = $state(false);
   let advancedOpen = $state(untrack(() => !!(task?.checkCommand || task?.permissionTimeoutMinutes !== undefined)));
   let element = $state<HTMLFormElement>();
+  let errorLine = $state<HTMLElement>();
 
   const validate = () => formErrors($state.snapshot(form) as Form, Date.now(), task);
   const check = (field: Field) => (errors = { ...errors, [field]: validate()[field] });
@@ -133,7 +136,7 @@
     const bad = (Object.keys(CONTROL) as Field[]).find((f) => errors[f]);
     if (bad) return void focusField(bad);
     const value = $state.snapshot(form) as Form;
-    const patch = task && patchOf(task, value, features);
+    const patch = task && patchOf(task, value, features, Date.now(), current);
     if (patch && !Object.keys(patch).length) return onCancel();
     saving = true;
     try {
@@ -145,7 +148,13 @@
       if (field) {
         errors = { ...errors, [field]: message };
         void focusField(field);
-      } else topError = message;
+      } else {
+        // Shown next to Save, and in view.
+        topError = message;
+        await tick();
+        errorLine?.focus();
+        errorLine?.scrollIntoView?.({ block: "nearest" });
+      }
     } finally {
       saving = false;
     }
@@ -157,7 +166,6 @@
 
 <form bind:this={element} novalidate class="flex max-w-2xl flex-col gap-3" onsubmit={submit} data-testid="scheduled-form">
   <h2 class="font-medium [overflow-wrap:anywhere]">{task ? t("schedule.form.editTitle", { name: task.name }) : t("schedule.form.newTitle")}</h2>
-  {#if topError}<p role="alert" class="text-destructive text-sm [overflow-wrap:anywhere]" data-testid="scheduled-form-error">{topError}</p>{/if}
 
   <ScheduledField id="schedule-name" label={t("schedule.form.name")} error={errors.name}>
     {#snippet children(c)}
@@ -303,9 +311,11 @@
     </Collapsible>
   {/if}
 
+  {#if topError}<p bind:this={errorLine} tabindex="-1" role="alert" class="text-destructive text-sm outline-none [overflow-wrap:anywhere]" data-testid="scheduled-form-error">{topError}</p>{/if}
+
   <div class="flex justify-end gap-2">
     <Button type="button" variant="ghost" class={SIZE} onclick={onCancel} data-testid="scheduled-cancel">{t("schedule.form.cancel")}</Button>
-    <Button type="submit" class={SIZE} disabled={saving} data-testid="scheduled-save">
+    <Button type="submit" class="{SIZE} aria-disabled:opacity-50" aria-disabled={saving || undefined} data-testid="scheduled-save">
       {#if saving}<LoaderCircle class="animate-spin motion-reduce:animate-none" aria-hidden="true" />{/if}
       {task ? t("schedule.form.save") : t("schedule.form.create")}
     </Button>
