@@ -96,11 +96,11 @@ export function createSend(app: App): SendSlice {
   const draftEngine = $derived(start.engine);
   const engineEntry = $derived(app.conn.enginesOf(draftProject).find((e) => e.engine === draftEngine));
   // An Engine whose modes include auto (it depends on the model): the start modes follow the model and the daemon config; another: the modes it lists.
-  const modesFor = (engine: Engine, model: string) => {
-    const row = app.conn.enginesOf(draftProject).find((e) => e.engine === engine);
+  const modesFor = (engine: Engine, model: string, cwd = draftProject) => {
+    const row = app.conn.enginesOf(cwd).find((e) => e.engine === engine);
     const modes = row && engineCapabilities(row).permissionModes;
     if (row && !modes!.includes("auto")) return row.permissionModes;
-    return permissionModesFor({ modes, allowBypass: app.conn.newModes.includes("bypassPermissions"), supportsAuto: app.conn.modelsOf(engine, draftProject).some((m) => m.value === model && m.supportsAutoMode) });
+    return permissionModesFor({ modes, allowBypass: app.conn.newModes.includes("bypassPermissions"), supportsAuto: app.conn.modelsOf(engine, cwd).some((m) => m.value === model && m.supportsAutoMode) });
   };
   const draftModes = $derived(modesFor(draftEngine, start.model));
   // The model list of an Engine is fetched the first time a session or the draft of it shows (Claude's came with the connection).

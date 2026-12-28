@@ -30,7 +30,7 @@ import { loadSignalOnly, saveSignalOnly } from "@web/signal.ts";
 import { isSession, nextSplit } from "@web/split.ts";
 import { promptDraft, shownState, timeline } from "@web/store.ts";
 import { saveDraft, saveDraftImages } from "@web/drafts.ts";
-import { FOCUS_TAB, NEW_TAB, closeTargets, projectName } from "@web/tabs.ts";
+import { FOCUS_TAB, isAppPage, NEW_TAB, SCHEDULED_TAB, closeTargets, projectName } from "@web/tabs.ts";
 import { modesOf } from "@web/toolbar-logic.ts";
 import { toggleThinking } from "@web/thinking.ts";
 import { toggleTimestamps } from "@web/timestamps.ts";
@@ -450,7 +450,7 @@ export function createCmds(app: App): CmdsSlice {
       closeAll: closeTargets(strip, ws.pinnedSet, activeId ?? "", "all").length ? () => tb.tabCommand(activeId ?? strip[0]!, "closeAll") : undefined,
       tabCleanup: tb.cleanupInfo(),
       cleanUpTabs: (rule) => tb.cleanUp(rule),
-      togglePin: activeId && activeId !== NEW_TAB && activeId !== FOCUS_TAB && strip.includes(activeId) ? () => tb.togglePin(activeId) : undefined,
+      togglePin: activeId && activeId !== NEW_TAB && !isAppPage(activeId) && strip.includes(activeId) ? () => tb.togglePin(activeId) : undefined,
       pinned: !!activeId && ws.pinnedSet.has(activeId),
       quickOpen: showQuickOpen,
       openPath: () => (paneTab.pathDialog = { value: "" }),
@@ -527,6 +527,7 @@ export function createCmds(app: App): CmdsSlice {
       jumpTo: shown && ownerOnScreen && !draftShown ? (id) => ((send.revealHit = { sessionId: shown.id, hit: { messageId: id, role: "user", snippet: "" }, query: "" }), pn.showSession()) : undefined,
       stop: () => void client().request({ type: "session.interrupt", sessionId: shown!.id }).catch((e: Error) => setError(e.message)),
       openFocus: () => ws.open(FOCUS_TAB),
+      openScheduled: () => ws.open(SCHEDULED_TAB),
       toggleAssistant: conn.assistantCwd && !app.popup ? () => app.bubble.toggle() : undefined,
       focusNotifications: alerts.cards.length ? () => (alerts.cardFocus += 1) : undefined,
       nextWaiting: alerts.waiting.length ? nextWaiting : undefined,

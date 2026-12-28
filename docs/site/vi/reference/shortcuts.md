@@ -83,6 +83,7 @@ Các lệnh này nằm trong [bảng lệnh](../features/palette) và hiện **C
 - Không gian làm việc mới
 - Sửa không gian làm việc
 - Mở Focus
+- Mở Lịch chạy
 - Bật/tắt giữ màn hình sáng
 - Hiện hướng dẫn
 - Máy chủ MCP

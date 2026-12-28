@@ -7,7 +7,7 @@ import type { DockArea } from "./layout.ts";
 import { isPaneRef, isStandalone, ownerOf } from "./pane-ref.ts";
 import { type Split, type SplitDir, followSplit, isSession, loadSplit, nextAfterClose, placeIn, saveSplit, splitTo, switchRuns } from "./split.ts";
 import type { SavedTabs } from "./workspace-tabs.ts";
-import { FOCUS_TAB, NEW_TAB, closeMany, closeTab, insertPaneTab, loadPinned, loadTabs, moveGroup, moveGroupTo, moveTabIn, openTab, replaceTab, runFromHash, runHash, savePinned, saveTabs, setPinned, tabFromHash, tabHash } from "./tabs.ts";
+import { isAppPage, NEW_TAB, closeMany, closeTab, insertPaneTab, loadPinned, loadTabs, moveGroup, moveGroupTo, moveTabIn, openTab, replaceTab, runFromHash, runHash, savePinned, saveTabs, setPinned, tabFromHash, tabHash } from "./tabs.ts";
 
 export type WorkspaceState = {
   /** Stored tab order (`claude-ui.tabs`); docked ids included. */
@@ -182,7 +182,7 @@ function open(d: Draft, id: string | undefined, fromUrl = false) {
   d.s.active = id;
   if (!fromUrl) d.s.run = undefined;
   if (!id) return;
-  if (id === FOCUS_TAB) {
+  if (isAppPage(id)) {
     if (!fromUrl) d.fx.push({ type: "url", hash: tabHash(id) });
     return;
   }
@@ -231,8 +231,8 @@ function switchWorkspace(d: Draft, saved: SavedTabs, open: string | undefined) {
   const before = d.s.tabs;
   // A docked session shows in its dock: the workspace keeps its own active tab.
   let next = open && !(d.s.wide && d.s.docked[open]) ? open : saved.active;
-  let tabs = open && open !== FOCUS_TAB ? openTab(saved.tabs, open) : saved.tabs;
-  if (next !== FOCUS_TAB && !(next && tabs.includes(next))) next = tabs[0];
+  let tabs = open && !isAppPage(open) ? openTab(saved.tabs, open) : saved.tabs;
+  if (!isAppPage(next) && !(next && tabs.includes(next))) next = tabs[0];
   // Nothing to show: the New session tab, as in a new browser window.
   if (!next) ((tabs = [NEW_TAB]), (next = NEW_TAB));
   Object.assign(d.s, { tabs, pinned: saved.pinned, split: saved.split, closed: saved.closed, dockSel: {}, dockRun: {}, active: next, run: undefined });
@@ -344,7 +344,7 @@ function apply(d: Draft, i: WorkspaceIntent) {
       return open(d, id);
     }
     case "pin": {
-      if (i.id === NEW_TAB || i.id === FOCUS_TAB || !s.tabs.includes(i.id)) return;
+      if (i.id === NEW_TAB || isAppPage(i.id) || !s.tabs.includes(i.id)) return;
       const r = setPinned(s.tabs, s.pinned, i.id, i.on, host.groupOf);
       setTabs(d, r.tabs);
       s.pinned = r.pinned;
@@ -507,7 +507,7 @@ export const persistToStorage = (prev: WorkspaceState, next: WorkspaceState, at 
 export function loadWorkspace(hash: string, wide: boolean, saved?: Omit<SavedTabs, "active">): WorkspaceState {
   const active = tabFromHash(hash);
   const { tabs: stored, pinned, split, closed } = saved ?? { tabs: loadTabs(), pinned: loadPinned(), split: loadSplit(), closed: loadClosed() };
-  const tabs = active && active !== FOCUS_TAB ? openTab(stored, active) : stored;
+  const tabs = active && !isAppPage(active) ? openTab(stored, active) : stored;
   const docked = loadDocked();
   const s: WorkspaceState = { tabs, pinned: pinned.some((id) => !tabs.includes(id)) ? pinned.filter((id) => tabs.includes(id)) : pinned, active, run: runFromHash(hash) || undefined, split, docked, dockSel: {}, dockRun: {}, tabKeys: {}, heirOf: {}, closed, wide };
   return { ...s, split: followSplit(s.split, active, stripOf(s)) };

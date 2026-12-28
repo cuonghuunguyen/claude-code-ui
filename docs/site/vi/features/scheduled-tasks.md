@@ -1,0 +1,19 @@
+# Tác vụ theo lịch
+
+Tác vụ theo lịch mở một phiên mới với prompt đã lưu vào giờ bạn đặt, không cần mở trình duyệt. Dùng cho việc lặp lại, ví dụ phân loại issue mới mỗi sáng.
+
+## Tạo tác vụ
+
+1. Mở **Lịch chạy** ở thanh bên (hoặc bảng lệnh: "Mở Lịch chạy").
+2. Bấm **Tác vụ mới**. Nhập tên, prompt và chọn dự án.
+3. **Chạy ở**: checkout chính, hoặc worktree mới cho mỗi lần chạy (chỉ dự án git).
+4. **Lịch**: Mỗi giờ, Hằng ngày, Ngày trong tuần, Hằng tuần, Một lần, Thủ công hoặc Tùy chỉnh (biểu thức cron 5 trường). Biểu mẫu hiện ba lần chạy tiếp theo.
+5. Engine, model, effort và chế độ quyền không bắt buộc; bỏ trống thì theo dự án.
+
+## Theo dõi các lần chạy
+
+Mỗi tác vụ có lịch sử: thời điểm, cách kích hoạt, kết quả và, với lần bị bỏ qua, thất bại hoặc chạy bù, lý do. Lần chạy có phiên thì mở được phiên đó. **Chạy ngay** chạy tức thì; **Tạm dừng** ngừng lịch đến khi **Tiếp tục**. Lần chạy cần xin quyền làm tác vụ hiện **Cần bạn**. Không có trả lời thì yêu cầu bị từ chối sau thời hạn chờ quyền (**Nâng cao**; mặc định 30 phút, 0 là chờ không giới hạn).
+
+## Máy phải thức
+
+Tác vụ chỉ chạy khi máy này đang bật và thức. Lần bị lỡ sẽ chạy một lần sau khi máy thức (trễ tối đa 7 ngày). **Giữ máy thức** chỉ giữ máy thức trong lúc có phiên đang chạy.

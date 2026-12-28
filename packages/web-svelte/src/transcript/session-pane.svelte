@@ -128,6 +128,8 @@
     coordinator?: boolean;
     /** The session was started or driven by an Assistant session: its header shows the chip. */
     assistantOrigin?: boolean;
+    /** A Scheduled task started the session: its header shows the chip. */
+    scheduled?: { onOpen?: () => void };
     /** Assistant session: the unsettled requests of the sessions it watches (answered here by the user), and the list they are named from. */
     watched?: { waiting: Waiting[]; list: SessionListItem[]; onOpenSession: (id: string) => void; sessions: SessionListItem[]; stateOf: (s: SessionListItem) => SessionState; onUnwatch: (ids?: string[]) => Promise<unknown> };
     /** An Assistant watches this session: its header chip offers Unwatch. */
@@ -210,6 +212,7 @@
     place,
     coordinator,
     assistantOrigin,
+    scheduled,
     watched,
     watchedBy,
     scrollKey,
@@ -545,7 +548,7 @@
   {#if current}
     <SubagentBar {view} run={current} onOpen={onOpenRun} />
   {:else if !isPhone.current}
-    <SessionPaneHeader {session} {view} {place} {syncing} fromAssistant={assistantOrigin} watching={watching} {watchedBy} />
+    <SessionPaneHeader {session} {view} {place} {syncing} fromAssistant={assistantOrigin} {scheduled} watching={watching} {watchedBy} />
   {/if}
   <!-- Phone: the header is hidden, the indicator is a row of its own above the conversation (an empty flex row has no height while not syncing). -->
   {#if isPhone.current && !current}

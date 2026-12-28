@@ -5,7 +5,7 @@ import type { DaemonHello } from "@web/client.ts";
 import type { ListResult } from "@claude-ui/protocol";
 import { storedToken } from "@web/pairing.ts";
 import { ownerOf } from "@web/pane-ref.ts";
-import { FOCUS_TAB, NEW_TAB } from "@web/tabs.ts";
+import { isAppPage, NEW_TAB } from "@web/tabs.ts";
 import { hashId } from "@web/app-shell.ts";
 import { loadUsed } from "@web/tab-used.ts";
 import { createSaveScheduler, createViewCache, idbFactory, tokenHash, type CacheMeta, type CachedView, type Hydrated } from "@web/view-cache.ts";
@@ -59,7 +59,7 @@ export function createCache(app: App): CacheSlice {
   /** Page load: reads the cache (at most 300 ms, shown tabs first); undefined when it holds nothing usable (the page starts as without a cache). */
   async function hydrate(): Promise<Hydrated | undefined> {
     const lay = app.ws.store.get();
-    const owners = [lay.active, ...(lay.split?.ids ?? []), ...lay.tabs, hashId()].filter((t): t is string => !!t && t !== NEW_TAB && t !== FOCUS_TAB).map(ownerOf);
+    const owners = [lay.active, ...(lay.split?.ids ?? []), ...lay.tabs, hashId()].filter((t): t is string => !!t && t !== NEW_TAB && !isAppPage(t)).map(ownerOf);
     // A read over the cap is "unknown" (cachedMeta stays undefined, the hello reads the stored meta itself); its late result is drawn only while nothing newer is.
     const onLate = (late: Hydrated) => {
       if (newerThanCache || app.conn.follows.hello()) return;
@@ -110,7 +110,7 @@ export function createCache(app: App): CacheSlice {
       const stored = loadUsed();
       const used = app.tabs.used;
       const at = (id: string) => Math.max(used[id] ?? 0, stored[id] ?? 0);
-      return [...new Set(app.ws.store.get().tabs.filter((t) => t !== NEW_TAB && t !== FOCUS_TAB).map(ownerOf))].sort((a, b) => at(b) - at(a));
+      return [...new Set(app.ws.store.get().tabs.filter((t) => t !== NEW_TAB && !isAppPage(t)).map(ownerOf))].sort((a, b) => at(b) - at(a));
     };
     const s = createSaveScheduler({
       saveViews: (ids) => {

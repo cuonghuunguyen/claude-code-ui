@@ -1,7 +1,7 @@
 <script lang="ts">
   // The `toasts` snippet (App.tsx 5124-5162): the update and stale notices, the toast, the recommendation, key tips, Back reminder cards and the notification cards.
   import { displayTitle } from "@web/sessions.ts";
-  import { FOCUS_TAB } from "@web/tabs.ts";
+  import { FOCUS_TAB, isAppPage } from "@web/tabs.ts";
   import KeyTips from "@/components/app/key-tip.svelte";
   import Toast from "@/components/app/toast.svelte";
   import NotificationStack from "@/chrome/notifications.svelte";
@@ -73,5 +73,5 @@
   onOpenSession={(card) => (app.ws.open(card.sessionId), app.ws.bumpScroll(card.sessionId))}
   onDismiss={(sessionId) => app.alerts.dismissCard(sessionId)}
   onOpenAll={() => app.ws.open(FOCUS_TAB)}
-  restoreFocus={() => (app.ws.activeId === FOCUS_TAB ? document.querySelector<HTMLElement>("main")?.focus() : app.ws.focusShownPrompt())}
+  restoreFocus={() => (isAppPage(app.ws.activeId) ? document.querySelector<HTMLElement>("main")?.focus() : app.ws.focusShownPrompt())}
 />

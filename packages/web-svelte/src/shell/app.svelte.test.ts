@@ -73,6 +73,7 @@ let reconnect: () => void = () => {};
 let setStatus: (s: string) => void = () => {};
 let settingsChanged: (m: unknown) => void = () => {};
 let slept: (m: unknown) => void = () => {};
+let scheduleChanged: () => void = () => {};
 let planUsage: (u: unknown) => void = () => {};
 let accountUsage: (key: string, u: unknown) => void = () => {};
 let engineUsage: (engine: string, u: unknown, side?: string) => void = () => {};
@@ -87,6 +88,7 @@ vi.mock("@web/client.ts", async (orig) => ({
     accountUsage = (opts as { onAccountUsage?: (k: string, u: unknown) => void }).onAccountUsage ?? (() => {});
     engineUsage = (opts as { onEngineUsage?: (e: string, u: unknown, side?: string) => void }).onEngineUsage ?? (() => {});
     settingsChanged = opts.onSettingsChanged ?? (() => {});
+    scheduleChanged = (opts as { onScheduleChanged?: () => void }).onScheduleChanged ?? (() => {});
     sessionsChanged = opts.onSessionsChanged ?? (() => {});
     reconnect = opts.onOpen ?? (() => {});
     setStatus = opts.onStatus ?? (() => {});
@@ -118,6 +120,7 @@ beforeAll(
       import("@/chrome/pairing-form.svelte"),
       import("@/files/find-in-files.svelte"),
       import("@/chrome/project-settings-dialog.svelte"),
+      import("@/chrome/scheduled-page.svelte"),
       import("@/files/files-panel-file-tab.svelte"),
       import("@/files/files-panel-standalone-file-tab.svelte"),
       import("@/files/open-path-dialogs.svelte"),
@@ -7000,4 +7003,36 @@ it("phone: a standalone file tab shows its page when the remembered narrow pane 
   const body = el.querySelector<HTMLElement>("[data-pane-tab-body]")!;
   for (let n: HTMLElement | null = body; n && n !== el; n = n.parentElement) expect(n.className.split(/\s+/), n.className).not.toContain("hidden");
   delete replies["fs.outside"];
+});
+
+it("the Scheduled page opens from the sidebar with its tab, follows the daemon's changes, and a scheduled session links to its task", async () => {
+  const before = { list: replies["session.list"], subscribe: replies["session.subscribe"] };
+  const scheduled = { ...session, scheduledTaskId: "t2" };
+  replies["session.list"] = { sessions: [scheduled], projects: ["/p/demo"] };
+  replies["session.subscribe"] = { logEpoch: "e1", session: scheduled };
+  const task = (id: string, name: string) => ({ id, name, prompt: "p", cwd: "/p/demo", target: { kind: "main" }, schedule: { kind: "manual" }, timeZone: "UTC", enabled: true, createdAt: 0, updatedAt: 0, from: 0, nextRuns: [] });
+  replies["schedule.list"] = { tasks: [task("t1", "First"), task("t2", "Second")], features: [] };
+  replies["schedule.history"] = { runs: [] };
+  try {
+    await rerender(); await settle();
+    const tab = () => el.querySelector('[data-testid="scheduled-tab"]');
+    const lists = () => sent.filter((m) => m.type === "schedule.list").length;
+    expect(tab()).toBeNull();
+    el.querySelector<HTMLElement>('[data-testid="scheduled-badge"]')!.click(); await settle(); await settle();
+    expect(location.hash).toBe("#scheduled");
+    expect(tab()).not.toBeNull();
+    expect(el.querySelector('[data-testid="scheduled-task"] h2')!.textContent).toBe("Second");
+    const seen = lists();
+    await act(async () => scheduleChanged()); await settle();
+    expect(lists()).toBe(seen + 1);
+    el.querySelector<HTMLElement>(`[data-tab-id="${ID}"] [role="tab"]`)!.click(); await settle();
+    expect(tab()).toBeNull();
+    el.querySelector<HTMLElement>('[data-testid="scheduled-row-sidebar"]')!.click(); await settle();
+    expect(location.hash).toBe("#scheduled");
+  } finally {
+    replies["session.list"] = before.list;
+    replies["session.subscribe"] = before.subscribe;
+    delete replies["schedule.list"];
+    delete replies["schedule.history"];
+  }
 });

@@ -19,6 +19,7 @@ import { createWs } from "./app-workspace.svelte.ts";
 import { createWorkspaces } from "./app-workspaces.svelte.ts";
 import { createBubble } from "./app-bubble.svelte.ts";
 import { createAlerts } from "./app-alerts.svelte.ts";
+import { createScheduled } from "./app-scheduled.svelte.ts";
 import { createAsides } from "./app-asides.svelte.ts";
 import { createCmds } from "./app-commands.svelte.ts";
 import { createAddons } from "./app-addons.svelte.ts";
@@ -47,6 +48,7 @@ export function createApp(opts: { popup?: PopupTarget } = {}): App {
   app.asides = createAsides(app);
   app.bubble = createBubble(app);
   app.alerts = createAlerts(app);
+  app.scheduled = createScheduled(app);
   app.cmds = createCmds(app);
   app.addons = createAddons(app);
   app.guide = createGuide(app);

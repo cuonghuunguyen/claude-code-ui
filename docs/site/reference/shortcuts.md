@@ -83,6 +83,7 @@ These commands are in the [command palette](../features/palette) and show as **N
 - New workspace
 - Edit workspace
 - Open Focus
+- Open Scheduled
 - Toggle keep screen awake
 - Show guide
 - MCP servers

@@ -5,7 +5,7 @@ import { t as tt } from "./i18n.ts";
 import { isPaneRef } from "./pane-ref.ts";
 import { keepsBranch, removeWorktreeText, timeAgo } from "./sessions.ts";
 import { emptySession } from "./store.ts";
-import { FOCUS_TAB, NEW_TAB, tabFromHash } from "./tabs.ts";
+import { isAppPage, NEW_TAB, tabFromHash } from "./tabs.ts";
 
 export const TERMINAL_KEY = "claude-ui.terminalOpen";
 export const PANEL_HIDDEN_KEY = "claude-ui.sidePanelHidden";
@@ -58,7 +58,7 @@ export const without = <T>(r: Record<string, T>, id: string) => Object.fromEntri
 /** The session in the URL hash; none for the new-session tab, the Focus page and a pane tab (`plan:<session>`). */
 export const hashId = () => {
   const t = hashTab();
-  return t && t !== NEW_TAB && t !== FOCUS_TAB && !isPaneRef(t) ? t : undefined;
+  return t && t !== NEW_TAB && !isAppPage(t) && !isPaneRef(t) ? t : undefined;
 };
 
 export const pageFocusedNow = () => document.visibilityState === "visible" && document.hasFocus();

@@ -1,0 +1,67 @@
+<script lang="ts">
+  // The Scheduled page in the work area: a lazy chunk, mounted on the first open and then kept, so a half-filled form survives a look into a session.
+  // Neither this file nor its static imports may import `@claude-ui/protocol/schedule` or `@web/schedule-form.ts`: croner stays out of the first load.
+  import { LOCAL_SIDE, type Engine } from "@claude-ui/protocol";
+  import { projectEngines } from "@web/new-session.ts";
+  import { overridesOf, sideOfCwd } from "@web/project-settings.ts";
+  import { isAssistantCwd, SCHEDULED_TAB } from "@web/tabs.ts";
+  import LazyDialog from "@/components/app/lazy-dialog.svelte";
+  import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
+  import { useApp } from "./app-context.ts";
+
+  const app = useApp();
+  const active = $derived(app.ws.activeId === SCHEDULED_TAB);
+  const projects = $derived(app.conn.projects.filter((p) => sideOfCwd(app.conn.cwdSides, p) === LOCAL_SIDE && !isAssistantCwd(p)));
+  const defaultProject = $derived(app.send.draftProject && projects.includes(app.send.draftProject) ? app.send.draftProject : projects[0]);
+  const run = {
+    engines: (cwd: string) => projectEngines(app.conn.enginesOf(cwd)),
+    defaultEngine: (cwd: string) => overridesOf(app.conn.settingsView?.projectOverrides, app.conn.cwdSides, cwd, app.conn.worktrees).engine ?? app.conn.lastEngine,
+    models: (engine: Engine, cwd: string) => app.conn.modelsOf(engine, cwd),
+    loadModels: (engine: Engine, cwd: string) => app.conn.catalogue.load(app.conn.sourceOf(engine, cwd)),
+    modes: (engine: Engine, model: string, cwd: string) => app.send.modesFor(engine, model, cwd),
+    caps: (engine: Engine, cwd: string) => app.conn.sourceOf(engine, cwd).capabilities,
+  };
+  const sessionState = (id: string) => {
+    const s = app.conn.list.find((x) => x.id === id);
+    return s && app.actions.rowStateOf(s);
+  };
+  const request = (m: unknown) => app.conn.client!.request(m as never);
+</script>
+
+{#snippet fallback()}<PaneFallback />{/snippet}
+
+<LazyDialog
+  open={active}
+  load={() => import("@/chrome/scheduled-page.svelte")}
+  {fallback}
+  props={{
+    get active() {
+      return active;
+    },
+    get rev() {
+      return app.scheduled.rev;
+    },
+    get connected() {
+      return app.conn.connected;
+    },
+    get asked() {
+      return app.scheduled.asked;
+    },
+    get projects() {
+      return projects;
+    },
+    get defaultProject() {
+      return defaultProject;
+    },
+    get awake() {
+      return app.conn.computerAwake;
+    },
+    request,
+    run,
+    sessionState,
+    onOpenSession: (id: string) => app.ws.open(id),
+    onAwakeSettings: () => app.cmds.openSettingsGroup("general"),
+    onOpenProject: () => void (app.actions.openingProject = "open"),
+    toast: (text: string) => app.ui.setToast(text),
+  }}
+/>

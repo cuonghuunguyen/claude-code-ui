@@ -571,6 +571,7 @@ export default {
   "shortcut.notifications.focus": "Đến thông báo",
   "shortcut.assistant.toggle": "Bật/tắt Trợ lý",
   "shortcut.focus.open": "Mở Focus",
+  "shortcut.scheduled.open": "Mở Lịch chạy",
   "shortcut.awake.toggle": "Bật/tắt giữ màn hình sáng",
   "shortcut.guide.start": "Hiện hướng dẫn",
   "shortcut.mcp.open": "Máy chủ MCP",

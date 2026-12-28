@@ -111,7 +111,7 @@ it("the + key: \"mod++\" is Ctrl and +, \"mod+shift++\" is Ctrl, Shift and +", (
 
 it("unbound registry commands have no default and no KEYS entry", () => {
   for (const id of [
-  "focus.open", "guide.start", "mcp.open", "skills.open", "plugins.open",
+  "focus.open", "scheduled.open", "guide.start", "mcp.open", "skills.open", "plugins.open",
   "git.rollback", "git.branchNew", "git.checkout", "git.checkoutSmart", "git.stash", "git.annotate", "git.merge", "git.rebase", "file.reveal", "changes.addToPrompt", "changes.sendSelection", "account.switch",
   ]) {
     const s = SHORTCUTS.find((x) => x.id === id)!;

@@ -227,6 +227,7 @@ export default {
   "app.cmd.tabGotoLast": "Go to last tab",
   "app.cmd.shortcutsOpen": "Keyboard shortcuts",
   "app.cmd.focusOpen": "Open Focus",
+  "app.cmd.scheduledOpen": "Open Scheduled",
   "app.cmd.focusNext": "Next waiting request",
   "app.cmd.notificationsFocus": "Go to notifications",
   "app.cmd.settingsOpen": "Open settings",

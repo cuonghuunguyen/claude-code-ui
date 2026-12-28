@@ -133,6 +133,7 @@ export type CommandContext = {
   stop: () => void;
   /** Opens the Focus page (GH-159). */
   openFocus?: () => void;
+  openScheduled?: () => void;
   /** Opens Focus on the next waiting request; none while nothing waits. */
   nextWaiting?: () => void;
   /** Moves focus to the newest in-app notification card; none while no card shows (GH-158). */
@@ -248,6 +249,7 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     c.tabs.length > 0 && cmd("tab.gotoLast", t("app.cmd.tabGotoLast"), () => go(c.tabs.at(-1)!), true),
     cmd("shortcuts.open", t("app.cmd.shortcutsOpen"), c.openShortcuts),
     c.openFocus && cmd("focus.open", t("app.cmd.focusOpen"), c.openFocus),
+    c.openScheduled && cmd("scheduled.open", t("app.cmd.scheduledOpen"), c.openScheduled),
     c.nextWaiting && cmd("focus.next", t("app.cmd.focusNext"), c.nextWaiting),
     c.focusNotifications && cmd("notifications.focus", t("app.cmd.notificationsFocus"), c.focusNotifications),
     c.toggleAssistant && cmd("assistant.toggle", t("shortcut.assistant.toggle"), c.toggleAssistant),
