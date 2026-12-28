@@ -72,7 +72,7 @@ export interface EngineCatalogue {
   /** The mode a session the user creates in `cwd` starts in; undefined = the Engine's own default. */
   startMode(cwd: string, model?: string): Promise<PermissionMode | undefined>;
   /** A new tracked session with its project added; undefined when the folder is being removed meanwhile. Throws EngineError for a failure the user must see. */
-  create(cwd: string, initial: Partial<SessionSettings>, o?: { draft?: string }): Promise<Session | undefined>;
+  create(cwd: string, initial: Partial<SessionSettings> & { /** A Claude session takes it at its start; the other Engines rename. */ title?: string }, o?: { draft?: string }): Promise<Session | undefined>;
   list(ctx: ListCtx): Promise<CatalogueList>;
   /** A session rebuilt from the store; undefined when it is gone or outside the roots. `background`: waits behind foreground restores. */
   restore(id: string, background: boolean): Promise<Session | undefined>;

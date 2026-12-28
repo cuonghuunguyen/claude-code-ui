@@ -421,6 +421,14 @@ _Avoid_: bookmark, pin, reminder (a mark's optional part)
 The turn claude-ui sends to a marked session when the mark is made (or refreshed or retried), asking the session itself for a brief (About / Focus now / Next). A normal turn in the transcript, recognised by its tag line; the timeline shows it as one collapsed row.
 _Avoid_: summary turn, recap
 
+**Scheduled task**:
+A saved prompt, folder and schedule (cron, one time, or manual) with which the daemon starts a new session at its due times, with no browser open.
+_Avoid_: cron job, routine, automation
+
+**Scheduled run**:
+One due time of a Scheduled task, or one Run now, and its outcome.
+_Avoid_: execution, job
+
 **Inline task**:
 A mid-size task run as one `inline_task` call by a small model with minimized context (no CLAUDE.md, memory or skills; only the prompt, files and granted tools). Only its result enters the parent context. Not a session: no entry in the session list, no transcript of its own. Started with `run_in_background`, it is a background inline task: the call returns at once, the run goes on, owned by the daemon session of the parent, and its result returns later as a notice. The agent reads its progress with `inline_task_output` and stops it with `inline_task_stop`.
 _Avoid_: mini agent, sub-session, background agent (for a background inline task). Not a Fork run.

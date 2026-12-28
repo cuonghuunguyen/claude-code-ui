@@ -681,6 +681,7 @@ export class ClaudeSession implements EngineSession {
       options: {
         ...(this.started ? { resume: this.id } : { sessionId: this.id }),
         resumeSessionAt: this.resumeAt,
+        ...(!this.started && this.opts.title && { title: this.opts.title }),
         // Checkpoints: file backups per user message, and the user message UUIDs echoed back.
         enableFileCheckpointing: true,
         cwd: this.cwd,

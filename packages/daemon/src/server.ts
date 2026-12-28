@@ -80,6 +80,9 @@ import type { McpServerKey } from "./opencode-shared.ts";
 import { createOrchestration, SERVER as ORCHESTRATION_SERVER, type OrchestrationDeps } from "./orchestration.ts";
 import { ASSISTANT_SERVER, createDaemonMcp, DAEMON_SERVER, ToolError, type McpEngine } from "./daemon-mcp.ts";
 import { createAssistant } from "./assistant/index.ts";
+import { createScheduler } from "./scheduler.ts";
+import { createScheduleStart } from "./schedule-start.ts";
+import { createScheduleStore } from "./schedule-store.ts";
 import { createProviderKeys } from "./assistant/provider-key.ts";
 import { writeSettings } from "./area-settings.ts";
 import { cliLoggedIn } from "./assistant/help.ts";
@@ -324,6 +327,8 @@ export function createDaemon(opts: {
   holder?: HolderClient;
   /** Test override: whether a busy claim's daemon still runs (turn-marks.ts). */
   turnLive?: (c: { pid: number; at: number } | undefined) => boolean;
+  /** Scheduled tasks (docs/spec.md "Scheduled tasks"). `dir`: where they are stored (main.ts: the config folder), absent = in memory. `everyMs` and `now`: test seams. */
+  scheduler?: { dir?: string; everyMs?: number; now?: () => number };
   /** Longest wait for one media piece from a side before its GET is cut (default 30 s; tests shorten it). */
   sideCallTimeoutMs?: number;
   /** WSL distros and Docker containers this daemon routes to (sides.ts). */
@@ -442,6 +447,7 @@ export function createDaemon(opts: {
     onTurnEnded: (id: string) => autoContinue.turnEnded(id),
     onBusyChange: (id: string, busy: boolean) => {
       if (turnMarks.busy(id, busy)) broadcast({ type: "sessions.changed" });
+      void scheduler.busyChanged(id, busy);
     },
     allowBypass: opts.allowBypass,
     onFileEdit: (path: string, original: string) => localHistory.before(path, "agent", original),
@@ -1552,6 +1558,7 @@ export function createDaemon(opts: {
     s.subscribe(Infinity, (e) => observeBrief(s, e));
     s.subscribe(Infinity, (e) => observeOutcome(s, e));
     s.subscribe(Infinity, (e) => orchestration.observe(s, e));
+    s.subscribe(Infinity, (e) => scheduler.observe(s, e));
     s.subscribe(Infinity, (e) => assistant.observe(s, e));
     s.subscribe(Infinity, (e) => compactArchive.observe(s, e));
     s.subscribe(Infinity, () => touched.set(s.id, Date.now()));
@@ -1867,6 +1874,11 @@ export function createDaemon(opts: {
     },
     defaultModel: async () => catalogues.byName("opencode")?.defaultModel?.(assistantDir),
   });
+  /** The label of the Side a path is on; undefined for this computer. */
+  function sideLabelOf(path: string) {
+    const id = opts.sides?.pathSide(path);
+    return id && id !== LOCAL_SIDE ? opts.sides!.list().find((x) => x.id === id)?.label ?? id : undefined;
+  }
   const assistant = createAssistant({
     assistantDir,
     providerKey,
@@ -1886,10 +1898,7 @@ export function createDaemon(opts: {
     worktreesOf: projectWorktrees,
     allowed: (p) => allowed(p),
     real,
-    sideOf: (path) => {
-      const id = opts.sides?.pathSide(path);
-      return id && id !== LOCAL_SIDE ? opts.sides!.list().find((x) => x.id === id)?.label ?? id : undefined;
-    },
+    sideOf: sideLabelOf,
     broadcast,
     clients: () => connections.size,
     claudeAccount: () => {
@@ -1924,6 +1933,35 @@ export function createDaemon(opts: {
     transcriptFileOf: (id, cwd) => transcriptFile(projectsDir, transcriptCwd(id, cwd), id),
     logs: logBuffer,
     secretValues: () => [opts.token, ...secrets.values()],
+  });
+  const scheduler = createScheduler({
+    store: createScheduleStore(opts.scheduler?.dir),
+    start: createScheduleStart({
+      settings: () => appSettings.get(),
+      catalogue: (engine) => catalogues.byName(engine),
+      allowed: (p) => allowed(p),
+      createSession: createSessionAt,
+      sendPrompt,
+      createWorktree: (cwd, o) => createIn(cwd, o),
+      deleteSession: (id) => deleteSessionById(id, true),
+      link: (id, link) => settings.set(id, link),
+    }),
+    allowed: (p) => allowed(p),
+    visible: (cwd) => !!allowed(cwd) || missingInRoots(cwd),
+    sideOf: sideLabelOf,
+    isAssistantDir,
+    isRepo: (cwd) => !!gitDirsOf(cwd),
+    sessionState: (id) => {
+      const s = sessions.get(id);
+      if (s && (["running", "needs_input"].includes(s.info().state) || s.working())) return "here";
+      // Another daemon's turn, or a CLI that outlived its daemon.
+      return (!s && claimLive(settings.get(id)?.busy)) || (!s && cliTurnRunning(claudeDir, id)) ? "elsewhere" : undefined;
+    },
+    hasSession: (id) => sessions.has(id),
+    changed: () => broadcast({ type: "schedule.changed" }),
+    allowBypass: opts.allowBypass,
+    now: opts.scheduler?.now,
+    everyMs: opts.scheduler?.everyMs,
   });
   /** Requests only one Engine answers, by message type. */
   const engineRequests = new Map<string, EngineRequest>(catalogues.all.flatMap((c) => Object.entries(c.requests ?? {}) as [string, EngineRequest][]));
@@ -1971,6 +2009,7 @@ export function createDaemon(opts: {
             ...(l?.assistantId && { origin: "assistant" as const }),
             ...(l?.watchedBy && { watchedBy: l.watchedBy }),
             ...(l?.interrupted && { interrupted: l.interrupted }),
+            ...(l?.scheduled && { scheduledTaskId: l.scheduled.taskId }),
             ...(cleanLinks(l?.continuedTo) && { continuedTo: cleanLinks(l?.continuedTo)! }),
           };
         };
@@ -1987,7 +2026,8 @@ export function createDaemon(opts: {
       }
     // Sessions whose stored data was never seen in this run (no prompt sent, or its first prompt failed before the CLI wrote one).
     for (const s of sessions.values())
-      if (!items.has(s.id) && !offOf(s.id, s) && !read().linked.get(s.id)?.ownerId) items.set(s.id, { ...s.info(), title: "New session", lastActivity: s.createdAt, archived: false, transcript: false, ...(!s.live() && { live: false as const }), ...read().links(s.id) });
+      // A Scheduled run has its name before its Engine lists it.
+      if (!items.has(s.id) && !offOf(s.id, s) && !read().linked.get(s.id)?.ownerId) items.set(s.id, { ...s.info(), title: read().linked.get(s.id)?.scheduled ? await titleOf(s) : "New session", lastActivity: s.createdAt, archived: false, transcript: false, ...(!s.live() && { live: false as const }), ...read().links(s.id) });
     const listed = [...items.values()];
     // Upgrade from "every transcript cwd is a project": the projects with saved claude-ui state stay, once.
     if (!projects.seeded)
@@ -2784,6 +2824,7 @@ export function createDaemon(opts: {
     settings,
     saveSettings,
     orchestration,
+    scheduler,
     deleteSessionById,
     broadcast,
     clock,
@@ -3005,13 +3046,18 @@ export function createDaemon(opts: {
   // Typed as Conn, so a SideSocket without what the handler uses (ping, terminate, ...) fails to compile.
   const virtual = new Set<Conn>();
   const accept = (ws: Conn) => (virtual.add(ws), ws.on("close", () => virtual.delete(ws)), void wss.emit("connection", ws, undefined));
+  const listening = new Promise<void>((r) => http.once("listening", () => r()));
   // Every CLI a previous daemon left in the holder is reattached now (its turn may still run), not on the first look of a tab.
-  void (opts.holder ? opts.holder.left() : Promise.resolve([])).then((held) => {
+  void (opts.holder ? opts.holder.left() : Promise.resolve([])).then(async (held) => {
     // GH-1287: a turn whose daemon is gone and whose CLI the holder does not keep ended with that daemon.
     const marked = turnMarks.boot(new Set(held.map((e) => e.key)));
     for (const id of marked) console.log(`session ${id}: its turn ended with the previous daemon; marked interrupted`);
     if (marked.length) broadcast({ type: "sessions.changed" });
-    for (const e of held) void findSession(e.key, true).then((s) => !s && console.error(`session ${e.key}: CLI ${e.pid} in the holder has no session here; the holder ends it after Idle close`));
+    const restored = held.map((e) => findSession(e.key, true).then((s) => !s && console.error(`session ${e.key}: CLI ${e.pid} in the holder has no session here; the holder ends it after Idle close`)));
+    // Scheduled tasks run only once the reattached sessions are here and this daemon has its port: one that cannot listen exits and must claim nothing.
+    await Promise.allSettled(restored).then((all) => all.forEach((r) => r.status === "rejected" && console.error("restoring a held session failed:", r.reason)));
+    await listening;
+    scheduler.start();
   });
   // A blocked worker_wait ends with a tool error instead of hanging until the CLI is gone.
   const idleCloseMs = opts.idleCloseMs ?? IDLE_CLOSE_MS;
@@ -3048,7 +3094,7 @@ export function createDaemon(opts: {
       .catch((e) => console.error("uploads: sweep failed:", e));
   const firstSweep = sweepMs > 0 ? setTimeout(() => void sweepUploads(), opts.uploadSweepFirstMs ?? 60_000).unref() : undefined;
   const sweeper = sweepMs > 0 ? setInterval(() => void sweepUploads(), sweepMs).unref() : undefined;
-  http.on("close", () => (clearInterval(sleepTimer), addons?.close(), backReminders?.stop(), opts.keepAwake?.close(), orchestration.shutdown(), sideWorkers?.close(), assistant.shutdown(), [...mcpRoutes.keys()].forEach(dropMcp), void Promise.all(catalogues.all.map((c) => c.close())), clearInterval(reaper), clearInterval(asideSweeper), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), warmCommit.stop(), logBuffer.release()));
+  http.on("close", () => (clearInterval(sleepTimer), scheduler.stop(), addons?.close(), backReminders?.stop(), opts.keepAwake?.close(), orchestration.shutdown(), sideWorkers?.close(), assistant.shutdown(), [...mcpRoutes.keys()].forEach(dropMcp), void Promise.all(catalogues.all.map((c) => c.close())), clearInterval(reaper), clearInterval(asideSweeper), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), warmCommit.stop(), logBuffer.release()));
   // transcriptCaches: sessions whose parsed transcript the daemon holds (tests). orchestration, assistant: their tools (tests).
   return Object.assign(http, {
     accept,

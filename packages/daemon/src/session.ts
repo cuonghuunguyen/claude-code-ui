@@ -74,6 +74,8 @@ export type SessionSettings = Pick<SessionInfo, "model" | "permissionMode" | "ef
  * `onCleared`: a /clear handed the live query of `from` (the session that was cleared) to `heir`, a new session (the daemon lists it).
  */
 export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
+  /** The title a new session starts with (Claude only). */
+  title?: string;
   /** The Engine the session runs on; default: the Claude Engine. */
   engine?: Engine;
   /** A restored session: when its transcript was last written (ms). */
