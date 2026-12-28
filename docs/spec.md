@@ -421,6 +421,7 @@ Tools by slice (each slice fills its own file under `assistant/`; this table gro
 | core | `notes_write` |
 | access | `request_access` |
 | observe | `projects_list`, `sessions_list`, `session_read`, `transcripts_search`, `git_status`, `git_diff`, `usage` |
+| schedule | `schedules_list`, `schedule_read`, `schedule_create`, `schedule_update`, `schedule_pause`, `schedule_run`, `schedule_delete` |
 
 #### Assistant: observe
 
@@ -446,6 +447,16 @@ Tools that start, steer and manage sessions, `assistant/drive.ts`. Target rule f
 - `session_configure {sessionId, model?, effort?, mode?, agent?}` (ask) -> `{model, effort, mode, agent?}` (the session must be live; the model is checked by the session's own Engine). `session_fork {sessionId, title?}` (ask) -> `{sessionId}`: the whole history as a new session (Engines with `EngineCatalogue.fork`; else an error). `session_rewind {sessionId, userMessageId, mode: code|conversation|both}` (ask; idle sessions only) -> `{ok}`.
 - `session_rename {sessionId, title}` -> `{title}`; `session_archive {sessionId, archived}` -> `{archived}`; `session_delete {sessionId}` (ask) -> `{deleted: true}`, a running or waiting session is refused.
 - Plan approve and reject are not tools: only the user answers a permission request or plan.
+
+#### Assistant: scheduled tasks
+
+Tools that manage [Scheduled tasks](#scheduled-tasks), `assistant/schedule.ts`: `schedules_list {project?}` and `schedule_read {taskId, limit?}` (the task with its prompt and runs) are `allow`; `schedule_create {name, prompt, project, schedule, timeZone?, newWorktree?, engine?, model?, effort?, mode?}`, `schedule_update {taskId, ...}`, `schedule_pause {taskId, paused}`, `schedule_run {taskId}` and `schedule_delete {taskId}` are `ask` and take the normal permission flow. `project` is a name or path of a Project, or the path of a linked worktree, on this computer.
+
+- **Card**: titled `Create` / `Change` / `Run` / `Pause` / `Resume` / `Delete scheduled task "<name>"`, with `permission_request.details` in place of the raw input: Project, Schedule (in words, with the time zone), Next run, Permission mode, Engine, Run in, Check command and the whole prompt; a change shows `old → new`. A call that will fail says why in a `Problem` row.
+- **Limit**: Engine, model and Permission mode follow the rules of `session_start`: `default`, `acceptEdits`, `plan` or `auto`. With no mode, the Assistant's own mode is stored (bypass becomes `auto`, `auto` without model support `default`, with `modeNote`; OpenCode `config` stays unset), so no run resolves a higher mode later. A change of what runs (prompt, project, new worktree, engine, model, effort, mode) resolves the mode again: a task in `bypassPermissions` or without a mode takes the Assistant's own. Name, schedule, pause, resume, run and delete keep the task's mode. The call is refused when the mode to store changed while its card was open.
+- **Engine**: `claude` when not given on create. A change of Engine without a new `model` / `effort` clears both.
+- **Access**: a task of a folder without access is not listed and is `unknown scheduled task <id>` to every tool, as a made-up id. A task whose folder is gone stays visible when that folder was a Project with access of its own.
+- **Prompt**: stored as written, without the Assistant origin prefix; `/auto-mode-eval` and `/auto-mode-improve` are refused.
 
 #### Assistant: entry
 
@@ -1279,7 +1290,7 @@ The daemon converts raw SDK messages into one normalized model; the UI renders o
 | `tool_call` | `toolUseId`, `tool`, `input`, `shell?` (`foreground` / `background`, Bash only), `startedAt?`, `endedAt?`, `exitCode?` (Bash calls the CLI ran as a task: task start and end on the daemon clock; exit code from the end notification's summary; a done Artifact call: `endedAt` = its publish time, the result's transcript timestamp, absent without one, GH-176), `status` (pending / running / done / error / denied / stopped; stopped: a stopped background task or subagent run, or a call whose query ended without its result) | Tool card, by tool type |
 | `tool_result` | `toolUseId`, `output`, `isError`, `original?` (file before the first Edit/Write of a path, live only) | Merged into its tool card; `original` feeds the changes tab (snapshot/page: large images omitted, see paged subscribe) |
 | `bash` | `id` (its `<bash-input>` record uuid), `command`, `stdout`, `stderr`, `status` (running, done, error, stopped), `exitCode?` | Bash card: `$ command` and output, always open; "Running…", "Stopped" or "Exit code N" below |
-| `permission_request` | `requestId`, `toolUseId`, `tool`, `input`, `suggestions[]`, `settled`, `decision?`, `at?` (ms the daemon asked), `tier?` (`"low"`, sent as a second event of the part once the tier is read, and sent again without it if a later read says otherwise; absent = high or not read yet; orchestration delivers a request to its coordinator once, whatever the number of events) | Permission panel; in the timeline its tool card is held expanded with status "Awaiting approval" (an Edit/Write card with a diff stays collapsed: the panel shows the diff) |
+| `permission_request` | `requestId`, `toolUseId`, `tool`, `input`, `details?` (`{label, value}[]`, what the call does in words: shown in place of the raw input), `suggestions[]`, `settled`, `decision?`, `at?` (ms the daemon asked), `tier?` (`"low"`, sent as a second event of the part once the tier is read, and sent again without it if a later read says otherwise; absent = high or not read yet; orchestration delivers a request to its coordinator once, whatever the number of events) | Permission panel; in the timeline its tool card is held expanded with status "Awaiting approval" (an Edit/Write card with a diff stays collapsed: the panel shows the diff) |
 | `question` | `requestId`, `toolUseId`, `questions[]`, `settled`, `answers?` (absent = cancelled) | Question panel |
 | `todo_update` | `items[]` (content, status, activeForm) | Pinned todo list (todo dock: each item by its content, as OpenCode; collapsed state kept per browser) |
 | `subagent` | `id`, `description`, `status`, `startedAt`, `endedAt?`; child parts carry `parentId` = `id`; its own `parentId` = the run that started it (none = the session) | Nested, collapsible group with an Open icon; agent map node; subagent view |

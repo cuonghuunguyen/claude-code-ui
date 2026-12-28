@@ -6,7 +6,7 @@ The **Assistant** is a built-in session that operates claude-ui for you: it look
 
 1. Click **+** on the pinned **Assistant** group in the sidebar, under Focus. Or click the round Assistant button at the bottom right of the page (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>, <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> on macOS) to open it over the current page. On a phone, use the Assistant button in the drawer.
 2. Pick the engine and model in the new draft like in New session: Claude, or OpenCode.
-3. Ask in plain words, for example: "Which sessions wait for me?", "Start a session in *project* that fixes the failing test and tell me when it is done", "Where do I turn on notifications?".
+3. Ask in plain words, for example: "Which sessions wait for me?", "Start a session in *project* that fixes the failing test and tell me when it is done", "Where do I turn on notifications?", "Every weekday at 9, triage the new issues in *project*".
 4. When the Assistant needs a project it has no access to, a card asks you to **Approve** or **Deny**.
 
 ## Access
@@ -25,6 +25,7 @@ The **Assistant** is a built-in session that operates claude-ui for you: it look
 | --- | --- |
 | Look | List projects and sessions, read a transcript, search transcripts, git status and diff, usage |
 | Drive | Start, send to, interrupt, close, configure, fork, rewind, rename, archive and delete sessions of projects with access. Sending to many sessions at once shows one card with a row per session; untick the rows you do not want |
+| Schedule | Create, change, pause, run and delete scheduled tasks of projects with access, and say what their runs did. Each change asks for your permission and shows the project, the schedule, the permission mode and the whole prompt |
 | Watch | Be woken when a watched session finishes, asks a question, needs a permission or fails. A session the Assistant starts is watched by default |
 | Settings | Read and change settings, project settings, projects, worktrees and sides. A change asks for your permission |
 | Mods, MCP, skills | List, install, enable or disable them (user scope) |

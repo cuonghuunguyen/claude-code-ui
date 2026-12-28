@@ -5,6 +5,7 @@ import type { AssistantDeps } from "./deps.ts";
 import { notesTools } from "./notes.ts";
 import { observeTools } from "./observe.ts";
 import { driveTools } from "./drive.ts";
+import { scheduleTools } from "./schedule.ts";
 import type { Watch } from "./watch.ts";
 import { settingsTools } from "./settings.ts";
 import { modsTools } from "./mods.ts";
@@ -20,6 +21,7 @@ export const assistantTools = (deps: AssistantDeps, access: Access, watch: Watch
   ...notesTools(deps.assistantDir),
   ...observeTools(deps, access),
   ...driveTools(deps, access),
+  ...scheduleTools(deps, access),
   ...watch.tools,
   ...settingsTools(deps, access),
   ...modsTools(deps, access),

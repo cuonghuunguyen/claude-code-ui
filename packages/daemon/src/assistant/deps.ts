@@ -14,6 +14,7 @@ import type { Sides } from "../sides.ts";
 import type { PlanTracker } from "../plan-usage.ts";
 import type { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import type { LogBuffer } from "../log-buffer.ts";
+import type { Scheduler } from "../scheduler.ts";
 
 export type AssistantDeps = {
   /** `<config dir>/assistant`: the cwd of every Assistant session. */
@@ -50,6 +51,8 @@ export type AssistantDeps = {
   cancelContinue: (id: string) => void;
   /** A new session in `cwd`; the caller links it afterwards (session_start: once its first prompt is taken). */
   createSession: (cwd: string, initial: { model?: string; permissionMode?: PermissionMode; effort?: Effort }, engine?: Engine) => Promise<Session>;
+  /** Scheduled tasks; built after the Assistant, so read at each call. */
+  scheduler: () => Pick<Scheduler, "list" | "create" | "update" | "remove" | "runNow" | "history">;
   /** The model list (value, resolvedModel, auto mode support). */
   models: () => ModelInfo[];
   catalogues: Catalogues;

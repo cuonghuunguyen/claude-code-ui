@@ -1,0 +1,409 @@
+// Assistant tools of the Scheduled tasks (docs/spec.md "Assistant: scheduled tasks"): only tasks of Projects with access, never a mode above the Assistant's own.
+import { existsSync } from "node:fs";
+import { basename } from "node:path";
+import { z } from "zod";
+import { DEFAULT_ENGINE, EFFORTS, ENGINES, type Effort, type Engine, type PermissionMode, type ScheduledRun, type ScheduledTaskInput, type ScheduledTaskPatch, type ScheduledTaskRow, type ScheduleSpec } from "@claude-ui/protocol";
+import { nextRuns, scheduleError } from "@claude-ui/protocol/schedule";
+import { ToolError, type DaemonToolCtx, type PermissionDetails } from "../daemon-mcp.ts";
+import { gitDirsOf } from "../git.ts";
+import { projectOverrides } from "../project-overrides.ts";
+import { localProjects } from "./local-projects.ts";
+import { ENGINE_NAMES, MODES, runSettings } from "./run-settings.ts";
+import { scheduleWords, timeWords } from "./schedule-words.ts";
+import type { AssistantTool, AssistantToolSet } from "./tools.ts";
+
+const PROMPT_CUT = 16_000;
+const SHOWN_MAX = 200;
+const MODE_NAMES: Record<PermissionMode, string> = {
+  config: "Use OpenCode config",
+  default: "Ask before edits",
+  acceptEdits: "Edit automatically",
+  plan: "Plan mode",
+  bypassPermissions: "Bypass permissions",
+  auto: "Auto mode",
+  dontAsk: "Don't ask (deny unapproved)",
+};
+const UNSET = "project default";
+
+type Args = {
+  taskId?: string;
+  name?: string;
+  prompt?: string;
+  project?: string;
+  schedule?: ScheduleSpec;
+  timeZone?: string;
+  newWorktree?: boolean;
+  engine?: Engine;
+  model?: string;
+  effort?: Effort;
+  mode?: (typeof MODES)[number];
+  paused?: boolean;
+};
+type Op = "create" | "update" | "pause" | "run" | "delete";
+/** A task as the card describes it. */
+type View = Pick<ScheduledTaskInput, "name" | "prompt" | "cwd" | "target" | "schedule" | "engine" | "model" | "effort" | "mode" | "checkCommand"> & { project: string; timeZone: string; enabled: boolean };
+type Plan = { before?: View; after: View; input?: ScheduledTaskInput; patch?: ScheduledTaskPatch; note?: string; /** The resolved mode: the card pins it. */ resolved?: PermissionMode };
+
+const daemonZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+const viewOf = (t: ScheduledTaskRow, project: string): View => ({ name: t.name, prompt: t.prompt, cwd: t.cwd, project, target: t.target, schedule: t.schedule, timeZone: t.timeZone, enabled: t.enabled, engine: t.engine, model: t.model, effort: t.effort, mode: t.mode, checkCommand: t.checkCommand });
+
+export const scheduleTools: AssistantToolSet = (deps, access) => {
+  const { projectsOf, scopeOf, startDir } = localProjects(deps, access);
+  const { engineOff, resolve } = runSettings(deps);
+
+  /** A result of the scheduler, or its refusal as the tool's. */
+  function ok<T>(r: T): Exclude<T, { code: string; message: string }> {
+    if (r && typeof r === "object" && "code" in r) throw new ToolError(String((r as unknown as { message: string }).message));
+    return r as Exclude<T, { code: string; message: string }>;
+  }
+
+  /** The tasks the Assistant may see. A folder that is gone: only when it was a Project with access of its own. */
+  async function visible() {
+    const projects = await projectsOf();
+    return deps
+      .scheduler()
+      .list()
+      .tasks.flatMap((task) => {
+        const scope = scopeOf(projects, task.cwd);
+        const seen = existsSync(task.cwd) ? !!scope && access.levelOf(scope.dir) === "full" : access.storedHasAccess(task.cwd);
+        return seen ? [{ task, project: scope?.project.name ?? basename(task.cwd), dirs: scope ? [scope.dir, scope.project.path] : [task.cwd] }] : [];
+      });
+  }
+  /** A task without access is as unknown as a made-up id. */
+  async function taskOf(taskId: string) {
+    const hit = (await visible()).find((t) => t.task.id === taskId);
+    if (!hit) throw new ToolError(`unknown scheduled task ${taskId}`);
+    return hit;
+  }
+
+  /** The Project's Engine and its model, which a task without its own runs on. */
+  function projectDefaults(cwd: string) {
+    const settings = deps.appSettings.get();
+    const o = projectOverrides(settings, cwd);
+    return { engine: o.engine ?? settings.sessions.engine ?? DEFAULT_ENGINE, model: o.model };
+  }
+  const checkEngine = (engine: Engine) => {
+    const off = engineOff(engine);
+    if (off) throw new ToolError(off);
+  };
+  const checkSchedule = (v: View) => {
+    const error = scheduleError(v.schedule, v.timeZone, Date.now());
+    if (error) throw new ToolError(error);
+  };
+  const checkWorktree = (v: View) => {
+    if (v.target.kind === "worktree" && !gitDirsOf(v.cwd)) throw new ToolError("A new worktree needs a git repository");
+  };
+
+  /** Every check and the task as it will be, without a write: the card and the run use the same, so they cannot differ. */
+  async function plan(from: string, op: Op, a: Args): Promise<Plan> {
+    if (op === "create") {
+      const dir = await startDir({ project: a.project });
+      const engine = a.engine ?? "claude";
+      checkEngine(engine);
+      const project = projectDefaults(dir.cwd);
+      const r = resolve(from, { engine, model: a.model, mode: a.mode, prompt: a.prompt, autoModel: project.engine === engine ? project.model : undefined });
+      const input: ScheduledTaskInput = {
+        name: a.name!,
+        prompt: a.prompt!,
+        cwd: dir.cwd,
+        target: { kind: a.newWorktree ? "worktree" : "main" },
+        schedule: a.schedule!,
+        timeZone: a.timeZone ?? daemonZone(),
+        engine,
+        ...(r.model !== undefined && { model: r.model }),
+        ...(a.effort !== undefined && { effort: a.effort }),
+        // OpenCode's own config is what an unset mode means, and the scheduler refuses it as a value.
+        ...(r.mode !== "config" && { mode: r.mode }),
+      };
+      const after: View = { ...input, project: dir.project, timeZone: input.timeZone!, enabled: true };
+      checkSchedule(after);
+      checkWorktree(after);
+      return { input, after, note: r.note, resolved: r.mode };
+    }
+    const { task, project } = await taskOf(a.taskId!);
+    const before = viewOf(task, project);
+    if (op === "run" || op === "delete") return { before, after: before };
+    if (op === "pause") {
+      const after = { ...before, enabled: !a.paused };
+      if (after.enabled && !before.enabled) checkSchedule(after);
+      return { before, after, patch: { enabled: after.enabled } };
+    }
+    const { taskId: _, ...changes } = a;
+    if (!Object.values(changes).some((v) => v !== undefined)) throw new ToolError("Give at least one field to change.");
+    const patch: ScheduledTaskPatch = {};
+    const after: View = { ...before };
+    const set = <K extends keyof ScheduledTaskPatch & keyof View>(k: K, v: View[K]) => {
+      (patch as Record<string, unknown>)[k] = v ?? null;
+      after[k] = v;
+    };
+    for (const k of ["name", "prompt", "schedule", "timeZone", "effort", "model"] as const) if (a[k] !== undefined) set(k, a[k]);
+    if (a.project !== undefined) {
+      const dir = await startDir({ project: a.project });
+      set("cwd", dir.cwd);
+      after.project = dir.project;
+    }
+    if (a.newWorktree !== undefined) set("target", { kind: a.newWorktree ? "worktree" : "main" });
+    if (a.engine !== undefined) {
+      checkEngine(a.engine);
+      // The model and effort belong to the old Engine.
+      if (a.engine !== (before.engine ?? projectDefaults(before.cwd).engine)) {
+        if (a.model === undefined) set("model", undefined);
+        if (a.effort === undefined) set("effort", undefined);
+      }
+      set("engine", a.engine);
+    }
+    let note: string | undefined;
+    let resolved: PermissionMode | undefined;
+    // What runs changes: the mode is resolved again, so no text of the Assistant runs above its own mode.
+    if ((["prompt", "project", "newWorktree", "engine", "model", "effort", "mode"] as const).some((k) => a[k] !== undefined)) {
+      const defaults = projectDefaults(after.cwd);
+      const engine = after.engine ?? defaults.engine;
+      const r = resolve(from, {
+        engine,
+        model: after.model,
+        mode: a.mode ?? (task.mode === "bypassPermissions" ? undefined : task.mode),
+        prompt: a.prompt,
+        autoModel: defaults.engine === engine ? defaults.model : undefined,
+      });
+      if (a.model !== undefined) set("model", r.model);
+      resolved = r.mode;
+      note = r.note;
+      const mode = r.mode === "config" ? undefined : r.mode;
+      if (mode !== task.mode) set("mode", mode);
+    }
+    if (a.schedule !== undefined || a.timeZone !== undefined) checkSchedule(after);
+    if (a.project !== undefined || a.newWorktree !== undefined) checkWorktree(after);
+    return { before, after, patch, note, resolved };
+  }
+
+  /** The mode each open card shows, by call. */
+  const shown = new Map<string, PermissionMode>();
+  const key = (sessionId: string, op: Op, a: unknown) => `${sessionId}\0${op}\0${JSON.stringify(a)}`;
+  /** The plan of an approved call: refused when it is not what the card showed. */
+  async function approved(ctx: DaemonToolCtx, op: Op, a: Args) {
+    const k = key(ctx.sessionId, op, a);
+    const card = shown.get(k);
+    shown.delete(k);
+    const p = await plan(ctx.sessionId, op, a);
+    if (card !== undefined && card !== p.resolved) throw new ToolError("Your permission mode changed while the user looked at the card. Call the tool again.");
+    return p;
+  }
+
+  const modeWords = (v: View) => (v.mode ? MODE_NAMES[v.mode] : v.engine === "opencode" ? MODE_NAMES.config : "Project default");
+  const engineWords = (v: View) => [v.engine ? ENGINE_NAMES[v.engine] : "Project default", v.model && `model ${v.model}`, v.effort && `effort ${v.effort}`].filter(Boolean).join(", ");
+  const projectWords = (v: View) => `${v.project} (${v.cwd})`;
+  const whenWords = (v: View) => `${scheduleWords(v.schedule)} (${v.timeZone})`;
+  const runInWords = (v: View) => (v.target.kind === "worktree" ? "New worktree" : "Project folder");
+  function nextWords(op: Op, v: View) {
+    if (op === "run") return "Now";
+    if (op === "delete" || !v.enabled) return "None";
+    if (v.schedule.kind === "manual") return scheduleWords(v.schedule);
+    const [next] = nextRuns(v.schedule, v.timeZone, Date.now(), 1);
+    return next === undefined ? "None" : timeWords(next, v.timeZone);
+  }
+
+  function rows(op: Op, { before, after, note }: Plan): PermissionDetails {
+    const changed = (words: (v: View) => string) => {
+      const next = words(after);
+      const old = before && words(before);
+      return old === undefined || old === next ? next : `${old} → ${next}`;
+    };
+    return [
+      ...(before && before.name !== after.name ? [{ label: "Name", value: `${before.name} → ${after.name}` }] : []),
+      { label: "Project", value: changed(projectWords) },
+      { label: "Schedule", value: changed(whenWords) },
+      { label: "Next run", value: nextWords(op, after) },
+      { label: "Permission mode", value: `${changed(modeWords)}${note ? `. ${note.replace("the worker runs", "the task runs")}` : ""}` },
+      { label: "Engine", value: changed(engineWords) },
+      { label: "Run in", value: changed(runInWords) },
+      ...(after.checkCommand ? [{ label: "Check command", value: after.checkCommand }] : []),
+      { label: before && before.prompt !== after.prompt ? "New prompt" : "Prompt", value: after.prompt },
+    ];
+  }
+
+  /** What the input itself says, for a call that will fail. */
+  function rawRows(a: Record<string, unknown>): PermissionDetails {
+    return (
+      [
+        ["Task", "taskId"],
+        ["Name", "name"],
+        ["Project", "project"],
+        ["Schedule", "schedule"],
+        ["Time zone", "timeZone"],
+        ["Permission mode", "mode"],
+        ["Engine", "engine"],
+        ["Model", "model"],
+        ["Prompt", "prompt"],
+      ] as const
+    ).flatMap(([label, k]) => (a[k] === undefined ? [] : [{ label, value: typeof a[k] === "string" ? (a[k] as string) : JSON.stringify(a[k]) }]));
+  }
+
+  const card = (op: Op, shape: z.ZodRawShape, verb: (i: Record<string, unknown>) => string): Pick<AssistantTool, "title" | "details"> => ({
+    title: (_c, i) => {
+      const name = op === "create" ? i.name : (deps.scheduler().list().tasks.find((t) => t.id === i.taskId)?.name ?? i.taskId);
+      return `${verb(i)} scheduled task "${String(name ?? "").replace(/\s+/g, " ").trim().slice(0, 80)}"`;
+    },
+    details: async (ctx, i) => {
+      const parsed = z.object(shape).safeParse(i);
+      try {
+        if (!parsed.success) throw new ToolError(`Invalid input: ${z.prettifyError(parsed.error)}`);
+        const p = await plan(ctx.sessionId, op, parsed.data as Args);
+        if (p.resolved !== undefined) {
+          shown.set(key(ctx.sessionId, op, parsed.data), p.resolved);
+          if (shown.size > SHOWN_MAX) shown.delete(shown.keys().next().value!);
+        }
+        return rows(op, p);
+      } catch (e) {
+        if (!(e instanceof ToolError)) console.error(`assistant: scheduled task card failed:`, e);
+        return [...rawRows(i), { label: "Problem", value: `${(e as Error).message} The call will fail.` }];
+      }
+    },
+  });
+
+  const cut = (text: string, max: number) => (text.length > max ? text.slice(0, max) : text);
+  const runRow = (r: ScheduledRun, zone: string) => ({
+    outcome: r.outcome,
+    trigger: r.trigger,
+    due: timeWords(r.due, zone),
+    ...(r.startedAt && { startedAt: timeWords(r.startedAt, zone) }),
+    ...(r.endedAt && { endedAt: timeWords(r.endedAt, zone) }),
+    ...(r.reason && { reason: r.reason.message }),
+    ...(r.sessionId && { sessionId: r.sessionId }),
+  });
+  function row(t: ScheduledTaskRow, project: string, max = 200) {
+    return {
+      taskId: t.id,
+      name: t.name,
+      project,
+      path: t.cwd,
+      schedule: t.schedule,
+      when: scheduleWords(t.schedule),
+      timeZone: t.timeZone,
+      nextRuns: t.nextRuns.map((n) => timeWords(n, t.timeZone)),
+      state: t.active ? "running" : t.enabled ? "active" : "paused",
+      runIn: t.target.kind === "worktree" ? "new worktree" : "project",
+      engine: t.engine ?? UNSET,
+      model: t.model ?? UNSET,
+      effort: t.effort ?? UNSET,
+      mode: t.mode ?? UNSET,
+      prompt: cut(t.prompt, max),
+      ...(t.prompt.length > max && { promptCut: true }),
+      ...(t.checkCommand && { checkCommand: t.checkCommand }),
+      ...(t.last && { last: { outcome: t.last.outcome, at: timeWords(t.last.startedAt ?? t.last.at, t.timeZone), ...(t.last.reason && { reason: t.last.reason.message }), ...(t.last.sessionId && { sessionId: t.last.sessionId }) } }),
+    };
+  }
+
+  const taskId = z.string().min(1).max(100);
+  const project = z.string().min(1).max(4096);
+  const fields = {
+    name: z.string().trim().min(1).max(200),
+    prompt: z.string().min(1).max(100_000),
+    project,
+    schedule: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("cron"), expr: z.string().min(1).max(200) }),
+      z.object({ kind: z.literal("once"), at: z.string().min(1).max(20) }),
+      z.object({ kind: z.literal("manual") }),
+    ]),
+    timeZone: z.string().min(1).max(100).optional(),
+    newWorktree: z.boolean().optional(),
+    engine: z.enum(ENGINES).optional(),
+    model: z.string().trim().min(1).max(100).optional(),
+    effort: z.enum(EFFORTS as [Effort, ...Effort[]]).optional(),
+    mode: z.enum(MODES).optional(),
+  };
+  const createShape = fields;
+  const updateShape = { taskId, ...fields, name: fields.name.optional(), prompt: fields.prompt.optional(), project: project.optional(), schedule: fields.schedule.optional() };
+  const pauseShape = { taskId, paused: z.boolean() };
+  const idShape = { taskId };
+  const searchHint = "scheduled task cron recurring repeat every day automation";
+  const SCHEDULE = "`schedule`: {kind:\"cron\", expr} with 5 fields (`0 9 * * 1-5` = weekdays at 09:00), {kind:\"once\", at:\"YYYY-MM-DDTHH:mm\"} wall time, or {kind:\"manual\"} (only on request). `timeZone`: IANA name, default the daemon's.";
+
+  const save = async (ctx: DaemonToolCtx, op: "create" | "update", a: Args) => {
+    const p = await approved(ctx, op, a);
+    const task = ok(op === "create" ? await deps.scheduler().create(p.input) : await deps.scheduler().update(a.taskId!, p.patch));
+    return { task: row(task, p.after.project), ...(p.note && { modeNote: p.note.replace("the worker runs", "the task runs") }) };
+  };
+
+  const tools: AssistantTool[] = [
+    {
+      name: "schedules_list",
+      description: "The Scheduled tasks of the projects you have access to (`project`: only that one), with the present time and time zone. Read one task with schedule_read.",
+      shape: { project: project.optional() },
+      permission: "allow",
+      searchHint,
+      run: async (_ctx, a: { project?: string }) => {
+        const only = a.project === undefined ? undefined : (await startDir({ project: a.project })).cwd;
+        const zone = daemonZone();
+        return { now: timeWords(Date.now(), zone), timeZone: zone, tasks: (await visible()).filter((t) => !only || t.dirs.includes(only)).map((t) => row(t.task, t.project)) };
+      },
+    },
+    {
+      name: "schedule_read",
+      description: `One Scheduled task with its prompt and its runs, newest first (\`limit\`, default 20). A run's sessionId can be read and watched with the session tools. A prompt marked \`promptCut\` is longer than shown: never rewrite it from this text.`,
+      shape: { taskId, limit: z.number().int().min(1).max(100).optional() },
+      permission: "allow",
+      searchHint,
+      run: async (_ctx, a: { taskId: string; limit?: number }) => {
+        const t = await taskOf(a.taskId);
+        const { runs } = ok(deps.scheduler().history(a.taskId));
+        return { task: row(t.task, t.project, PROMPT_CUT), runs: runs.slice(0, a.limit ?? 20).map((r) => runRow(r, t.task.timeZone)) };
+      },
+    },
+    {
+      name: "schedule_create",
+      description: `Create a Scheduled task: \`prompt\` runs in a new session of \`project\` (name or path of a project, or the path of a linked worktree; this computer only) at each due time. That session does not have this conversation and no user is present, so the prompt must stand alone. ${SCHEDULE} \`newWorktree\`: each run in a new git worktree. \`mode\`: default, acceptEdits, plan or auto (absent = your own mode; never bypass). \`engine\`: claude (default), opencode or codex. The user approves this call.`,
+      shape: createShape,
+      permission: "ask",
+      searchHint,
+      ...card("create", createShape, () => "Create"),
+      run: (ctx, a: Args) => save(ctx, "create", a),
+    },
+    {
+      name: "schedule_update",
+      description: `Change a Scheduled task: only the fields you give. ${SCHEDULE} A change of what runs (prompt, project, newWorktree, engine, model, effort, mode) sets the mode again, never above your own. The user approves this call.`,
+      shape: updateShape,
+      permission: "ask",
+      searchHint,
+      ...card("update", updateShape, () => "Change"),
+      run: (ctx, a: Args) => save(ctx, "update", a),
+    },
+    {
+      name: "schedule_pause",
+      description: "Pause (`paused: true`) or resume a Scheduled task. The user approves this call.",
+      shape: pauseShape,
+      permission: "ask",
+      searchHint,
+      ...card("pause", pauseShape, (i) => (i.paused === false ? "Resume" : "Pause")),
+      run: async (ctx, a: Args) => {
+        const p = await approved(ctx, "pause", a);
+        return { task: row(ok(await deps.scheduler().update(a.taskId!, p.patch)), p.after.project) };
+      },
+    },
+    {
+      name: "schedule_run",
+      description: "Run a Scheduled task now. The session starts after the reply: schedule_read then gives its id. The user approves this call.",
+      shape: idShape,
+      permission: "ask",
+      searchHint,
+      ...card("run", idShape, () => "Run"),
+      run: async (ctx, a: Args) => {
+        const p = await approved(ctx, "run", a);
+        return { run: runRow(ok(await deps.scheduler().runNow(a.taskId!)), p.after.timeZone) };
+      },
+    },
+    {
+      name: "schedule_delete",
+      description: "Delete a Scheduled task and its run history; the sessions stay. The user approves this call.",
+      shape: idShape,
+      permission: "ask",
+      searchHint,
+      ...card("delete", idShape, () => "Delete"),
+      run: async (ctx, a: Args) => {
+        await approved(ctx, "delete", a);
+        ok(await deps.scheduler().remove(a.taskId!));
+        return { deleted: true };
+      },
+    },
+  ];
+  return tools;
+};

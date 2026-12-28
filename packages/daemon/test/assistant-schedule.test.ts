@@ -1,0 +1,218 @@
+// @module-tag user-visible
+// The Assistant's Scheduled task tools (docs/spec.md "Assistant: scheduled tasks"): what it may see and change, what the card says, which Permission mode a task gets.
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ListResult } from "@claude-ui/protocol";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { ToolError } from "../src/daemon-mcp.ts";
+import type { AccessLevel } from "../src/assistant/access.ts";
+import type { AssistantDeps } from "../src/assistant/deps.ts";
+import { scheduleWords } from "../src/assistant/schedule-words.ts";
+import { scheduleTools } from "../src/assistant/schedule.ts";
+import { createScheduleStore } from "../src/schedule-store.ts";
+import { createScheduler } from "../src/scheduler.ts";
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), "asst-sched-")));
+afterAll(() => (rmSync(root, { recursive: true, force: true }), vi.useRealTimers()));
+const dir = (name: string) => {
+  const p = join(root, name);
+  mkdirSync(p, { recursive: true });
+  return p;
+};
+const FULL = dir("shop-web");
+const NONE = dir("billing");
+const ME = "assistant-1";
+const ZONE = "Europe/Prague";
+// Monday 10:00 in Europe/Prague.
+const NOW = Date.parse("2026-12-28T09:00:00Z");
+beforeEach(() => void (vi.useFakeTimers({ toFake: ["Date"] }), vi.setSystemTime(NOW)));
+
+function setup(o: { mode?: string } = {}) {
+  const levels: Record<string, AccessLevel> = { [FULL]: "full" };
+  const levelOf = (cwd: string): AccessLevel => levels[cwd] ?? "none";
+  const access = {
+    levelOf,
+    storedHasAccess: (p: string) => levelOf(p) === "full",
+    need(cwd: string, project = cwd) {
+      if (levelOf(cwd) !== "full") throw new ToolError(`No access to ${project}: call request_access and wait for the user's answer.`);
+    },
+  };
+  let mode = o.mode ?? "default";
+  const store = createScheduleStore(undefined);
+  const started: unknown[] = [];
+  const scheduler = createScheduler({
+    store,
+    start: async (task) => (started.push(task), { sessionId: "run-1", local: false }),
+    allowed: (p) => p as string,
+    visible: () => true,
+    sideOf: () => undefined,
+    isAssistantDir: () => false,
+    isRepo: () => true,
+    sessionState: () => undefined,
+    hasSession: () => true,
+    changed: () => {},
+    allowBypass: true,
+    everyMs: 0,
+  });
+  const deps = {
+    assistantDir: join(root, "assistant"),
+    list: async (): Promise<ListResult> => ({ sessions: [], projects: [FULL, NONE], worktrees: {}, recentProjects: [], permissionModes: [] }) as unknown as ListResult,
+    sessions: new Map([[ME, { info: () => ({ permissionMode: mode }) }]]),
+    real: (p: string) => p,
+    models: () => [
+      { value: "default", supportsAutoMode: true },
+      { value: "sonnet", supportsAutoMode: true },
+      { value: "haiku", supportsAutoMode: false },
+    ],
+    catalogues: { byName: () => ({}) },
+    appSettings: { get: () => ({ sessions: {}, projects: { overrides: {} } }) },
+    scheduler: () => scheduler,
+  } as unknown as AssistantDeps;
+  const tools = scheduleTools(deps, access as never);
+  const tool = (name: string) => tools.find((t) => t.name === name)!;
+  const ctx = { sessionId: ME, cwd: join(root, "assistant") };
+  // As daemon-mcp does: the parsed input.
+  const call = async (name: string, args: Record<string, unknown> = {}) => (await tool(name).run(ctx, z.object(tool(name).shape).parse(args) as never)) as any;
+  const card = async (name: string, args: Record<string, unknown>) => ({
+    title: await tool(name).title!(ctx, args),
+    rows: Object.fromEntries((await tool(name).details!(ctx, args))!.map((r) => [r.label, r.value])),
+  });
+  return { call, card, tool, scheduler, store, started, setMode: (m: string) => void (mode = m), tasks: () => scheduler.list().tasks };
+}
+
+const PROMPT = "Triage the new issues.\nLabel each one.";
+const weekdays = { name: "Triage", prompt: PROMPT, project: "shop-web", schedule: { kind: "cron", expr: "0 9 * * 1-5" }, timeZone: ZONE };
+
+describe("schedule_create", () => {
+  it("shows the schedule in words, the next run, the mode and the whole prompt; only the approved call stores the task", async () => {
+    const { call, card, tasks } = setup();
+    const { title, rows } = await card("schedule_create", weekdays);
+    expect(title).toBe('Create scheduled task "Triage"');
+    expect(rows.Project).toContain("shop-web");
+    expect(rows.Project).toContain(FULL);
+    expect(rows.Schedule).toBe("Weekdays, 09:00 (Europe/Prague)");
+    expect(rows["Next run"]).toMatch(/Tue.*29 Dec 2026.*09:00/);
+    expect(rows["Permission mode"]).toBe("Ask before edits");
+    expect(rows.Prompt).toBe(PROMPT);
+    expect(rows.Problem).toBeUndefined();
+    expect(tasks()).toEqual([]);
+    const r = await call("schedule_create", weekdays);
+    expect(r.task).toMatchObject({ when: "Weekdays, 09:00", mode: "default", engine: "claude", state: "active" });
+    expect(tasks()).toMatchObject([{ cwd: FULL, schedule: { kind: "cron", expr: "0 9 * * 1-5" }, prompt: PROMPT, mode: "default", target: { kind: "main" } }]);
+  });
+
+  it("lowers bypass to auto, auto to default without model support, refuses bypass as a value, leaves an OpenCode config mode unset", async () => {
+    const bypass = setup({ mode: "bypassPermissions" });
+    expect((await bypass.call("schedule_create", weekdays)).task.mode).toBe("auto");
+    const auto = setup({ mode: "auto" });
+    const r = await auto.call("schedule_create", { ...weekdays, model: "haiku" });
+    expect(r.task.mode).toBe("default");
+    expect(r.modeNote).toContain("auto is not available");
+    for (const mode of ["bypassPermissions", "dontAsk"]) expect(z.object(auto.tool("schedule_create").shape).safeParse({ ...weekdays, mode }).success).toBe(false);
+    const oc = setup({ mode: "config" });
+    await oc.call("schedule_create", { ...weekdays, engine: "opencode" });
+    expect(oc.tasks()[0]!.mode).toBeUndefined();
+  });
+
+  it("is refused when the Assistant's mode changed while the card was open", async () => {
+    const { call, card, setMode, tasks } = setup();
+    await card("schedule_create", weekdays);
+    setMode("acceptEdits");
+    await expect(call("schedule_create", weekdays)).rejects.toThrow("permission mode changed");
+    expect(tasks()).toEqual([]);
+  });
+
+  it("says on the card that a one-time task in the past will fail", async () => {
+    const { call, card, tasks } = setup();
+    const past = { ...weekdays, schedule: { kind: "once", at: "2026-12-01T09:00" } };
+    expect((await card("schedule_create", past)).rows.Problem).toBe("The time is in the past The call will fail.");
+    await expect(call("schedule_create", past)).rejects.toThrow("The time is in the past");
+    expect(tasks()).toEqual([]);
+  });
+});
+
+describe("a task of a project without access", () => {
+  it("is not listed and reads as an unknown task everywhere; no task moves there", async () => {
+    const { call, card, scheduler, tasks } = setup();
+    const hidden = (await scheduler.create({ name: "Invoices", prompt: "secret prompt", cwd: NONE, target: { kind: "main" }, schedule: { kind: "manual" } })) as { id: string };
+    const before = JSON.stringify(tasks());
+    expect((await call("schedules_list")).tasks).toEqual([]);
+    for (const [name, extra] of [["schedule_read", {}], ["schedule_update", { name: "x" }], ["schedule_pause", { paused: true }], ["schedule_run", {}], ["schedule_delete", {}]] as const)
+      for (const taskId of [hidden.id, "made-up"]) {
+        await expect(call(name, { taskId, ...extra }), name).rejects.toThrow(new RegExp(`^unknown scheduled task ${taskId}$`));
+        if (name === "schedule_read") continue;
+        const { rows } = await card(name, { taskId, ...extra });
+        expect(rows.Problem).toBe(`unknown scheduled task ${taskId} The call will fail.`);
+        expect(JSON.stringify(rows)).not.toContain("secret");
+      }
+    await expect(call("schedules_list", { project: "billing" })).rejects.toThrow("call request_access");
+    const own = (await call("schedule_create", weekdays)).task;
+    await expect(call("schedule_update", { taskId: own.taskId, project: "billing" })).rejects.toThrow("call request_access");
+    await expect(call("schedule_create", { ...weekdays, project: "billing" })).rejects.toThrow("call request_access");
+    await call("schedule_delete", { taskId: own.taskId });
+    expect(JSON.stringify(tasks())).toBe(before);
+  });
+});
+
+describe("managing a task", () => {
+  const user = { name: "Nightly", prompt: "old prompt", cwd: FULL, target: { kind: "main" }, schedule: { kind: "cron", expr: "0 9 * * *" }, timeZone: ZONE, engine: "claude" } as const;
+
+  it("a new prompt lowers a bypass task and a task without a mode, and the card shows it; a new name keeps the mode", async () => {
+    for (const [mode, label] of [["bypassPermissions", "Bypass permissions"], [undefined, "Project default"]] as const) {
+      const { call, card, scheduler, tasks } = setup();
+      const { id } = (await scheduler.create({ ...user, ...(mode && { mode }) })) as { id: string };
+      await call("schedule_update", { taskId: id, name: "Renamed" });
+      expect(tasks()[0]!.mode).toBe(mode);
+      const { rows } = await card("schedule_update", { taskId: id, prompt: "new prompt" });
+      expect(rows["Permission mode"]).toBe(`${label} → Ask before edits`);
+      expect(rows["New prompt"]).toBe("new prompt");
+      await call("schedule_update", { taskId: id, prompt: "new prompt" });
+      expect(tasks()[0]).toMatchObject({ prompt: "new prompt", mode: "default", name: "Renamed" });
+    }
+  });
+
+  it("another engine clears model and effort", async () => {
+    const { call, scheduler, tasks } = setup();
+    const { id } = (await scheduler.create({ ...user, model: "sonnet", effort: "high" })) as { id: string };
+    await call("schedule_update", { taskId: id, engine: "codex" });
+    expect(tasks()[0]).toMatchObject({ engine: "codex" });
+    expect(tasks()[0]!.model).toBeUndefined();
+    expect(tasks()[0]!.effort).toBeUndefined();
+  });
+
+  it("pause, resume, run, read and delete reach the scheduler, each with a card that names the task", async () => {
+    const { call, card, scheduler, started, tasks } = setup();
+    const { id } = (await scheduler.create({ ...user, mode: "plan" })) as { id: string };
+    expect((await card("schedule_pause", { taskId: id, paused: true })).title).toBe('Pause scheduled task "Nightly"');
+    expect((await call("schedule_pause", { taskId: id, paused: true })).task.state).toBe("paused");
+    expect((await card("schedule_pause", { taskId: id, paused: false })).title).toBe('Resume scheduled task "Nightly"');
+    expect((await call("schedule_pause", { taskId: id, paused: false })).task.state).toBe("active");
+    const run = await card("schedule_run", { taskId: id });
+    expect(run.rows).toMatchObject({ Schedule: "Daily, 09:00 (Europe/Prague)", "Next run": "Now", "Permission mode": "Plan mode", Prompt: "old prompt" });
+    expect((await call("schedule_run", { taskId: id })).run.trigger).toBe("manual");
+    await scheduler.settled();
+    expect(started).toHaveLength(1);
+    const read = await call("schedule_read", { taskId: id });
+    expect(read.task.prompt).toBe("old prompt");
+    expect(read.runs).toMatchObject([{ trigger: "manual" }]);
+    expect((await card("schedule_delete", { taskId: id })).rows["Next run"]).toBe("None");
+    expect(await call("schedule_delete", { taskId: id })).toEqual({ deleted: true });
+    expect(tasks()).toEqual([]);
+  });
+});
+
+it.each([
+  ["5 * * * *", "Hourly at :05"],
+  ["*/15 * * * *", "Every 15 minutes"],
+  ["0 */6 * * *", "Every 6 hours"],
+  ["0 9 * * *", "Daily, 09:00"],
+  ["30 8 * * 1-5", "Weekdays, 08:30"],
+  ["0 9 * * 1,4", "Monday, Thursday, 09:00"],
+  ["0 9 * * 7", "Sunday, 09:00"],
+  ["0 9 1 * *", "Monthly on day 1, 09:00"],
+  ["60 9 * * *", "Cron: 60 9 * * *"],
+  ["*/7 * * * *", "Cron: */7 * * * *"],
+  ["0 9 1 * 1", "Cron: 0 9 1 * 1"],
+])("scheduleWords(%s) is %s", (expr, words) => expect(scheduleWords({ kind: "cron", expr })).toBe(words));
