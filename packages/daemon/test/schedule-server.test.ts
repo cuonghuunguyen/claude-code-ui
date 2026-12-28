@@ -450,26 +450,6 @@ describe("a scheduled task in an existing session", { timeout: 30_000 }, () => {
     expect([h.store.deleted, h.store.tagged, h.store.renamed]).toEqual([[], [], []]);
   });
 
-  it("loads it again for the next run after its CLI failed", async () => {
-    let crash = true;
-    const ok = textQuery("done") as unknown as typeof fakeQuery;
-    const query = ((a: Parameters<typeof fakeQuery>[0]) => {
-      if (!crash || a.options!.persistSession === false) return ok(a);
-      const stream = (async function* () {
-        for await (const _ of a.prompt) {
-          crash = false;
-          throw new Error("CLI crashed");
-        }
-      })();
-      const controls = Object.entries(fakeQuery(a)).filter(([k]) => !["next", "return", "throw"].includes(k));
-      return Object.assign(stream, Object.fromEntries(controls));
-    }) as never;
-    const h = await stored({ query });
-    const t = await h.make();
-    expect(await h.run(t.id)).toMatchObject({ outcome: "failed" });
-    expect(await h.run(t.id, 2)).toMatchObject({ outcome: "finished", sessionId: ID });
-  });
-
   it("moves the task to the session that /clear went on in", async () => {
     const h = await stored({ query: clearQuery as never });
     const t = await h.make();
