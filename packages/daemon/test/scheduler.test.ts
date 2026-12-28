@@ -17,14 +17,20 @@ const dead = new Set<number>();
 let pids = 1000;
 
 /** One daemon over the config folder `dir`; `start` is a fake that opens the session `s<n>`. */
-function daemon(dir: string, clock: { now: number }, o: { fail?: string; busy?: Set<string> } = {}) {
+function daemon(dir: string, clock: { now: number }, o: { fail?: string; nothing?: string; busy?: Set<string>; limit?: Map<string, "continues" | "stopped"> } = {}) {
   const pid = ++pids;
   const starts: { name: string; runId: string; sessionId: string }[] = [];
   const busy = o.busy ?? new Set<string>();
+  const limit = o.limit ?? new Map<string, "continues" | "stopped">();
+  const requests = new Map<string, { id: string; at: number; what: string }[]>();
+  const expired: string[] = [];
+  const archived: string[] = [];
+  const notes: string[] = [];
   const deps: SchedulerDeps = {
     store: createScheduleStore(dir),
     start: async (task, run, hooks) => {
       if (o.fail) throw new ScheduleError(o.fail, "it failed");
+      if (o.nothing) return { nothing: o.nothing };
       const sessionId = `s-${pid}-${starts.length + 1}`;
       busy.add(sessionId);
       await hooks.session(sessionId, task.cwd);
@@ -39,6 +45,15 @@ function daemon(dir: string, clock: { now: number }, o: { fail?: string; busy?: 
     sessionState: (id) => (busy.has(id) ? "here" : undefined),
     hasSession: () => true,
     changed: () => {},
+    requests: (id) => requests.get(id) ?? [],
+    expire: (id, requestId) => {
+      expired.push(requestId);
+      requests.set(id, (requests.get(id) ?? []).filter((r) => r.id !== requestId));
+      return true;
+    },
+    limit: (id) => limit.get(id),
+    archive: (id) => void archived.push(id),
+    notify: (n) => void notes.push(n.body),
     now: () => clock.now,
     everyMs: 0,
     pid,
@@ -46,7 +61,7 @@ function daemon(dir: string, clock: { now: number }, o: { fail?: string; busy?: 
   };
   const s = createScheduler(deps);
   const create = async (schedule: ScheduleSpec, extra: object = {}) => {
-    const r = await s.create({ name: "t", prompt: "p", cwd: dir, target: { kind: "main" }, schedule, timeZone: "UTC", ...extra });
+    const r = await s.create({ name: "t", prompt: "p", cwd: dir, target: { kind: "main" }, schedule, timeZone: "UTC", ...extra }, "user");
     if ("code" in r) throw new Error(`${r.code}: ${r.message}`);
     return r;
   };
@@ -57,7 +72,8 @@ function daemon(dir: string, clock: { now: number }, o: { fail?: string; busy?: 
     return r.runs;
   };
   const end = async (sessionId: string) => (busy.delete(sessionId), await s.busyChanged(sessionId, false));
-  return { s, pid, starts, busy, create, row, history, end, tick: async () => (await s.tick(), await s.settled()) };
+  const run = async (id: string) => (await s.runNow(id), await s.settled());
+  return { s, pid, starts, busy, limit, requests, expired, archived, notes, run, create, row, history, end, tick: async () => (await s.tick(), await s.settled()) };
 }
 const fresh = () => ({ dir: mkdtempSync(join(tmpdir(), "sched-")), clock: { now: at("2027-03-01T00:30:00Z") } });
 const hourly: ScheduleSpec = { kind: "cron", expr: "0 * * * *" };
@@ -242,14 +258,15 @@ describe("scheduler", () => {
       link: () => {},
     });
     const task = { id: "t", name: "t", prompt: "p", cwd: dir, target: { kind: "main" }, schedule: { kind: "manual" }, mode: "plan" } as never;
-    await expect(start(task, { id: "r" }, { session: async () => {}, wanted: () => true })).rejects.toMatchObject({ code: "set_failed" });
+    await expect(start(task, { id: "r" }, { session: async () => {}, wanted: () => true, signal: new AbortController().signal })).rejects.toMatchObject({ code: "set_failed" });
     expect([sent, deleted]).toEqual([[], ["s1"]]);
   });
 
   it.each([
     ["a missing name", { name: "" }, "bad_request"],
     ["an unknown field", { nope: 1 }, "bad_request"],
-    ["a field of a missing feature", { checkCommand: "true" }, "bad_request"],
+    ["a check command from anyone but the user", { checkCommand: "true" }, "bad_request"],
+    ["a timeout that is not a whole number", { permissionTimeoutMinutes: 1.5 }, "bad_request"],
     ["bypass without the flag", { mode: "bypassPermissions" }, "bad_request"],
     ["a bad expression", { schedule: { kind: "cron", expr: "x" } }, "bad_schedule"],
   ])("refuses %s", async (_, extra, code) => {
@@ -257,5 +274,183 @@ describe("scheduler", () => {
     const d = daemon(dir, clock);
     expect(await d.s.create({ name: "t", prompt: "p", cwd: dir, target: { kind: "main" }, schedule: hourly, ...extra })).toMatchObject({ code });
     vi.restoreAllMocks();
+  });
+
+  const MIN = 60_000;
+  const request = (at: number) => [{ id: "q1", at, what: "Bash: rm x" }];
+
+  it("denies a request that nobody answered in time, records it and runs the next due time", async () => {
+    const { dir, clock } = fresh();
+    const d = daemon(dir, clock);
+    const t = await d.create(hourly, { permissionTimeoutMinutes: 5 });
+    clock.now = at("2027-03-01T01:00:00Z");
+    await d.tick();
+    const session = d.starts[0]!.sessionId;
+    d.requests.set(session, request(clock.now));
+    clock.now += 4 * MIN;
+    await d.tick();
+    expect(d.expired).toEqual([]);
+    clock.now += MIN;
+    await d.tick();
+    expect(d.expired).toEqual(["q1"]);
+    d.s.observe({ id: session }, { part: { type: "assistant_text", id: "a", text: "NOTHING_TO_REPORT" } as never });
+    await d.end(session);
+    // A denied step is never quiet.
+    expect(d.history(t.id)[0]).toMatchObject({ outcome: "finished", reason: { code: "permission_timeout" }, requestTimedOut: { minutes: 5, what: "Bash: rm x" } });
+    expect(d.archived).toEqual([]);
+    clock.now = at("2027-03-01T02:00:00Z");
+    await d.tick();
+    expect(d.starts).toHaveLength(2);
+  });
+
+  it("waits without limit for a task with timeout 0", async () => {
+    const { dir, clock } = fresh();
+    const d = daemon(dir, clock);
+    const t = await d.create({ kind: "manual" }, { permissionTimeoutMinutes: 0 });
+    await d.run(t.id);
+    d.requests.set(d.starts[0]!.sessionId, request(clock.now));
+    clock.now += 7 * DAY;
+    await d.tick();
+    expect(d.expired).toEqual([]);
+  });
+
+  it.each([
+    ["the marker alone", "NOTHING_TO_REPORT", [], "nothing_to_report"],
+    ["the marker after a summary, in bold", "All fine.\n\n**NOTHING_TO_REPORT**\n", [], "nothing_to_report"],
+    ["the marker in the middle", "NOTHING_TO_REPORT\nbut one file is broken", [], "finished"],
+    ["the marker and an error", "NOTHING_TO_REPORT", [{ type: "turn_result", id: "r", durationMs: 1, usage: {}, isError: true }], "failed"],
+    ["findings", "Two tests fail.", [], "finished"],
+  ])("ends a run whose last text is %s", async (_, text, parts, outcome) => {
+    const { dir, clock } = fresh();
+    const d = daemon(dir, clock);
+    const t = await d.create({ kind: "manual" });
+    await d.run(t.id);
+    const id = d.starts[0]!.sessionId;
+    for (const part of [{ type: "assistant_text", id: "a", text }, ...parts]) d.s.observe({ id }, { part: part as never });
+    expect(d.s.quietEnd(id)).toBe(outcome === "nothing_to_report");
+    await d.end(id);
+    expect(d.history(t.id)[0]!.outcome).toBe(outcome);
+    expect(d.archived).toEqual(outcome === "nothing_to_report" ? [id] : []);
+  });
+
+  it("pauses a task after 3 failed runs in a row with one notification; a resume resets the count", async () => {
+    const { dir, clock } = fresh();
+    const bad = daemon(dir, clock, { fail: "folder_gone" });
+    const idle = daemon(dir, clock, { nothing: "code 1" });
+    const t = await bad.create(hourly);
+    await bad.run(t.id);
+    await idle.run(t.id);
+    await bad.run(t.id);
+    expect(bad.row(t.id).enabled).toBe(true);
+    expect(idle.notes).toEqual([]);
+    await bad.run(t.id);
+    expect(bad.row(t.id).enabled).toBe(false);
+    expect(bad.notes).toEqual(["Failed · it failed", "Failed · it failed", "Paused after 3 failed runs · it failed"]);
+    expect(bad.history(t.id)[0]!.reason?.message).toBe("it failed. The task was paused after 3 failed runs in a row");
+    await bad.s.update(t.id, { enabled: true });
+    await bad.run(t.id);
+    expect(bad.row(t.id).enabled).toBe(true);
+  });
+
+  it("does not archive a session that got a prompt while the end of its run was saved", { tags: ["regression"] }, async () => {
+    const { dir, clock } = fresh();
+    const d = daemon(dir, clock);
+    const t = await d.create({ kind: "manual" });
+    await d.run(t.id);
+    const id = d.starts[0]!.sessionId;
+    d.s.observe({ id }, { part: { type: "assistant_text", id: "a", text: "NOTHING_TO_REPORT" } as never });
+    const ended = d.end(id);
+    await Promise.resolve();
+    await Promise.resolve();
+    await d.s.busyChanged(id, true);
+    await ended;
+    expect(d.history(t.id)[0]!.outcome).toBe("nothing_to_report");
+    expect(d.archived).toEqual([]);
+  });
+
+  it("starts the count again after a run that succeeded", async () => {
+    const { dir, clock } = fresh();
+    const bad = daemon(dir, clock, { fail: "folder_gone" });
+    const good = daemon(dir, clock);
+    const t = await bad.create({ kind: "manual" });
+    await bad.run(t.id);
+    await bad.run(t.id);
+    await good.run(t.id);
+    await good.end(good.starts[0]!.sessionId);
+    await bad.run(t.id);
+    await bad.run(t.id);
+    expect(bad.row(t.id).enabled).toBe(true);
+  });
+
+  it.each([
+    ["finished once the continue ran", "cleared", "finished"],
+    ["failed when the continue is cancelled", "cancelled", "failed"],
+  ])("keeps a run at the usage limit active: %s", async (_, then, outcome) => {
+    const { dir, clock } = fresh();
+    const d = daemon(dir, clock);
+    const t = await d.create(hourly);
+    clock.now = at("2027-03-01T01:00:00Z");
+    await d.tick();
+    const id = d.starts[0]!.sessionId;
+    d.limit.set(id, "continues");
+    await d.end(id);
+    clock.now = at("2027-03-01T02:00:00Z");
+    await d.tick();
+    expect(d.history(t.id).map((r) => r.outcome)).toEqual(["skipped", "running"]);
+    d.limit.delete(id);
+    if (then === "cancelled") await d.tick();
+    else {
+      await d.s.busyChanged(id, true);
+      await d.end(id);
+    }
+    expect(d.history(t.id)[1]).toMatchObject({ outcome, ...(outcome === "failed" && { reason: { code: "usage_limit" } }) });
+  });
+
+  it("fails a run at the usage limit that does not continue", async () => {
+    const { dir, clock } = fresh();
+    const d = daemon(dir, clock);
+    const t = await d.create({ kind: "manual" });
+    await d.run(t.id);
+    d.limit.set(d.starts[0]!.sessionId, "stopped");
+    await d.end(d.starts[0]!.sessionId);
+    expect(d.history(t.id)[0]).toMatchObject({ outcome: "failed", reason: { code: "usage_limit" } });
+  });
+
+  it("lets only the user set a check command or move the folder of a task that has one", async () => {
+    const { dir, clock } = fresh();
+    const d = daemon(dir, clock);
+    const t = await d.create({ kind: "manual" }, { checkCommand: "true" });
+    for (const patch of [{ checkCommand: "false" }, { checkCommand: null }, { cwd: tmpdir() }]) expect(await d.s.update(t.id, patch)).toMatchObject({ code: "bad_request" });
+    expect(await d.s.update(t.id, { name: "renamed" })).toMatchObject({ name: "renamed", checkCommand: "true" });
+  });
+
+  it("keeps the real runs when many checks found nothing to do", async () => {
+    const { dir, clock } = fresh();
+    const good = daemon(dir, clock);
+    const idle = daemon(dir, clock, { nothing: "code 1" });
+    const t = await good.create({ kind: "manual" });
+    await good.run(t.id);
+    await good.end(good.starts[0]!.sessionId);
+    for (let i = 0; i < 101; i++) await idle.run(t.id);
+    expect(idle.history(t.id).filter((r) => r.outcome === "finished")).toHaveLength(1);
+    expect(idle.history(t.id)[0]).toMatchObject({ outcome: "nothing_to_do", reason: { code: "nothing_to_do", message: "code 1" } });
+  });
+
+  it("does not start a stored bypass task on a daemon without the flag", async () => {
+    const { dir } = fresh();
+    const created: string[] = [];
+    const start = createScheduleStart({
+      settings: () => createSettings().get(),
+      catalogue: () => ({ startMode: async () => "default" }) as never,
+      allowed: (p) => p,
+      createSession: async () => (created.push("s"), {}) as never,
+      sendPrompt: async () => undefined,
+      createWorktree: async () => undefined,
+      deleteSession: async () => {},
+      link: () => {},
+    });
+    const task = { id: "t", name: "t", prompt: "p", cwd: dir, target: { kind: "main" }, schedule: { kind: "manual" }, mode: "bypassPermissions" } as never;
+    await expect(start(task, { id: "r" }, { session: async () => {}, wanted: () => true, signal: new AbortController().signal })).rejects.toMatchObject({ code: "bypass_not_allowed" });
+    expect(created).toEqual([]);
   });
 });

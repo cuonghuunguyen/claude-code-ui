@@ -30,6 +30,20 @@ describe("quick compact source session archive", () => {
     expect(t.flagged()).toBe(false);
   });
 
+  // GH-1449: a scheduled run without findings.
+  it("later() archives after the grace period, unless the user sends a prompt first", async () => {
+    const t = setup();
+    t.ca.later(t.source(false));
+    await vi.advanceTimersByTimeAsync(49);
+    expect(t.archive).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(t.archive).toHaveBeenCalledTimes(1);
+    t.ca.later(t.source(false));
+    t.ca.cancel("src");
+    await vi.advanceTimersByTimeAsync(50);
+    expect(t.archive).toHaveBeenCalledTimes(1);
+  });
+
   it("waits while a background task runs, archives once on the final idle", async () => {
     const t = setup();
     const { st, s } = t.live();

@@ -36,7 +36,7 @@ export const until = async (cond: () => boolean, ms = 15_000) => {
 const cleanups: (() => unknown)[] = [];
 afterEach(() => Promise.all(cleanups.splice(0).map((c) => c())));
 
-export async function boot(o: { codex?: false | "switch"; env?: Record<string, string>; transcripts?: string[]; script?: string; allowBypass?: boolean; idleCloseMs?: number; /** How often due reminders are looked for. */ remindMs?: number; /** The uploads folder, cleaned up at once and often. */ uploadDir?: string; settings?: SettingsPatch; /** The Claude SDK; default: fakeQuery. */ query?: unknown; /** The fake `opencode` with these agents (none: its own) and one text turn per prompt; without it OpenCode is missing. */ opencode?: { agents?: object[] }; /** The folder of an earlier boot: the daemon after a restart. */ root?: string; port?: number; /** The machines this daemon is the Hub of. */ sides?: Sides; /** A daemon in a WSL distro: its Hub counts as the same machine. */ wsl?: true } = {}) {
+export async function boot(o: { codex?: false | "switch"; env?: Record<string, string>; transcripts?: string[]; script?: string; allowBypass?: boolean; idleCloseMs?: number; /** How often due reminders are looked for. */ remindMs?: number; /** The uploads folder, cleaned up at once and often. */ uploadDir?: string; settings?: SettingsPatch; /** The Claude SDK; default: fakeQuery. */ query?: unknown; /** The fake `opencode` with these agents (none: its own) and one text turn per prompt; without it OpenCode is missing. */ opencode?: { agents?: object[] }; /** The folder of an earlier boot: the daemon after a restart. */ root?: string; port?: number; /** The machines this daemon is the Hub of. */ sides?: Sides; /** A daemon in a WSL distro: its Hub counts as the same machine. */ wsl?: true; scheduler?: { everyMs: number; now: () => number } } = {}) {
   const root = o.root ?? realpathSync(mkdtempSync(join(tmpdir(), "cx-")));
   const project = join(root, "project");
   const other = join(root, "other");
@@ -76,6 +76,7 @@ export async function boot(o: { codex?: false | "switch"; env?: Record<string, s
     ...(o.sides && { sides: o.sides }),
     ...(o.wsl && { openExternal: { run: async () => {}, editors: () => new Map(), winPath: async (p: string) => p } }),
     idleCloseMs: o.idleCloseMs,
+    scheduler: o.scheduler,
     ...(o.remindMs && { backReminders: { everyMs: o.remindMs } }),
     ...(o.allowBypass && { allowBypass: true }),
     history: {

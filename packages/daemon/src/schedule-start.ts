@@ -1,8 +1,10 @@
 // One start of a Scheduled run (docs/spec.md "Scheduled tasks"): the settings of this moment, the folder or a new worktree, the session and its prompt.
 import { statSync } from "node:fs";
 import { DEFAULT_ENGINE, type Engine, type PermissionMode, type ScheduledTask, type Settings } from "@claude-ui/protocol";
+import { runBash } from "./bash.ts";
 import type { EngineCatalogue } from "./engine-catalogue.ts";
 import { projectOverrides } from "./project-overrides.ts";
+import { CHECK_TIMEOUT_MS, RUN_NOTE } from "./schedule-rules.ts";
 import type { Session } from "./session.ts";
 import type { Link } from "./session-settings.ts";
 
@@ -21,13 +23,16 @@ export type StartHooks = {
   session(id: string, cwd: string): Promise<void>;
   /** The record still exists and is this daemon's. */
   wanted(): boolean;
+  /** Aborted when the daemon stops: the check command is ended, the record stays for the next daemon. */
+  signal: AbortSignal;
 };
-export type Start = (task: ScheduledTask, run: { id: string }, hooks: StartHooks) => Promise<{ sessionId: string; /** The Engine ran a command without a turn. */ local: boolean }>;
+export type Start = (task: ScheduledTask, run: { id: string }, hooks: StartHooks) => Promise<{ sessionId: string; /** The Engine ran a command without a turn. */ local: boolean } | { /** Why the check command says there is nothing to do: no session started. */ nothing: string }>;
 
 export type ScheduleStartDeps = {
   settings: () => Settings;
   catalogue: (engine: Engine) => EngineCatalogue | undefined;
   allowed(path: string): string | undefined;
+  allowBypass?: boolean;
   createSession(cwd: string, initial: Parameters<EngineCatalogue["create"]>[1], engine: Engine): Promise<Session>;
   sendPrompt(s: Session, text: string, images: string[], stillWanted: () => boolean, out: { local?: true }): Promise<{ code: string; message: string } | undefined>;
   createWorktree(cwd: string, o: { onCreated: (r: { path: string }) => Promise<void> }): Promise<unknown>;
@@ -43,11 +48,30 @@ const isDir = (p: string) => {
   }
 };
 
+/** Exit code 0: undefined; another: why there is nothing to do. A command that cannot start or does not end is a failure. */
+async function runCheck(command: string, cwd: string, signal: AbortSignal): Promise<string | undefined> {
+  if (signal.aborted) throw new ScheduleError("aborted", "The daemon stops");
+  const run = runBash(command, cwd, () => {}, { timeoutMs: CHECK_TIMEOUT_MS, maxChars: 2_000 });
+  signal.addEventListener("abort", run.kill, { once: true });
+  const { exitCode, stopped, stderr } = await run.done;
+  signal.removeEventListener("abort", run.kill);
+  if (signal.aborted) throw new ScheduleError("aborted", "The daemon stops");
+  if (stopped) throw new ScheduleError("check_timeout", `The check command did not end within ${CHECK_TIMEOUT_MS / 1000} s`);
+  // 126, 127: the shell could not run the command; 9009: the same in cmd.
+  if (exitCode === 126 || exitCode === 127 || exitCode === 9009) throw new ScheduleError("check_failed", `The check command could not start: ${(stderr.trim().split("\n").at(-1) ?? "").slice(0, 200)}`);
+  return exitCode === 0 ? undefined : `The check command ended with code ${exitCode}`;
+}
+
 export function createScheduleStart(deps: ScheduleStartDeps): Start {
   return async (task, run, hooks) => {
     if (!isDir(task.cwd)) throw new ScheduleError("folder_gone", `The folder does not exist: ${task.cwd}`);
     const cwd = deps.allowed(task.cwd);
     if (!cwd) throw new ScheduleError("cwd_not_allowed", `outside the allowlisted roots: ${task.cwd}`);
+    if (task.checkCommand) {
+      const nothing = await runCheck(task.checkCommand, cwd, hooks.signal);
+      if (nothing) return { nothing };
+      if (!hooks.wanted()) throw new ScheduleError("cancelled", "The task was deleted");
+    }
     const settings = deps.settings();
     const project = projectOverrides(settings, cwd);
     const projectEngine = project.engine ?? settings.sessions.engine ?? DEFAULT_ENGINE;
@@ -60,6 +84,8 @@ export function createScheduleStart(deps: ScheduleStartDeps): Start {
     const effort = task.effort ?? (engine === projectEngine ? project.effort : undefined);
     const mode: PermissionMode | undefined = task.mode ?? (await catalogue.startMode(cwd, model));
 
+    // A stored task can carry a mode that this daemon does not offer (created while the flag was on, or edited by hand).
+    if (mode === "bypassPermissions" && !deps.allowBypass) throw new ScheduleError("bypass_not_allowed", "The task uses Bypass permissions, which this daemon does not allow (--allow-bypass)");
     let out: { sessionId: string; local: boolean } | undefined;
     const body = async (dir: string) => {
       const s = await deps.createSession(dir, { model, permissionMode: mode, ...(effort !== undefined && { effort }), title: task.name }, engine);
@@ -71,7 +97,7 @@ export function createScheduleStart(deps: ScheduleStartDeps): Start {
         const got = s.info();
         if (mode !== undefined && got.permissionMode !== mode && !(mode === "plan" && got.agent === "plan")) throw new ScheduleError("set_failed", `The session did not take the permission mode ${mode}`);
         const sent: { local?: true } = {};
-        const err = await deps.sendPrompt(s, task.prompt, [], hooks.wanted, sent);
+        const err = await deps.sendPrompt(s, `${task.prompt}\n\n${RUN_NOTE}`, [], hooks.wanted, sent);
         if (err) throw new ScheduleError(err.code, err.message);
         out = { sessionId: s.id, local: !!sent.local };
       } catch (e) {

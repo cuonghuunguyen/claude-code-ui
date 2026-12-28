@@ -11,8 +11,8 @@ export function createScheduleArea(ctx: Pick<DaemonContext, "scheduler">): Area<
   const id = (v: unknown) => (typeof v === "string" ? v : "");
   const handlers: Handlers<ScheduleTypes> = {
     "schedule.list": (_msg, r) => r.reply(scheduler.list()),
-    "schedule.create": async (msg, r) => send(r, await scheduler.create(msg.task), (task) => ({ task })),
-    "schedule.update": async (msg, r) => send(r, await scheduler.update(id(msg.taskId), msg.patch), (task) => ({ task })),
+    "schedule.create": async (msg, r) => send(r, await scheduler.create(msg.task, "user"), (task) => ({ task })),
+    "schedule.update": async (msg, r) => send(r, await scheduler.update(id(msg.taskId), msg.patch, "user"), (task) => ({ task })),
     "schedule.delete": async (msg, r) => send(r, await scheduler.remove(id(msg.taskId))),
     "schedule.run": async (msg, r) => send(r, await scheduler.runNow(id(msg.taskId)), (run) => ({ run })),
     "schedule.history": (msg, r) => send(r, scheduler.history(id(msg.taskId))),

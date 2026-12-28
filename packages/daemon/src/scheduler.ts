@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { EFFORTS, ENGINES, PERMISSION_MODES, type Part, type ScheduledRun, type ScheduledTask, type ScheduledTaskRow, type ScheduleFeature, type ScheduleHistoryResult, type ScheduleListResult } from "@claude-ui/protocol";
 import { latestDue, nextRuns, scheduleError } from "@claude-ui/protocol/schedule";
 import { claimLive, type QuestionClaim } from "./coordinator-question.ts";
+import { FAILURES_MAX, minutesText, nothingToReport, PERMISSION_TIMEOUT_MINUTES, timeoutMessage } from "./schedule-rules.ts";
 import type { Start } from "./schedule-start.ts";
 import { isActive, prune, type ScheduleStore, type StoredRun, type TaskState } from "./schedule-store.ts";
 
@@ -13,10 +14,12 @@ const LATE_MS = 90_000;
 const TASKS_MAX = 100;
 const NAME_MAX = 200;
 const PROMPT_MAX = 100_000;
-/** Fields of a later version of this daemon; `bad_request` until it has them. */
-const FEATURES: ScheduleFeature[] = [];
+const CHECK_COMMAND_MAX = 2_000;
+const TIMEOUT_MINUTES_MAX = 10_080;
+/** Optional task fields a client may send to this daemon. */
+const FEATURES: ScheduleFeature[] = ["checkCommand", "permissionTimeout"];
 const REQUIRED = ["name", "prompt", "cwd", "target", "schedule"] as const;
-const FIELDS = [...REQUIRED, "timeZone", "engine", "model", "effort", "mode", "enabled"] as const;
+const FIELDS = [...REQUIRED, "timeZone", "engine", "model", "effort", "mode", "enabled", "checkCommand", "permissionTimeoutMinutes"] as const;
 
 export type ScheduleFailure = { code: string; message: string };
 export type SchedulerDeps = {
@@ -35,6 +38,15 @@ export type SchedulerDeps = {
   /** This daemon holds the session. */
   hasSession(id: string): boolean;
   changed(): void;
+  /** The open requests that hold the session; `at` ms. */
+  requests(sessionId: string): { id: string; at?: number; what: string }[];
+  /** Denies the request with `message`; false when it is settled. */
+  expire(sessionId: string, requestId: string, message: string): boolean;
+  /** `continues`: a continue after the usage limit is scheduled or being sent; `stopped`: the last turn ended at the limit. */
+  limit(sessionId: string): "continues" | "stopped" | undefined;
+  archive(sessionId: string): void;
+  /** A notification no session event sends; `sessionId`: it replaces the one of that session's turn. */
+  notify(n: { taskId: string; title: string; body: string; sessionId?: string }): void;
   allowBypass?: boolean;
   now?: () => number;
   /** 0: no timer (tests). */
@@ -43,15 +55,38 @@ export type SchedulerDeps = {
   live?: (c: QuestionClaim | undefined) => boolean;
 };
 
+/** `user`: the user's own request. Anything else, also model output, is `agent`: it sets no command that the daemon runs. */
+export type ScheduleAuthor = "user" | "agent";
+type Tracked = {
+  taskId: string;
+  runId: string;
+  interrupted?: boolean;
+  error?: boolean;
+  /** The last top-level text of the agent since the last prompt. */
+  text?: string;
+  timedOut?: { at: number; minutes: number; what: string };
+  /** Waits for the continue after the usage limit. */
+  limited?: boolean;
+  /** Open detached questions. */
+  detached: Set<string>;
+};
+
 const fail = (code: string, message: string): ScheduleFailure => ({ code, message });
 const bad = (message: string) => fail("bad_request", message);
+const ONLY_USER = "Only the user can set a check command";
+const PAUSED_NOTE = `The task was paused after ${FAILURES_MAX} failed runs in a row`;
 
 export function createScheduler(deps: SchedulerDeps) {
   const { store, now = Date.now, pid = process.pid, live = claimLive } = deps;
   /** The runs this daemon drives, by session. */
-  const tracked = new Map<string, { taskId: string; runId: string; interrupted?: boolean; error?: boolean }>();
+  const tracked = new Map<string, Tracked>();
+  const track = (sessionId: string, taskId: string, runId: string) => void tracked.set(sessionId, { taskId, runId, detached: new Set() });
+  /** Aborted by `stop`: ends the check commands of the starts under way. */
+  const stopping = new AbortController();
   /** Runs whose start is under way here: not to be reconciled. */
   const starting = new Set<string>();
+  /** Sessions whose run's end is being saved; `false`: it got busy since, so it is not archived. */
+  const untouched = new Map<string, boolean>();
   const chains = new Map<string, Promise<unknown>>();
   const pending = new Set<Promise<unknown>>();
   let timer: NodeJS.Timeout | undefined;
@@ -102,16 +137,66 @@ export function createScheduler(deps: SchedulerDeps) {
     if (reason) r.reason = reason;
   };
 
+  /** Call inside `write`: ends the run and counts its failures. */
+  function close(r: StoredRun, state: TaskState, task: ScheduledTask | undefined, outcome: ScheduledRun["outcome"], reason?: ScheduleFailure) {
+    const timed = r.requestTimedOut;
+    if (timed) {
+      const note = `A request was denied: no answer within ${minutesText(timed.minutes)} (${timed.what})`;
+      reason = reason ? fail(reason.code, `${reason.message}. ${note}`) : fail("permission_timeout", note);
+    }
+    ending(r, outcome, reason);
+    if (outcome === "failed") state.failures = (state.failures ?? 0) + 1;
+    else if (outcome === "finished" || outcome === "nothing_to_report") delete state.failures;
+    if (outcome === "failed" && state.failures! >= FAILURES_MAX && task?.enabled) r.reason = fail(r.reason?.code ?? "failed", [r.reason?.message, PAUSED_NOTE].filter(Boolean).join(". "));
+  }
+
+  /** Ends an active run. `tell`: no session event notifies of a failure of it. */
+  async function end(taskId: string, runId: string, outcome: ScheduledRun["outcome"], reason?: ScheduleFailure, o: { sessionId?: string; tell?: boolean; record?: (r: StoredRun) => void } = {}) {
+    let ended = false;
+    await write(taskId, runId, (r, state) => {
+      // A retry after a failed save must not count twice.
+      if (!isActive(r)) return;
+      o.record?.(r);
+      close(r, state, taskOf(taskId), outcome, reason);
+      ended = true;
+    });
+    if (ended && outcome === "failed") await afterFailure(taskId, runId, o);
+  }
+
+  async function afterFailure(taskId: string, runId: string, o: { sessionId?: string; tell?: boolean }) {
+    if (await pauseFailed(taskId, o.sessionId)) return;
+    const task = taskOf(taskId);
+    const run = runOf(taskId, runId);
+    if (o.tell && task && run) deps.notify({ taskId, title: task.name, body: `Failed · ${run.reason?.message}` });
+  }
+
+  /** Pauses a task with too many failures in a row, and says so once: only the daemon that made the change. */
+  async function pauseFailed(id: string, sessionId?: string): Promise<boolean> {
+    const due = () => !!taskOf(id)?.enabled && (stateOf(id)?.failures ?? 0) >= FAILURES_MAX;
+    if (!due()) return false;
+    return store.lock(() => {
+      if (!due()) return false;
+      store.tasks.change((d) => Object.assign(d.tasks[id]!, { enabled: false, updatedAt: now() }));
+      changed();
+      const last = [...(stateOf(id)?.runs ?? [])].reverse().find((r) => r.outcome === "failed");
+      deps.notify({ taskId: id, title: taskOf(id)!.name, body: `Paused after ${FAILURES_MAX} failed runs · ${last?.reason?.message.replace(`. ${PAUSED_NOTE}`, "") ?? ""}`, ...(sessionId && { sessionId }) });
+      return true;
+    });
+  }
+
   async function execute(task: ScheduledTask, runId: string) {
     starting.add(runId);
     try {
-      const { sessionId, local } = await deps.start(task, { id: runId }, {
+      const started = await deps.start(task, { id: runId }, {
+        signal: stopping.signal,
         session: async (id, cwd) => {
-          tracked.set(id, { taskId: task.id, runId });
+          track(id, task.id, runId);
           if (!(await write(task.id, runId, (r) => Object.assign(r, { sessionId: id, cwd })))) throw new Error("The task was deleted");
         },
         wanted: () => runOf(task.id, runId)?.owner?.pid === pid,
       });
+      if ("nothing" in started) return await end(task.id, runId, "nothing_to_do", fail("nothing_to_do", started.nothing));
+      const { sessionId, local } = started;
       await write(task.id, runId, (r, state) => {
         r.startedAt = now();
         if (r.outcome === "starting") r.outcome = "running";
@@ -122,11 +207,12 @@ export function createScheduler(deps: SchedulerDeps) {
     } catch (e) {
       for (const [id, t] of tracked) if (t.runId === runId) tracked.delete(id);
       const code = (e as { code?: unknown }).code;
-      await write(task.id, runId, (r) => {
+      // The daemon stops: the record stays active, the next daemon starts the run again.
+      if (code === "aborted") return;
+      await end(task.id, runId, "failed", fail(typeof code === "string" ? code : "start_failed", (e as Error).message), {
+        tell: true,
         // The start removed its session and worktree: the record must not point at them.
-        delete r.sessionId;
-        delete r.cwd;
-        ending(r, "failed", fail(typeof code === "string" ? code : "start_failed", (e as Error).message));
+        record: (r) => (delete r.sessionId, delete r.cwd),
       });
     } finally {
       starting.delete(runId);
@@ -150,16 +236,18 @@ export function createScheduler(deps: SchedulerDeps) {
     const closed = (r: StoredRun) => mine(r) && !deps.hasSession(r.sessionId!);
     const orphan = (r: StoredRun) => isActive(r) && !starting.has(r.id) && !chains.has(r.id) && !(r.owner?.pid !== pid && live(r.owner)) && (!mine(r) || closed(r));
     if (!stateOf(task.id)?.runs.some(orphan)) return;
+    const failed: string[] = [];
     const restart = await store.lock(() => {
       let restart: string | undefined;
       let wrote = false;
       store.runs.change((d) => {
-        for (const r of d.tasks[task.id]?.runs ?? []) {
+        const state = d.tasks[task.id];
+        for (const r of state?.runs ?? []) {
           if (!orphan(r)) continue;
           if (closed(r)) {
             tracked.delete(r.sessionId!);
             wrote = true;
-            ending(r, "stopped", fail("session_closed", "The session was closed during the run"));
+            close(r, state!, taskOf(task.id), "stopped", fail("session_closed", "The session was closed during the run"));
             continue;
           }
           const session = r.sessionId && deps.sessionState(r.sessionId);
@@ -168,17 +256,21 @@ export function createScheduler(deps: SchedulerDeps) {
           if (session === "here") {
             r.owner = claim();
             r.outcome = "running";
-            tracked.set(r.sessionId!, { taskId: task.id, runId: r.id });
+            track(r.sessionId!, task.id, r.id);
           } else if (!r.sessionId && (r.attempts ?? 1) < 2 && r.due >= now() - CATCH_UP_MS) {
             r.owner = claim();
             r.attempts = (r.attempts ?? 1) + 1;
             starting.add((restart = r.id));
-          } else ending(r, r.sessionId ? "stopped" : "failed", fail("daemon_stopped", "The daemon stopped during the run"));
+          } else {
+            close(r, state!, taskOf(task.id), r.sessionId ? "stopped" : "failed", fail("daemon_stopped", "The daemon stopped during the run"));
+            if (!r.sessionId) failed.push(r.id);
+          }
         }
       });
       if (wrote) changed();
       return restart;
     });
+    for (const runId of failed) await afterFailure(task.id, runId, { tell: true });
     if (restart) background(execute(task, restart));
   }
 
@@ -196,7 +288,7 @@ export function createScheduler(deps: SchedulerDeps) {
   async function claimDue(id: string) {
     const claimed = await store.lock(() => {
       const task = taskOf(id);
-      const d = task?.enabled ? dueOf(task) : undefined;
+      const d = task?.enabled && (stateOf(id)?.failures ?? 0) < FAILURES_MAX ? dueOf(task) : undefined;
       if (!task || !d) return undefined;
       const late = now() - d.due > LATE_MS;
       const run = newRun(d.due, late ? "catchup" : "schedule");
@@ -231,13 +323,36 @@ export function createScheduler(deps: SchedulerDeps) {
 
   const visibleTasks = () => Object.values(store.tasks.get().tasks).filter((t) => typeof t.cwd === "string" && deps.visible(t.cwd));
 
+  /** Denies the requests nobody answered in time, and ends a limited run whose continue will not come. */
+  function sweep() {
+    for (const [sessionId, t] of tracked) {
+      try {
+        const minutes = taskOf(t.taskId)?.permissionTimeoutMinutes ?? PERMISSION_TIMEOUT_MINUTES;
+        for (const q of minutes ? deps.requests(sessionId) : []) {
+          if (q.at === undefined || now() - q.at < minutes * 60_000) continue;
+          const first = t.timedOut;
+          // Before the answer: it can end the turn at once.
+          t.timedOut ??= { at: now(), minutes, what: q.what };
+          if (!deps.expire(sessionId, q.id, timeoutMessage(minutes))) t.timedOut = first;
+          else background(write(t.taskId, t.runId, (r) => void (r.requestTimedOut ??= t.timedOut)));
+        }
+        if (t.limited && deps.limit(sessionId) !== "continues") background(busyChanged(sessionId, false));
+      } catch (e) {
+        console.error(`scheduled run ${t.runId}:`, (e as Error).message);
+      }
+    }
+  }
+
   async function tick() {
     if (busy || stopped) return;
     busy = true;
     try {
+      sweep();
       for (const task of visibleTasks()) {
         try {
           await reconcile(task);
+          // Heals a daemon that stopped between the count and the pause.
+          await pauseFailed(task.id);
           // Cheap reads first: the lock is taken only when there is something to write.
           if (task.enabled && dueOf(task)) await claimDue(task.id);
           await turnOff(task.id);
@@ -258,20 +373,44 @@ export function createScheduler(deps: SchedulerDeps) {
     if (p.type === "turn_interrupted") (t.interrupted = true), (t.error = false);
     else if (p.type === "turn_result") (t.interrupted = false), (t.error = p.isError);
     else if (p.type === "session_state" && p.state === "error") t.error = true;
+    else if (p.type === "user_text" && !p.parentId) t.text = undefined;
+    else if (p.type === "assistant_text" && !p.parentId) t.text = p.text;
+    else if (p.type === "question" && p.detached) p.settled ? t.detached.delete(p.requestId) : t.detached.add(p.requestId);
   }
 
+  const quiet = (t: Tracked) => !t.interrupted && !t.error && !t.timedOut && !t.detached.size && nothingToReport(t.text);
+
   async function busyChanged(sessionId: string, isBusy: boolean) {
+    if (isBusy && untouched.has(sessionId)) untouched.set(sessionId, false);
     // Sessions close when the daemon stops: their runs did not finish, the next start records that.
     const t = tracked.get(sessionId);
-    if (!t || isBusy || stopped) return;
+    if (!t || stopped) return;
+    if (isBusy) return void (t.limited = false);
+    // The Engine reports a usage limit right after the idle, in the same synchronous call.
+    await Promise.resolve();
+    if (stopped || tracked.get(sessionId) !== t || deps.sessionState(sessionId) === "here") return;
+    const limit = deps.limit(sessionId);
+    if (limit === "continues") return void (t.limited = true);
     tracked.delete(sessionId);
-    await write(t.taskId, t.runId, (r) =>
-      t.interrupted ? ending(r, "stopped") : t.error ? ending(r, "failed", fail("turn_failed", "The turn ended with an error")) : ending(r, "finished"),
-    ).catch((e) => {
-      // Not saved: the next busy change or the next start of the daemon closes it.
-      tracked.set(sessionId, t);
-      console.error(`scheduled run ${t.runId}: saving its end failed:`, (e as Error).message);
-    });
+    const [outcome, reason] =
+      t.limited || limit === "stopped"
+        ? (["failed", fail("usage_limit", "The usage limit was reached")] as const)
+        : t.interrupted
+          ? (["stopped"] as const)
+          : t.error
+            ? (["failed", fail("turn_failed", "The turn ended with an error")] as const)
+            : ([quiet(t) ? "nothing_to_report" : "finished"] as const);
+    untouched.set(sessionId, true);
+    await end(t.taskId, t.runId, outcome, reason, { sessionId })
+      .then(() => {
+        if (outcome === "nothing_to_report" && untouched.get(sessionId)) deps.archive(sessionId);
+      })
+      .catch((e) => {
+        // Not saved: the next busy change or the next start of the daemon closes it.
+        tracked.set(sessionId, t);
+        console.error(`scheduled run ${t.runId}: saving its end failed:`, (e as Error).message);
+      })
+      .finally(() => untouched.delete(sessionId));
   }
 
   function row(task: ScheduledTask): ScheduledTaskRow {
@@ -290,7 +429,7 @@ export function createScheduler(deps: SchedulerDeps) {
   /** The task's own fields, checked; `placed`: check folder and target; `timed`: check the schedule. */
   function check(input: Record<string, unknown>, o: { placed: boolean; timed: boolean }): { task: Record<string, unknown> } | ScheduleFailure {
     for (const k of Object.keys(input)) if (!(FIELDS as readonly string[]).includes(k)) return bad(`unknown or unsupported field: ${k}`);
-    const { name, prompt, cwd, target, schedule, timeZone, engine, model, effort, mode, enabled } = input as Record<string, any>;
+    const { name, prompt, cwd, target, schedule, timeZone, engine, model, effort, mode, enabled, checkCommand, permissionTimeoutMinutes } = input as Record<string, any>;
     if (typeof name !== "string" || !name.trim() || name.length > NAME_MAX) return bad(`name must be 1 to ${NAME_MAX} characters`);
     if (typeof prompt !== "string" || !prompt.trim() || prompt.length > PROMPT_MAX) return bad(`prompt must be 1 to ${PROMPT_MAX} characters`);
     if (typeof cwd !== "string") return bad("cwd must be a path");
@@ -303,6 +442,8 @@ export function createScheduler(deps: SchedulerDeps) {
     if (mode !== undefined && !(PERMISSION_MODES as readonly unknown[]).includes(mode)) return bad(`mode must be one of ${PERMISSION_MODES.join(", ")}`);
     if (mode === "bypassPermissions" && !deps.allowBypass) return bad("bypassPermissions is not allowed by this daemon");
     if (enabled !== undefined && typeof enabled !== "boolean") return bad("enabled must be true or false");
+    if (checkCommand !== undefined && (typeof checkCommand !== "string" || !checkCommand.trim() || checkCommand.length > CHECK_COMMAND_MAX || checkCommand.includes("\0"))) return bad(`checkCommand must be 1 to ${CHECK_COMMAND_MAX} characters`);
+    if (permissionTimeoutMinutes !== undefined && !(Number.isInteger(permissionTimeoutMinutes) && permissionTimeoutMinutes >= 0 && permissionTimeoutMinutes <= TIMEOUT_MINUTES_MAX)) return bad(`permissionTimeoutMinutes must be 0 to ${TIMEOUT_MINUTES_MAX}`);
     const zone = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     let dir = cwd;
     if (o.placed) {
@@ -334,11 +475,18 @@ export function createScheduler(deps: SchedulerDeps) {
   }
 
   return {
+    /** The turn of this run's session that ends now has nothing to tell the user. */
+    quietEnd: (sessionId: string) => {
+      const t = tracked.get(sessionId);
+      return !!t && quiet(t);
+    },
+
     list: (): ScheduleListResult => ({ tasks: visibleTasks().map(row), features: FEATURES }),
 
-    async create(input: unknown): Promise<ScheduledTaskRow | ScheduleFailure> {
+    async create(input: unknown, by: ScheduleAuthor = "agent"): Promise<ScheduledTaskRow | ScheduleFailure> {
       const fields = set(input);
       if (!fields) return bad("task is missing");
+      if (by !== "user" && "checkCommand" in fields) return bad(ONLY_USER);
       const checked = check(fields, { placed: true, timed: true });
       if (!("task" in checked)) return checked;
       return save(() => {
@@ -351,7 +499,7 @@ export function createScheduler(deps: SchedulerDeps) {
       });
     },
 
-    async update(id: string, patch: unknown): Promise<ScheduledTaskRow | ScheduleFailure> {
+    async update(id: string, patch: unknown, by: ScheduleAuthor = "agent"): Promise<ScheduledTaskRow | ScheduleFailure> {
       const change = set(patch);
       if (!change) return bad("patch is missing");
       for (const k of Object.keys(change)) {
@@ -366,6 +514,8 @@ export function createScheduler(deps: SchedulerDeps) {
         for (const [k, v] of Object.entries(change)) v === null ? delete merged[k] : (merged[k] = v);
         const resumed = !current.enabled && merged.enabled !== false;
         const retimed = "schedule" in change || "timeZone" in change;
+        // Another folder is another program behind the same command.
+        if (by !== "user" && ("checkCommand" in change || (current.checkCommand !== undefined && "cwd" in change))) return bad(ONLY_USER);
         const checked = check(merged, { placed: "cwd" in change || "target" in change, timed: retimed || resumed });
         if (!("task" in checked)) return checked;
         const t = now();
@@ -373,6 +523,7 @@ export function createScheduler(deps: SchedulerDeps) {
         // `checked.task` last: it carries the defaults of the unset fields.
         const task = JSON.parse(JSON.stringify({ ...current, ...unset, ...checked.task, updatedAt: t, ...((retimed || resumed) && { from: t }) })) as ScheduledTask;
         store.tasks.change((d) => (d.tasks[id] = task));
+        if (resumed) store.runs.change((d) => void delete d.tasks[id]?.failures);
         changed();
         return row(task);
       });
@@ -420,6 +571,7 @@ export function createScheduler(deps: SchedulerDeps) {
     },
     stop() {
       stopped = true;
+      stopping.abort();
       clearInterval(timer);
     },
     tick,

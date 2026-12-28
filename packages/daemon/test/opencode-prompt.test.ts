@@ -57,7 +57,7 @@ const cleanups: (() => void)[] = [];
 afterEach(() => cleanups.splice(0).forEach((c) => c()));
 
 type Boot = Awaited<ReturnType<typeof boot>>;
-async function boot(o: { /** Gives the daemon an Assistant folder under the root (never the real config dir). */ assistant?: boolean; script?: string[]; allowBypass?: boolean; data?: object; root?: string; env?: Record<string, string>; autoContinue?: { graceMs?: number; gapMs?: number; retryMs?: number } } = {}) {
+async function boot(o: { /** Gives the daemon an Assistant folder under the root (never the real config dir). */ assistant?: boolean; script?: string[]; allowBypass?: boolean; data?: object; root?: string; env?: Record<string, string>; autoContinue?: { graceMs?: number; gapMs?: number; retryMs?: number }; scheduler?: { everyMs: number; now: () => number } } = {}) {
   const root = o.root ?? realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
   const project = join(root, "project");
   mkdirSync(project, { recursive: true });
@@ -86,6 +86,7 @@ async function boot(o: { /** Gives the daemon an Assistant folder under the root
     projectsDir: join(root, "claude", "projects"),
     uploadSweepMs: 0,
     autoContinue: o.autoContinue,
+    scheduler: o.scheduler,
     // No transcript scan of the real ~/.claude (history defaults to the SDK's, which ignores projectsDir): on a machine with many projects every session.list scanned thousands of folders and the tests timed out under load.
     history: { listSessions: (async () => []) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: (async () => []) as never },
     allowBypass: o.allowBypass,
@@ -440,6 +441,20 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     await until(() => s.parts().filter((p) => p.type === "turn_result").length === 2);
     expect(d.requests("POST", `/permission/${second.requestId}/reply`)[0]!.body).toEqual({ reply: "reject" });
     expect(s.states().at(-1)).toBe("idle");
+  });
+
+  it.each([
+    ["permission", "bash"],
+    ["question", "question"],
+  ])("a scheduled run's unanswered %s gets the no-user message after the timeout and the turn goes on", async (kind, script) => {
+    // The clock is a minute ahead: the request is overdue as soon as it is asked.
+    const d = await boot({ script: [script], scheduler: { everyMs: 50, now: () => Date.now() + 61_000 } });
+    const { task } = await d.ok({ type: "schedule.create", task: { name: "nightly", prompt: "p", cwd: d.project, target: { kind: "main" }, schedule: { kind: "manual" }, engine: "opencode", mode: "default", permissionTimeoutMinutes: 1 } });
+    await d.ok({ type: "schedule.run", taskId: task.id });
+    const path = new RegExp(`/${kind}/.+/reply$`);
+    await until(() => d.requests("POST", path).length > 0);
+    const message = expect.stringContaining("within 1 minute,");
+    expect(d.requests("POST", path)[0]!.body).toEqual(kind === "permission" ? { reply: "reject", message } : { answers: [[message]] });
   });
 
   it("a question shows as a question part; the answer goes to OpenCode as labels; a subagent shows nested with its permission in this session", async () => {

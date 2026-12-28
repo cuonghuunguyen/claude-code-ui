@@ -1594,7 +1594,7 @@ class CodexSession implements EngineSession, ThreadHandler {
         this.settled();
         if (!this.asks.delete(requestId)) return;
         // A detached question: the model reads that the answer comes later.
-        const answers = r.kind === "answer" ? r.answers : r.kind === "detach" ? Object.fromEntries([...texts.keys()].map((text) => [text, r.message])) : {};
+        const answers = r.kind === "answer" ? r.answers : r.kind === "detach" || r.kind === "expire" ? Object.fromEntries([...texts.keys()].map((text) => [text, r.message])) : {};
         reply({ answers: Object.fromEntries(Object.entries(answers).flatMap(([text, answer]) => (texts.has(text) ? [[texts.get(text)!, { answers: [answer] }]] : []))) });
       },
     });

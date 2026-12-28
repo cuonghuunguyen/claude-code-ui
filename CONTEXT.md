@@ -429,6 +429,10 @@ _Avoid_: cron job, routine, automation
 One due time of a Scheduled task, or one Run now, and its outcome.
 _Avoid_: execution, job
 
+**Check command**:
+The shell command of a Scheduled task that decides before a run whether there is work: exit code 0 starts the session.
+_Avoid_: precondition, guard
+
 **Inline task**:
 A mid-size task run as one `inline_task` call by a small model with minimized context (no CLAUDE.md, memory or skills; only the prompt, files and granted tools). Only its result enters the parent context. Not a session: no entry in the session list, no transcript of its own. Started with `run_in_background`, it is a background inline task: the call returns at once, the run goes on, owned by the daemon session of the parent, and its result returns later as a notice. The agent reads its progress with `inline_task_output` and stops it with `inline_task_stop`.
 _Avoid_: mini agent, sub-session, background agent (for a background inline task). Not a Fork run.
