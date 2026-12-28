@@ -1769,10 +1769,12 @@ class OpenCodeSession implements EngineSession {
         this.tracked(req.sessionId, this.post(path, { reply: "once" }));
         return void this.setPermissionMode("acceptEdits").catch((err) => this.occurrence("mode_failed", `Could not switch the mode: ${(err as Error).message}`));
       case "deny":
+      case "expire":
       case "interrupt": {
         const card = denied();
         if (card) this.session.emit(card);
-        return this.rejected(req.sessionId, this.post(path, { reply: "reject", ...(r.kind === "deny" && r.message && { message: r.message }) }, quiet));
+        // With a message OpenCode's turn goes on; without one it ends.
+        return this.rejected(req.sessionId, this.post(path, { reply: "reject", ...((r.kind === "deny" || r.kind === "expire") && r.message && { message: r.message }) }, quiet));
       }
       case "cancel":
         if (r.message !== ANSWERED) void this.rejected(req.sessionId, this.post(path, { reply: "reject" }));
@@ -1788,7 +1790,7 @@ class OpenCodeSession implements EngineSession {
       return this.post(`/question/${id}/reply`, { answers });
     }
     // A coordinator question: OpenCode gets the detached text as the answer (a reject would stop its loop); the user answers the card later.
-    if (r.kind === "detach") return this.post(`/question/${id}/reply`, { answers: req.questions!.map(() => [r.message]) });
+    if (r.kind === "detach" || r.kind === "expire") return this.post(`/question/${id}/reply`, { answers: req.questions!.map(() => [r.message]) });
     if (r.kind !== "cancel" || r.message !== ANSWERED) this.post(`/question/${id}/reject`, {});
   }
 

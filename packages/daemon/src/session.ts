@@ -102,6 +102,8 @@ export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
   promptQueued?: (id: string) => boolean;
   /** A turn ended without a limit stop (OpenCode engines): ends the count of automatic continues after a relative limit stop. */
   onTurnEnded?: (id: string) => void;
+  /** The turn that ends now has nothing to tell the user (a scheduled run without findings): its idle carries `keepWarm`. */
+  quietEnd?: (id: string) => boolean;
   /** GH-1287: the session became busy (running, needs_input, or idle with a background task of its own query) or settled. */
   onBusyChange?: (id: string, busy: boolean) => void;
   /** Asks the CLI for a predicted next prompt after each turn (Settings › Focus › Next for you); read when the CLI starts. */
@@ -668,6 +670,19 @@ export class Session {
       .catch(() => "high" as const);
   }
 
+  /** The permission requests and questions that hold the session. */
+  openRequests(): (PermissionPart | QuestionPart)[] {
+    return [...this.pending.values()].map((r) => r.part);
+  }
+
+  /** Nobody answered in time (scheduled run): denies with `message`, and the turn goes on. False when already settled or unknown. */
+  expire(requestId: string, message: string): boolean {
+    const req = this.pending.get(requestId);
+    if (!req) return false;
+    req.reply({ kind: "expire", message });
+    return this.settle(requestId, req.part.type === "permission_request" ? { decision: "deny", message } : {}, false);
+  }
+
   /**
    * Answers a pending permission request. False when it is already settled or unknown: the first answer wins.
    */
@@ -803,7 +818,7 @@ export class Session {
       this.emit({ type: "prompt_suggestion", id: "prompt_suggestion", text: null });
     }
     this.run.beforeStateEvent();
-    const keepWarm = state === "idle" && this.keepWarmTurn;
+    const keepWarm = state === "idle" && (this.keepWarmTurn || (!this.working() && !!this.opts.quietEnd?.(this.id)));
     if (state === "idle") this.keepWarmTurn = false;
     this.emit({ type: "session_state", id: "session_state", state, ...(state === "idle" && this.working() ? { working: true as const } : {}), ...(keepWarm ? { keepWarm: true as const } : {}) });
     const busy = state === "running" || state === "needs_input" || (state === "idle" && this.working());

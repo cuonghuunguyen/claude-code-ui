@@ -8,8 +8,8 @@ import { createJsonFile } from "./json-file.ts";
 
 /** `owner`: the daemon that runs it, `attempts`: starts of it. Neither goes on the wire. */
 export type StoredRun = ScheduledRun & { owner?: QuestionClaim; attempts?: number };
-/** `handled`: due times up to here are done. `runs`: oldest first. */
-export type TaskState = { handled: number; lastRun?: { at: number; sessionId: string; runId: string }; runs: StoredRun[] };
+/** `handled`: due times up to here are done. `runs`: oldest first. `failures`: failed runs in a row. */
+export type TaskState = { handled: number; lastRun?: { at: number; sessionId: string; runId: string }; runs: StoredRun[]; failures?: number };
 
 export const RUNS_MAX = 100;
 export const SKIPPED_MAX = 50;
@@ -26,8 +26,10 @@ export const isActive = (r: ScheduledRun) => r.outcome === "starting" || r.outco
 
 /** Drops the oldest records over the limits; the active one stays. */
 export function prune(runs: StoredRun[]): StoredRun[] {
-  let skipped = runs.filter((r) => r.outcome === "skipped").length;
-  const kept = runs.filter((r) => r.outcome !== "skipped" || skipped-- <= SKIPPED_MAX);
+  // Runs that did nothing share one quota: a frequent check command must not push out the real runs.
+  const idle = (r: StoredRun) => r.outcome === "skipped" || r.outcome === "nothing_to_do";
+  let quiet = runs.filter(idle).length;
+  const kept = runs.filter((r) => !idle(r) || quiet-- <= SKIPPED_MAX);
   let over = kept.length - RUNS_MAX;
   return kept.filter((r) => isActive(r) || over-- <= 0);
 }

@@ -21,7 +21,9 @@ export type ScheduledTaskInput = {
   /** Default true. */
   enabled?: boolean;
   /** Refused unless named in ScheduleListResult.features. */
+  /** Runs in `cwd` before the session: exit code 0 starts the run. Only the user sets it. */
   checkCommand?: string;
+  /** A request without an answer for this long is denied; default 30, 0 = no limit. */
   permissionTimeoutMinutes?: number;
 };
 /** null unsets an optional field. */
@@ -35,7 +37,7 @@ export type ScheduledTask = ScheduledTaskInput & {
   /** Due times up to here do not count: creation, resume or schedule change. */
   from: number;
 };
-export type ScheduledRunOutcome = "starting" | "running" | "finished" | "failed" | "skipped" | "stopped";
+export type ScheduledRunOutcome = "starting" | "running" | "finished" | "nothing_to_report" | "nothing_to_do" | "failed" | "skipped" | "stopped";
 export type ScheduledRun = {
   id: string;
   /** The schedule's time of this run; of a manual run, the time of the click. */
@@ -49,6 +51,8 @@ export type ScheduledRun = {
   reason?: { code: string; message: string };
   sessionId?: string;
   cwd?: string;
+  /** The first request of the run that was denied because nobody answered in time. */
+  requestTimedOut?: { at: number; minutes: number; what: string };
 };
 export type ScheduledTaskRow = ScheduledTask & {
   /** At most 3; [] when paused, manual or of an unknown kind. */

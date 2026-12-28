@@ -642,6 +642,10 @@ export class ClaudeSession implements EngineSession {
         if (part.type === "question") return resolve({ behavior: "deny", message: REJECTED });
         denyCard();
         return resolve({ behavior: "deny", message: REJECTED, interrupt: true });
+      case "expire":
+        if (part.type === "permission_request") denyCard();
+        // No `interrupt`: the turn goes on with the message.
+        return resolve({ behavior: "deny", message: r.message });
       case "answer":
         // The SDK docs: updatedInput must carry the original questions next to the answers.
         return resolve({ behavior: "allow", updatedInput: { questions: (part as { questions: unknown }).questions, answers: r.answers } });

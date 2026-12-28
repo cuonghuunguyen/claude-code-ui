@@ -203,6 +203,7 @@ export class ToolCalls {
       reply: (r) => {
         this.o.settled();
         if (r.kind === "deny") return this.deny(call, `The user refused this call.${r.message ? ` The user says: ${r.message}` : ""}`);
+        if (r.kind === "expire") return this.deny(call, r.message);
         if (r.kind !== "allow") return this.end(call.id);
         // After `onAllow`, which the session calls right after this: worker_start needs it. The input is the one of the card.
         queueMicrotask(() => void this.allowed(call, shown).catch((err: Error) => call.done(answer(err.message))));

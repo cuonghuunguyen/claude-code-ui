@@ -57,7 +57,7 @@ afterEach(() => cleanups.splice(0).forEach((c) => c()));
 /** A stored OpenCode 2 session row of the fake. */
 const row = (id: string, directory: string, title: string, updated: number, extra = {}) => ({ id, directory, title, time: { created: 1, updated }, ...extra });
 
-async function boot(o: { /** Gives the daemon an Assistant folder under the root. */ assistant?: boolean; script?: string[]; data?: object; env?: Record<string, string>; sessionsJson?: object; allowBypass?: boolean; /** The binary (default: the fake OpenCode 2). */ bin?: string; /** The adapter record on disk before the start. */ adapters?: object; /** A folder where the record file should be: a save of the record fails. */ adaptersBroken?: boolean; /** "PROJECT" in `data` stands for the project folder. */ projectDirInData?: boolean } = {}) {
+async function boot(o: { /** Gives the daemon an Assistant folder under the root. */ assistant?: boolean; script?: string[]; data?: object; env?: Record<string, string>; sessionsJson?: object; allowBypass?: boolean; scheduler?: { everyMs: number; now: () => number }; /** The binary (default: the fake OpenCode 2). */ bin?: string; /** The adapter record on disk before the start. */ adapters?: object; /** A folder where the record file should be: a save of the record fails. */ adaptersBroken?: boolean; /** "PROJECT" in `data` stands for the project folder. */ projectDirInData?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "oc2-")));
   const project = join(root, "project");
   const other = join(root, "other");
@@ -93,6 +93,7 @@ async function boot(o: { /** Gives the daemon an Assistant folder under the root
     projectsDir: join(root, "claude", "projects"),
     uploadSweepMs: 0,
     allowBypass: o.allowBypass,
+    scheduler: o.scheduler,
     modelListWaitMs: 0,
     history: { listSessions: (async () => []) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: (async () => []) as never },
     opencode: { command: [process.execPath, o.bin ?? BIN2], env: () => env, listWaitMs: 2000 },
@@ -186,6 +187,25 @@ describe("OpenCode 2 sessions", { timeout: TEST_MS }, () => {
     await sleep(300);
     await d.ok({ type: "session.list" });
     expect(d.log().filter((l) => l.type === "start")).toEqual([]);
+  });
+
+  it.each([
+    ["permission", "shell"],
+    ["question", "question"],
+  ])("a scheduled run's unanswered %s gets the no-user message after the timeout and the turn goes on", async (kind, script) => {
+    // The clock is a minute ahead: the request is overdue as soon as it is asked.
+    const d = await boot({ script: [script], scheduler: { everyMs: 50, now: () => Date.now() + 61_000 } });
+    const { task } = await d.ok({ type: "schedule.create", task: { name: "nightly", prompt: "p", cwd: d.project, target: { kind: "main" }, schedule: { kind: "manual" }, engine: "opencode", mode: "default", permissionTimeoutMinutes: 1 } });
+    await d.ok({ type: "schedule.run", taskId: task.id });
+    const [method, path] = kind === "question" ? ["DELETE", /\/form\/[^/]+$/] as const : ["POST", /\/permission\/.+\/reply$/] as const;
+    await until(() => d.requests(method, path).length > 0);
+    const message = expect.stringContaining("within 1 minutes");
+    // The client sends a cancel's message in the query.
+    const sent = d.requests(method, path)[0]!;
+    expect(kind === "question" ? sent.query : sent.body).toMatchObject(kind === "question" ? { message } : { decision: "reject", message });
+    // The turn goes on to its end.
+    const outcome = async () => (await d.ok({ type: "schedule.history", taskId: task.id })).runs[0].outcome;
+    await vi.waitFor(async () => expect(await outcome()).toBe("finished"), { timeout: REPLY_MS });
   });
 
   it("a prompt streams the recorded turn: Bash card, permission card, Allow replies once, result, text and one turn result with this turn's tokens", async () => {

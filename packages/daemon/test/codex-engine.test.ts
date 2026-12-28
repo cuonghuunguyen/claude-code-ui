@@ -226,6 +226,14 @@ describe("Codex engine", () => {
     expect(d.answers()).toEqual([{ answers: { colour: { answers: ["Red"] } } }]);
   });
 
+  it("a scheduled run's unanswered question gets the no-user message as the answer after the timeout", async () => {
+    const d = await boot({ script: "question", scheduler: { everyMs: 50, now: () => Date.now() + 61_000 } });
+    const { task } = (await d.request({ type: "schedule.create", task: { name: "nightly", prompt: "p", cwd: d.project, target: { kind: "main" }, schedule: { kind: "manual" }, engine: "codex", permissionTimeoutMinutes: 1 } })).result;
+    await d.request({ type: "schedule.run", taskId: task.id });
+    await until(() => d.answers().length > 0);
+    expect(d.answers()).toEqual([{ answers: { colour: { answers: [expect.stringContaining("within 1 minutes")] } } }]);
+  });
+
   it("a version 7 id with a Claude transcript opens as Claude, an unknown one does not reach Claude, version 4 is unchanged", async () => {
     const claude7 = "01a2ae61-37c6-7953-82d1-6cbd77bf7fea";
     const claude4 = "3f2b8c1a-9d4e-4f6a-8b2c-1e5d7a9c0b3f";

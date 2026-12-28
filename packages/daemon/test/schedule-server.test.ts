@@ -12,7 +12,8 @@ import type { ScheduledRun, ScheduledTaskInput, ServerMessage } from "@claude-ui
 import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@claude-ui/protocol";
 import { createDaemon } from "../src/server.ts";
 import { createSettings } from "../src/settings.ts";
-import { calls, fakeQuery, inputs } from "./fake-query.ts";
+import { calls, fakeQuery, inputs, permissionQuery, permissionResults } from "./fake-query.ts";
+import { FINISH_DELAY_MS } from "../src/push.ts";
 
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
 const servers: { close(): unknown }[] = [];
@@ -116,7 +117,7 @@ describe("scheduled tasks in the daemon", { timeout: 30_000 }, () => {
     expect(new Set([h.dir, ...runs.map((r) => r.cwd)]).size).toBe(3);
     expect((await h.client.request({ type: "schedule.delete", taskId: t.id })).type).toBe("reply");
     expect((await h.sessions()).map((s) => s.id)).toEqual(expect.arrayContaining(runs.map((r) => r.sessionId)));
-    expect((await h.client.request({ type: "schedule.list" })).result).toEqual({ tasks: [], features: [] });
+    expect((await h.client.request({ type: "schedule.list" })).result).toEqual({ tasks: [], features: ["checkCommand", "permissionTimeout"] });
   });
 
   it("records a run that cannot start as failed and leaves no session or worktree", async () => {
@@ -179,4 +180,78 @@ describe("scheduled tasks in the daemon", { timeout: 30_000 }, () => {
     const r = await h.client.request({ type: "schedule.create", task: h.task() });
     expect(r).toMatchObject({ code: "side_unsupported", message: expect.stringContaining("Ubuntu") });
   });
+
+  /** Records the pushes; `clock.now` moves with the real time, as the requests are stamped with it. */
+  async function watched(extra: Partial<Parameters<typeof createDaemon>[0]> = {}) {
+    const pushes: { sessionId: string; body: string }[] = [];
+    let offset = 0;
+    const h = await harness({ push: { send: async (p: { sessionId: string; body: string }) => void pushes.push(p) } as never, scheduler: { everyMs: 50, now: () => Date.now() + offset }, ...extra });
+    return { ...h, pushes, later: (ms: number) => (offset += ms) };
+  }
+  const settle = () => new Promise((r) => setTimeout(r, FINISH_DELAY_MS + 500));
+  /** A turn that ends with `text`. */
+  const textQuery = (text: string) =>
+    ((a: Parameters<typeof fakeQuery>[0]) => {
+      const stream = (async function* () {
+        for await (const _ of a.prompt) {
+          const base = { uuid: randomUUID(), session_id: a.options!.sessionId };
+          yield { type: "system", subtype: "init", ...base };
+          yield { type: "assistant", ...base, parent_tool_use_id: null, message: { id: "m1", role: "assistant", content: [{ type: "text", text }], usage: { input_tokens: 1, output_tokens: 1 } } };
+          yield { type: "result", subtype: "success", ...base, is_error: false, duration_ms: 1, total_cost_usd: 0, result: "", usage: { input_tokens: 0, output_tokens: 0 }, permission_denials: [] };
+        }
+      })();
+      const controls = Object.entries(fakeQuery(a)).filter(([k]) => !["next", "return", "throw"].includes(k));
+      return Object.assign(stream, Object.fromEntries(controls));
+    }) as never;
+
+  it("denies an unanswered permission request after the timeout without ending the turn", async () => {
+    const h = await watched({ query: permissionQuery as never });
+    const t = await h.create({ permissionTimeoutMinutes: 1, mode: "default" });
+    const before = permissionResults.length;
+    await h.client.request({ type: "schedule.run", taskId: t.id });
+    await vi.waitFor(() => expect(h.pushes.map((p) => p.body).join()).toContain("Needs input"), { timeout: 5000 });
+    h.later(61_000);
+    const [run] = await h.ended(t.id);
+    expect(run).toMatchObject({ outcome: "finished", reason: { code: "permission_timeout" }, requestTimedOut: { minutes: 1 } });
+    expect(permissionResults[before]).toMatchObject({ behavior: "deny", message: expect.stringContaining("within 1 minutes") });
+    expect(permissionResults[before]).not.toHaveProperty("interrupt", true);
+  });
+
+  it.each([
+    ["exit 1", "nothing_to_do", "nothing_to_do"],
+    ["no_such_command_xyz", "failed", "check_failed"],
+  ])("starts no session when the check command is `%s`", async (checkCommand, outcome, code) => {
+    const h = await watched();
+    const t = await h.create({ checkCommand });
+    await h.client.request({ type: "schedule.run", taskId: t.id });
+    const [run] = await h.ended(t.id);
+    expect(run).toMatchObject({ outcome, reason: { code } });
+    expect(await h.sessions()).toEqual([]);
+    expect(h.pushes).toHaveLength(outcome === "failed" ? 1 : 0);
+  });
+
+  it("sends no finished notification for a run with nothing to report and archives its session", async () => {
+    const tagged: string[] = [];
+    // The fake CLI writes no transcript: the archive call is what counts.
+    const history = { listSessions: async () => [], getSessionInfo: async () => undefined, tagSession: async (id: string, tag: string | null) => void (tag && tagged.push(id)) };
+    const h = await watched({ query: textQuery("All fine.\nNOTHING_TO_REPORT"), history: history as never });
+    const t = await h.create({ checkCommand: "test -d ." });
+    await h.client.request({ type: "schedule.run", taskId: t.id });
+    const [run] = await h.ended(t.id);
+    expect(run).toMatchObject({ outcome: "nothing_to_report" });
+    await vi.waitFor(() => expect(tagged).toEqual([run!.sessionId]), { timeout: 8000 });
+    await settle();
+    expect(h.pushes).toEqual([]);
+  });
+
+  it("notifies for a run with findings and leaves its session", async () => {
+    const h = await watched({ query: textQuery("Two tests fail.") });
+    const t = await h.create();
+    await h.client.request({ type: "schedule.run", taskId: t.id });
+    const [run] = await h.ended(t.id);
+    await settle();
+    expect(h.pushes.map((p) => p.body)).toEqual(["Two tests fail."]);
+    expect((await h.sessions()).find((s) => s.id === run!.sessionId)!.archived).toBeFalsy();
+  });
 });
+
