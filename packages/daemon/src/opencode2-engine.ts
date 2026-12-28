@@ -1559,11 +1559,12 @@ class OpenCode2Session implements EngineSession {
         return this.tracked(req.sessionID, send(r.decision === "allow" ? "once" : "always"));
       }
       case "deny":
+      case "expire":
       case "interrupt": {
         const card = req.callId && req.mapper.deny(req.callId);
         if (card) this.session.emit({ ...card, ...(req.parentId && { parentId: req.parentId }) });
         if (req.callId) this.inlineRuns.get(req.sessionID)?.deny(req.callId);
-        return this.rejected(req.sessionID, send("reject", r.kind === "deny" ? r.message : undefined));
+        return this.rejected(req.sessionID, send("reject", r.kind === "deny" || r.kind === "expire" ? r.message : undefined));
       }
       case "cancel":
         if (r.message !== ANSWERED) void this.rejected(req.sessionID, send("reject"));
@@ -1886,6 +1887,8 @@ class OpenCode2Session implements EngineSession {
       return call((c) => c.session.form.reply({ sessionID: req.sessionID, formID: id, answer: a.answer }, where));
     }
     // A detached coordinator question (`detach`): typed fields cannot carry the text, so the form is cancelled; OpenCode's turn ends and the user's answer arrives as a new prompt.
+    // With a message the model reads it and the turn goes on; without one the turn ends.
+    if (r.kind === "expire") return call((c) => c.session.form.cancel({ sessionID: req.sessionID, formID: id, message: r.message }, where));
     if (r.kind !== "cancel" || r.message !== ANSWERED) call((c) => c.session.form.cancel({ sessionID: req.sessionID, formID: id }, where));
   }
 

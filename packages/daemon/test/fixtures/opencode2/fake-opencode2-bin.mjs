@@ -9,7 +9,7 @@
 // fake `diff` lists ([{file, additions, deletions}]; FAKE_OPENCODE2_USER_DIFF, a JSON list, is the `diff` of every user message) of the user messages from `from` up to `to` (excluded; default the next user message).
 // POST …/compact: a compaction turn (`summary` stored; a session without messages fails "Nothing to compact yet"). POST …/shell {id, command}: answers when the
 // command ends (FAKE_OPENCODE2_SHELL_START_MS delays `session.shell.started`); output `out:<command>`, `exit <n>` in the command = that exit code, `sleep` in it runs until DELETE /api/shell/:sh (killed). GET /api/shell/:sh/output.
-// Forms: GET …/form, GET /api/form, POST …/form/:fid/reply {answer}, DELETE …/form/:fid (cancel: the turn ends interrupted, as 2.3.0).
+// Forms: GET …/form, GET /api/form, POST …/form/:fid/reply {answer}, DELETE …/form/:fid (cancel: the turn ends interrupted, as 2.3.0; with `?message=` it goes on).
 // Agents and commands (as 2.3.0): GET /api/agent (FAKE_OPENCODE2_COLD_AGENTS: the first n reads list none, a folder not loaded yet), GET /api/model (FAKE_OPENCODE2_COLD_MODELS: same for the model list, GH-1309), GET /api/command, GET /api/config
 // (the config documents: `data.config`), POST …/agent {agent} (`session.agent.selected`; an unknown agent is taken too), POST …/command {name, text}: the
 // command's template is stored as the user prompt and runs a turn (a command `fail` answers 500 CommandExecutionError, `noturn` runs none, an unknown one 404
@@ -295,7 +295,9 @@ async function runTurn(sid, userId, steps) {
       vars.$ANSWER = r.answer;
       if (r.cancel) {
         emit("form.cancelled", { id: vars.$FORM, sessionID: sid }, dir);
-        emit("session.tool.failed", { sessionID: sid, assistantMessageID: vars.$A1, id: vars.$CALL, error: { type: "aborted", message: "The user dismissed this question" } }, dir);
+        emit("session.tool.failed", { sessionID: sid, assistantMessageID: vars.$A1, id: vars.$CALL, error: { type: "aborted", message: r.message ?? "The user dismissed this question" } }, dir);
+        // A cancel with a message: the model reads it and the turn goes on (2.3.0).
+        if (r.message) continue;
         emit("session.execution.interrupted", { sessionID: sid, reason: "shutdown" });
         break;
       }
@@ -720,7 +722,7 @@ const server = createServer((req, res) => {
       if (fm) {
         const f = forms.get(fm[1]);
         if (!f) return json(res, 404, { message: `Form not found: ${fm[1]}` });
-        f.turn.form(fm[2] ? { answer: body.answer } : { cancel: true });
+        f.turn.form(fm[2] ? { answer: body.answer } : { cancel: true, message: url.searchParams.get("message") ?? undefined });
         return (res.writeHead(204), res.end());
       }
       const mm = /^message\/([^/]+)$/.exec(sub ?? "");

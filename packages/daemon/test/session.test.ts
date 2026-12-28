@@ -578,6 +578,20 @@ describe("Session", () => {
     }
   });
 
+  it("an expired question is denied with the message and the turn goes on (scheduled run)", async () => {
+    const s = new Session("/tmp", { query: questionQuery as never });
+    const events: Event[] = [];
+    s.subscribe(0, (e) => events.push(e));
+    s.prompt("ask");
+    await until(events, (e) => e.part.type === "question");
+    const [open] = s.openRequests();
+    const before = permissionResults.length;
+    expect(s.expire(open!.requestId, "no user")).toBe(true);
+    await until(events, () => permissionResults.length > before);
+    expect(permissionResults.at(-1)).toEqual({ behavior: "deny", message: "no user" });
+    expect(s.expire(open!.requestId, "no user")).toBe(false);
+  });
+
   it("session-scoped grants are re-applied when the query resumes; saved rules are not", async () => {
     const s = new Session("/tmp", { query: permissionQuery as never, uploadDir: () => "/tmp/up" });
     const events: Event[] = [];

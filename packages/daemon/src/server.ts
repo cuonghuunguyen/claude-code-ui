@@ -36,7 +36,7 @@ import { createJira, jiraOrigin } from "./jira.ts";
 import { createSecrets, type Secrets } from "./secrets.ts";
 import { createWorktree, gitDirsOf, gitEscapes, gitStatus, gitTopOf, limiter, listRepos, listWorktrees, originKeyOf, removeWorktree, WorktreeError, markRepoStale, markWorktreeStale, type CreateWorktreeOptions } from "./git.ts";
 import { createWarmCommitMessage, warmWanted } from "./commit-message.ts";
-import { createNotifier, type Push } from "./push.ts";
+import { createNotifier, describe as describeRequest, type Push } from "./push.ts";
 import { createSettings, type AppSettings } from "./settings.ts";
 import { createCatalogues, EngineError, type CatalogueContext, type CatalogueList, type EngineCatalogue, type EngineRequest, type ListCtx } from "./engine-catalogue.ts";
 import type { HolderClient } from "./cli-holder-client.ts";
@@ -449,6 +449,7 @@ export function createDaemon(opts: {
       if (turnMarks.busy(id, busy)) broadcast({ type: "sessions.changed" });
       void scheduler.busyChanged(id, busy);
     },
+    quietEnd: (id: string) => scheduler.quietEnd(id),
     allowBypass: opts.allowBypass,
     onFileEdit: (path: string, original: string) => localHistory.before(path, "agent", original),
     // `live` of the session list changed (CLI started or dropped).
@@ -1164,6 +1165,8 @@ export function createDaemon(opts: {
       if (item.discussion) return sendAnnounce(s, item);
       const err = item.bash ? await runBash(s, item.text) : await sendPrompt(s, item.text, item.images);
       if (!err && !item.bash) autoContinue.cancel(id);
+      // As a prompt sent at once: the session the user goes on with is not archived.
+      if (!err) compactArchive.cancel(id);
       return err;
     },
     show: (id, items, held) =>
@@ -1946,7 +1949,22 @@ export function createDaemon(opts: {
       createWorktree: (cwd, o) => createIn(cwd, o),
       deleteSession: (id) => deleteSessionById(id, true),
       link: (id, link) => settings.set(id, link),
+      allowBypass: opts.allowBypass,
     }),
+    requests: (id) => (sessions.get(id)?.openRequests() ?? []).map((p) => ({ id: p.requestId, at: p.at, what: describeRequest(p).slice(0, 200) })),
+    expire: (id, requestId, message) => !!sessions.get(id)?.expire(requestId, message),
+    limit: (id) => (autoContinue.isScheduled(id) ? "continues" : sessions.get(id)?.limitStop ? "stopped" : undefined),
+    archive: (id) => {
+      const s = sessions.get(id);
+      if (s) compactArchive.later(s);
+    },
+    notify: ({ taskId, title, body, sessionId }) => {
+      if (sessionId) notifier.instead(sessionId);
+      // `scheduled`: the page of the Scheduled tasks.
+      void opts.push
+        ?.send(sessionId ? { sessionId, title, body } : { sessionId: "scheduled", tag: `schedule-${taskId}`, title, body })
+        .catch((e) => console.error("scheduled run: push failed:", (e as Error).message));
+    },
     allowed: (p) => allowed(p),
     visible: (cwd) => !!allowed(cwd) || missingInRoots(cwd),
     sideOf: sideLabelOf,

@@ -1,4 +1,4 @@
-// Quick compact into a new session (docs/spec.md "Quick compact"): the source session is archived, at once when it has no
+// Archives a session once it is idle: a scheduled run without findings, and Quick compact into a new session (docs/spec.md "Quick compact"), whose source is archived, at once when it has no
 // background task, else when its last one ends. The pending archive is `archiveWhenIdle` in sessions.json.
 import type { createSessionSettings } from "./session-settings.ts";
 import type { ServerMessage } from "@claude-ui/protocol";
@@ -34,13 +34,25 @@ export function createCompactArchive(o: {
       await o.archive(s);
       return true;
     } catch (e) {
-      console.error(`quick compact: archiving the source session ${s.id} failed: ${(e as Error).message}`);
+      console.error(`archiving the session ${s.id} failed: ${(e as Error).message}`);
       return false;
     }
   };
   /** Flag already cleared by the caller: no retry loop after a failure. */
   const fire = (s: CompactSource) => void run(s).then((ok) => ok && o.broadcast({ type: "sessions.changed" }));
   const settled = (s: CompactSource) => s.info().state === "idle" && !s.working();
+  /** Archives a flagged, idle session once the idle lasted the grace period. */
+  const arm = (s: CompactSource) => {
+    if (!flagged(s.id) || timers.has(s.id)) return;
+    const t = setTimeout(() => {
+      timers.delete(s.id);
+      if (!flagged(s.id) || !settled(s)) return;
+      clear(s.id);
+      fire(s);
+    }, grace);
+    t.unref?.();
+    timers.set(s.id, t);
+  };
   return {
     /** After the hand-over: archives `s` now (`"archived"`), or arms the archive for its last background task (`"waiting"`); undefined when the archive failed. Never throws. */
     async settle(s: CompactSource): Promise<"archived" | "waiting" | undefined> {
@@ -55,15 +67,12 @@ export function createCompactArchive(o: {
     observe(s: CompactSource, e: Event) {
       if (e.part.type !== "session_state") return;
       if (e.part.state !== "idle" || e.part.working) return disarm(s.id);
-      if (!flagged(s.id) || timers.has(s.id)) return;
-      const t = setTimeout(() => {
-        timers.delete(s.id);
-        if (!flagged(s.id) || !settled(s)) return;
-        clear(s.id);
-        fire(s);
-      }, grace);
-      t.unref?.();
-      timers.set(s.id, t);
+      arm(s);
+    },
+    /** Archives an ended session after the grace period (a scheduled run without findings); a prompt or a manual archive cancels it. */
+    later(s: CompactSource) {
+      o.saveSettings(() => o.settings.set(s.id, { archiveWhenIdle: true }));
+      arm(s);
     },
     /** A session was tracked (daemon restart): a flagged one that is already idle without background work is archived. Otherwise `observe` does it later. */
     restored(s: CompactSource) {

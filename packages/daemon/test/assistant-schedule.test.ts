@@ -55,6 +55,11 @@ function setup(o: { mode?: string } = {}) {
     sessionState: () => undefined,
     hasSession: () => true,
     changed: () => {},
+    requests: () => [],
+    expire: () => false,
+    limit: () => undefined,
+    archive: () => {},
+    notify: () => {},
     allowBypass: true,
     everyMs: 0,
   });

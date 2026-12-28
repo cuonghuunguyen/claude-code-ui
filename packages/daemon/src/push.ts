@@ -87,6 +87,13 @@ export function createNotifier(opts: {
   }
 
   return {
+    /** Another notification replaces the finished one of this turn (a paused scheduled task): the pending one is dropped. */
+    instead(sessionId: string) {
+      const t = sessions.get(sessionId);
+      if (!t) return;
+      clearTimeout(t.timer);
+      t.lastSent = Date.now();
+    },
     observe({ sessionId: id, part }: Event) {
       let t = sessions.get(id);
       if (!t) sessions.set(id, (t = { state: "idle", lastSent: -Infinity, escalated: new Set(), detached: new Set() }));
@@ -131,7 +138,7 @@ const questionEnd = (p: Extract<PendingPart, { type: "question" }>) => (p.closed
 const short = (what: string) => what.replace(/(\S*[\\/])([^\\/\s]+[\\/][^\\/\s]+)$/, "…/$2");
 
 /** "Bash: npm test": the tool and its command, path or input; a question's text. */
-function describe(p: PendingPart) {
+export function describe(p: PendingPart) {
   if (p.type === "question") return p.questions.map((q) => q.question).join(" ");
   const { tool, input } = p;
   const i = (input ?? {}) as Record<string, unknown>;
