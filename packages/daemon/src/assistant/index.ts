@@ -18,14 +18,20 @@ export function createAssistant(deps: AssistantDeps) {
   const watch = createWatch(deps, access);
   // A /clear moves the conversation to a new session id while the live query keeps the old one: every tool acts for the heir.
   // Every tool runs as the Assistant's engine and provider (access.ts): resolved here, at each call, so a model switch applies at once.
-  const tools = assistantTools(deps, access, watch).map((t) => ({
-    ...t,
-    run: async (ctx: DaemonToolCtx, a: unknown) => {
-      const id = watch.current(ctx.sessionId);
-      await deps.resolveProvider(id);
-      return access.runAs(id, () => t.run({ ...ctx, sessionId: id }, a));
-    },
-  }));
+  // A card that asks about access needs the same context as the run.
+  const as = async <T,>(sessionId: string, fn: (id: string) => T): Promise<Awaited<T>> => {
+    const id = watch.current(sessionId);
+    await deps.resolveProvider(id);
+    return await access.runAs(id, () => fn(id));
+  };
+  const tools = assistantTools(deps, access, watch).map((t) => {
+    const details = t.details;
+    return {
+      ...t,
+      run: (ctx: DaemonToolCtx, a: unknown) => as(ctx.sessionId, (id) => t.run({ ...ctx, sessionId: id }, a)),
+      ...(details && { details: (ctx: Pick<DaemonToolCtx, "sessionId" | "cwd">, i: Record<string, unknown>) => as(ctx.sessionId, (id) => details({ ...ctx, sessionId: id }, i)) }),
+    };
+  });
   const mcp = createDaemonMcp({
     name: ASSISTANT_SERVER,
     session: deps.session,
