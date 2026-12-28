@@ -239,7 +239,8 @@
     enable: (n) => setSwitch(n, true),
     authenticate: (n) => authenticate(n),
   };
-  const checkConnection = (n: string) => (flow || (waiting = undefined), run.reconnect(n));
+  /** With a sign-in that returns to claude-ui only reads: a reconnect would replace the Engine's waiting sign-in. */
+  const checkConnection = (n: string) => (flow ? (void load(), void checkFlow()) : ((waiting = undefined), run.reconnect(n)));
 
   /** `manual`: the sign-in page does not return to claude-ui, the user pastes its address. */
   async function authenticate(name: string, manual = false) {

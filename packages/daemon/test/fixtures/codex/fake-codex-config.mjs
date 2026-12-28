@@ -97,6 +97,8 @@ export function createConfig({ env, send }) {
           setTimeout(done, ms);
           return true;
         }
+        // `login.error` is the outcome of a sign-in without a listener only.
+        error = undefined;
         // A callback listener as the real one: the redirect arrives at it; `code=bad` fails the sign-in.
         const listener = createServer((req, res) => {
           env.FAKE_CODEX_LOG && appendFileSync(env.FAKE_CODEX_LOG, `${JSON.stringify({ pid: process.pid, callback: req.url })}\n`);

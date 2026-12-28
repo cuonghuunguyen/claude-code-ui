@@ -169,7 +169,8 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
     endSignIn(p.name, error);
     tell("mcp");
   };
-  server.onGlobal("mcpServer/oauthLogin/completed", completed);
+  // The end of an older sign-in of the main process is not the end of the newer one in its own process.
+  server.onGlobal("mcpServer/oauthLogin/completed", (p) => void (flows.get(p.name as string)?.own || completed(p)));
   server.onEnd(() => {
     for (const name of [...signIns.keys()]) endSignIn(name, "Codex stopped.");
     reads.clear();
@@ -341,7 +342,10 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
       own = server.signIn([`mcp_oauth_callback_url=${redirectUri}`, `mcp_oauth_callback_port=${port}`]);
       // Before the request: the end can come at once.
       let flow: Flow | undefined;
-      own.onGlobal("mcpServer/oauthLogin/completed", completed);
+      own.onGlobal("mcpServer/oauthLogin/completed", (p) => {
+        const other = flows.get(name)?.own;
+        if (!other || other === own) completed(p);
+      });
       own.onEnd(() => flow?.settle({ success: false, error: "Codex stopped." }));
       const r = await own.request<Json>("mcpServer/oauth/login", { name, timeoutSecs: SIGN_IN_MS / 1000 });
       const url = r?.authorizationUrl;
@@ -350,6 +354,8 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
       holdSignIn(name, url);
       // Codex appends an ID of the server to the path.
       flow = newFlow(`http://127.0.0.1:${port}${new URL(hit.redirectUri).pathname}`, hit.state, own);
+      // Also the one of a request that ran beside this one: its process would have no owner.
+      dropFlow(name);
       flows.set(name, flow);
       return { authUrl: url, requiresUserAction: true };
     } catch {
@@ -380,6 +386,7 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
       const state = query.get("state");
       if (!at || at.protocol !== "http:" || !LOOPBACK.has(at.hostname) || !state)
         throw fail("config_unsupported", `Sign in on the computer that runs Codex${SAFE_NAME.test(name) ? `: codex mcp login ${name}` : ", with codex mcp login."}`);
+      dropFlow(name);
       flows.set(name, newFlow(at.origin + at.pathname, state));
     }
     holdSignIn(name, url);

@@ -251,6 +251,19 @@ it("a pasted address reaches only the listener Codex named; one of another sign-
   expect(d.log().filter((l: any) => l.callback).map((l: any) => l.callback)).toEqual(["/callback?code=good&state=s1"]);
 });
 
+it("the late end of an older sign-in leaves the newer one waiting", { tags: ["regression"] }, async () => {
+  const older = `https://auth.example.com/authorize?redirect_uri=${encodeURIComponent("http://127.0.0.1:1/callback")}&state=old`;
+  const d = await on({ ...WEB, login: { url: older, error: "timed out", ms: 1500 } });
+  const at = { cwd: d.project, engine: "codex", name: "web" };
+  const plain = await d.connect(OTHER_HOST);
+  await plain.request({ type: "mcp.authenticate", ...at, manual: true });
+  const secure = await d.connect(OTHER_HOST, "https");
+  const r = (await secure.request({ type: "mcp.authenticate", ...at })).result;
+  await new Promise((res) => setTimeout(res, 2000));
+  expect(await comeBack(d, "/mcp/callback/cb1?code=good&state=s1")).toContain("Signed in");
+  expect((await secure.request({ type: "mcp.authResult", id: r.callback })).result).toEqual({ state: "done" });
+});
+
 const SKILLS = [
   { name: "mine", path: "/work/proj/.agents/skills/mine/SKILL.md", scope: "repo", description: "Does mine." },
   { name: "mine", path: "/home/alice/.codex/skills/mine/SKILL.md", scope: "user" },

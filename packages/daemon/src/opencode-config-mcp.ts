@@ -15,6 +15,8 @@ const AUTH_WAIT_MS = 1500;
 const SIGN_IN_HOLD_MS = 5 * 60_000;
 /** The longest the sign-in with claude-ui's redirect address may take to start. */
 const REDIRECT_MS = 20_000;
+/** The longest the code exchange is waited for (OpenCode connects and lists the tools before it answers); under the 60 s a Hub waits for a Side. */
+const CALLBACK_MS = 45_000;
 export const NAME = /^[a-zA-Z0-9_-]+$/;
 
 type McpConfig = { type?: string; command?: string[]; url?: string; enabled?: boolean };
@@ -274,15 +276,21 @@ export function createOpenCodeMcpConfig(o: { server: OpenCodeServer; repair(cwd:
             await restore(key);
             throw fail("login_failed", /^[a-z_]{1,64}$/.test(error) ? `The sign-in failed: ${error}` : "The sign-in failed.");
           }
+          const exchange = call(cwd, mcpPath(msg.name, "/auth/callback"), "POST", { code });
+          let late = false;
           try {
-            const sent = await raced(call(cwd, mcpPath(msg.name, "/auth/callback"), "POST", { code })).finally(() => o.signingIn?.delete(key));
+            const sent = await raced(exchange, CALLBACK_MS);
+            late = sent === "late";
             if (sent === "late") throw fail("opencode_loading", "OpenCode is still loading this folder. Try again in a moment.");
             // HTTP 200 also for a code it does not accept: the status says it.
             const r = sent.value as { status?: string; error?: string } | null;
             if (r?.status === "needs_auth" || r?.status === "failed" || r?.status === "needs_client_registration") throw fail("login_failed", r.error ? `The sign-in failed: ${r.error}` : "The sign-in failed.");
             return {};
           } finally {
-            await restore(key);
+            const end = () => (o.signingIn?.delete(key), restore(key));
+            // A POST /mcp during the exchange starts another connection and loses the flow: only after it ended.
+            if (late) void exchange.then(end, end);
+            else await end();
           }
         }
         case "mcp.clearAuth": {

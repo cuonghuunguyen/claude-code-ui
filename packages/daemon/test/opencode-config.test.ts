@@ -278,6 +278,14 @@ describe("OpenCode MCP servers dialog", { timeout: TEST_MS }, () => {
     expect(d.file()).toBe(FILE);
   });
 
+  it("waits for a slow code exchange and restores the configuration after it", { tags: ["regression"] }, async () => {
+    const d = await boot({ file: FILE, remote: true, portUsable: true, mcpWaitMs: 100, env: { FAKE_OPENCODE_CALLBACK_MS: "600" } });
+    await d.mcp({ type: "mcp.authenticate", name: "oauthy" });
+    expect(await d.comeBack("code=abc&state=fake")).toContain("Signed in");
+    const order = d.log().filter((l) => l.type === "request" && l.method === "POST" && (l.path === "/mcp/oauthy/auth/callback" || (l.path === "/mcp" && l.body.name === "oauthy"))).map((l) => l.path);
+    expect(order).toEqual(["/mcp", "/mcp/oauthy/auth/callback", "/mcp"]);
+  });
+
   it("keeps the pasted address when OpenCode cannot listen on the port", async () => {
     const d = await boot({ file: FILE, remote: true, portUsable: false });
     const auth = await d.mcp({ type: "mcp.authenticate", name: "oauthy" });

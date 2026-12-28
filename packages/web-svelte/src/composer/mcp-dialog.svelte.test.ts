@@ -279,6 +279,10 @@ it("a sign-in that returns to claude-ui shows no paste field and ends with Conne
   expect(q("mcp-callback")).toBeNull();
   await d.poll();
   expect(d.calls.filter((c) => c.type === "mcp.authResult")).toEqual([{ type: "mcp.authResult", id: "f1" }]);
+  // A reconnect would replace the Engine's waiting sign-in.
+  await click(d.button("Check connection"));
+  expect(d.calls.filter((c) => c.type === "mcp.reconnect")).toEqual([]);
+  expect(q("mcp-auth-wait")).not.toBeNull();
   state = "done";
   d.setServers(SERVERS.map((s) => (s.name === "auth" ? { ...s, status: "connected" as const } : s)));
   await d.poll();
