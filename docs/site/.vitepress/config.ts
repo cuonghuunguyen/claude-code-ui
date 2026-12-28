@@ -59,7 +59,7 @@ const nav = (prefix: string, l: Labels): DefaultTheme.NavItem[] => [
 const SIDEBAR: [string, [string, string][]][] = [
   ["Getting started", [["Install & first run", "/guide/install"], ["A quick tour", "/guide/tour"], ["Video demo", "/demo"], ["FAQ", "/guide/faq"], ["How it compares", "/guide/compare"]]],
   ["Working in a session", [["The prompt box", "/features/prompt-box"], ["Permissions & modes", "/features/permissions"], ["Reading a session", "/features/timeline"], ["Usage & context", "/features/usage"], ["Ask an aside (/btw)", "/features/aside"], ["Discussion mode", "/features/discussion"], ["Background shells", "/features/background-shells"], ["Inline tasks", "/features/inline-tasks"], ["Fork subagents", "/features/fork-subagents"]]],
-  ["Many sessions", [["Projects & worktrees", "/features/projects"], ["Focus page", "/features/focus"], ["Notifications", "/features/notifications"], ["Orchestration (workers)", "/features/orchestration"], ["Assistant", "/features/assistant"]]],
+  ["Many sessions", [["Projects & worktrees", "/features/projects"], ["Focus page", "/features/focus"], ["Scheduled tasks", "/features/scheduled-tasks"], ["Notifications", "/features/notifications"], ["Orchestration (workers)", "/features/orchestration"], ["Assistant", "/features/assistant"]]],
   ["Workspace & layout", [["Sessions & tabs", "/features/sessions"], ["Panes & layout", "/features/panes"], ["Split view", "/features/split-view"], ["Context menus", "/features/context-menus"], ["Clean up", "/features/clean-up"], ["Command palette", "/features/palette"], ["Keep screen awake", "/features/keep-awake"]]],
   ["Code & git", [["Files", "/features/files"], ["Changes & diffs", "/features/changes"], ["Git operations", "/features/git"], ["Git graph", "/features/git-graph"], ["Terminal", "/features/terminal"]]],
   ["Setup & access", [["Phone & remote access", "/features/remote-access"], ["WSL, Docker & SSH", "/features/wsl-docker"], ["MCP, skills & plugins", "/features/config-dialogs"], ["Addons", "/features/addons"], ["Addon parts", "/features/addon-parts"], ["OpenCode engine", "/features/opencode"], ["Codex engine (experimental)", "/features/codex"], ["Inline visualizations", "/features/visualize"], ["Updates", "/features/updates"], ["Desktop app (experimental)", "/features/desktop"]]],
@@ -91,6 +91,7 @@ const VI: Labels = {
   "Many sessions": "Nhiều phiên",
   "Projects & worktrees": "Dự án và worktree",
   "Focus page": "Trang Focus",
+  "Scheduled tasks": "Tác vụ theo lịch",
   Notifications: "Thông báo",
   "Orchestration (workers)": "Điều phối (worker)",
   Assistant: "Assistant",
