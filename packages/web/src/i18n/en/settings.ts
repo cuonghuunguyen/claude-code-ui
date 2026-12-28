@@ -569,6 +569,7 @@ export default {
   "shortcut.notifications.focus": "Go to notifications",
   "shortcut.assistant.toggle": "Toggle Assistant",
   "shortcut.focus.open": "Open Focus",
+  "shortcut.scheduled.open": "Open Scheduled",
   "shortcut.awake.toggle": "Toggle keep screen awake",
   "shortcut.guide.start": "Show guide",
   "shortcut.mcp.open": "MCP servers",

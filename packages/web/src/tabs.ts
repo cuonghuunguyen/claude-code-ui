@@ -11,6 +11,12 @@ export const NEW_TAB = "new";
 /** Id of the Focus page's pinned tab (docs/spec.md "Focus"): never in the stored tab list, never closable. */
 export const FOCUS_TAB = "focus";
 
+/** Id of the Scheduled page (docs/spec.md "Scheduled page"): as Focus it is never in the stored tab list. */
+export const SCHEDULED_TAB = "scheduled";
+
+/** An app-level page, not a session. */
+export const isAppPage = (id: string | undefined) => id === FOCUS_TAB || id === SCHEDULED_TAB;
+
 export const openTab = (tabs: string[], id: string) => (tabs.includes(id) ? tabs : [...tabs, id]);
 
 /** Closes a tab only (the session's subscription is App's job); closing the active tab focuses its right neighbour, else its left one. */
@@ -168,7 +174,7 @@ export function avatarColors(cwds: Iterable<string>) {
 
 export const avatarColor = (cwd: string, known?: Map<string, AvatarColor>) => known?.get(cwd) ?? AVATAR_COLORS[hashSlot(cwd)]!;
 
-// The active tab lives in the URL hash, so a reload reopens it: a session id, "#new" for the new-session tab, "#focus" for the Focus page.
+// The active tab lives in the URL hash, so a reload reopens it: a session id, "#new" for the new-session tab, "#focus" for the Focus page, "#scheduled" for the Scheduled page.
 export const tabHash = (id: string) => `#${encodeURIComponent(id)}`;
 // A subagent view adds its run: `#<session id>/agent/<subagent part id>`.
 const SESSION_HASH = /^#([0-9a-f-]{36}|ses_[A-Za-z0-9]+)(?:\/agent\/([^/]+))?$/i;
@@ -183,6 +189,7 @@ const safeDecode = (s: string) => {
 export const tabFromHash = (hash: string) => {
   if (hash === tabHash(NEW_TAB)) return NEW_TAB;
   if (hash === tabHash(FOCUS_TAB)) return FOCUS_TAB;
+  if (hash === tabHash(SCHEDULED_TAB)) return SCHEDULED_TAB;
   const raw = safeDecode(hash.slice(1));
   return parseRef(raw) ? raw : SESSION_HASH.exec(hash)?.[1];
 };

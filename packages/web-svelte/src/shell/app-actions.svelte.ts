@@ -163,6 +163,10 @@ export function createActions(app: App): ActionsSlice {
       }
       if (act === "close-worker") return void runWorkers([sessionId], "close");
       if (act === "remove-worker") return void askRemoveWorker(sessionId);
+      if (act === "open-schedule") {
+        const id = app.conn.list.find((x) => x.id === sessionId)?.scheduledTaskId;
+        return void (id && app.scheduled.show(id));
+      }
       // The sidebar resolves the bulk actions to worker ids (onWorkers).
       if (act === "close-finished" || act === "remove-closed" || act === "cleanup-workers") return;
       // Shown at once like a rename; a failed archive restores the list.

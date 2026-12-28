@@ -5,6 +5,7 @@
   import { projectName } from "@web/tabs.ts";
   import EngineTag from "@/components/app/engine-tag.svelte";
   import AssistantOriginBadge from "@/components/app/assistant-origin-badge.svelte";
+  import ScheduledBadge from "@/components/app/scheduled-badge.svelte";
   import AssistantWatchedBadge from "@/components/app/assistant-watched-badge.svelte";
   import AssistantWatchedSessions from "@/components/app/assistant-watched-sessions.svelte";
   import SideBadge from "@/components/app/sides.svelte";
@@ -20,13 +21,15 @@
     syncing?: boolean;
     /** The session was started or driven by an Assistant session. */
     fromAssistant?: boolean;
+    /** A Scheduled task started the session: its chip, a link to the task with `onOpen`. */
+    scheduled?: { onOpen?: () => void };
     /** Assistant session: its Watched sessions popover. */
     watching?: ComponentProps<typeof AssistantWatchedSessions>;
     /** An Assistant watches the session: the Watched chip. */
     watchedBy?: { assistantTitle: string; onOpenAssistant: () => void; onUnwatch: () => Promise<unknown> };
   }
 
-  let { session, view, place, syncing = false, fromAssistant = false, watching, watchedBy }: Props = $props();
+  let { session, view, place, syncing = false, fromAssistant = false, scheduled, watching, watchedBy }: Props = $props();
   const state = $derived(shownState(view));
 </script>
 
@@ -39,6 +42,7 @@
   <SideBadge cwd={session.cwd} />
   <EngineTag engine={session.engine} />
   {#if fromAssistant}<AssistantOriginBadge variant="chip" />{/if}
+  {#if scheduled}<ScheduledBadge variant="chip" onOpen={scheduled.onOpen} />{/if}
   {#if watching}<AssistantWatchedSessions {...watching} />{/if}
   {#if watchedBy}<AssistantWatchedBadge variant="chip" {...watchedBy} />{/if}
   <span class="min-w-0 truncate text-muted-foreground" title={session.cwd}>

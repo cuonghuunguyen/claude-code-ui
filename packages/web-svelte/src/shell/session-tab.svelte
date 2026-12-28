@@ -80,6 +80,7 @@
   session={s}
   coordinator={app.ws.isCoordinator(id) || !!app.conn.list.find((x) => x.id === id)?.assistant}
   assistantOrigin={app.conn.list.find((x) => x.id === id)?.origin === "assistant"}
+  scheduled={item?.scheduledTaskId ? { onOpen: app.popup ? undefined : () => app.scheduled.show(item.scheduledTaskId!) } : undefined}
   watched={item?.assistant ? { waiting: watchedRequests(app.conn.list, app.alerts.waiting, id), list: app.conn.list, onOpenSession: (sid) => app.ws.open(sid), sessions: watchedSessions(app.conn.list, id, app.actions.rowStateOf), stateOf: app.actions.rowStateOf, onUnwatch: (ids) => app.actions.unwatch(id, ids) } : undefined}
   watchedBy={item?.watchedBy ? { assistantTitle: displayTitle(app.conn.list.find((x) => x.id === item.watchedBy)?.title ?? "") || t("assistant.name"), onOpenAssistant: () => app.ws.open(item.watchedBy!), onUnwatch: () => app.actions.unwatch(item.watchedBy!, [id]) } : undefined}
   place={worktreeName(s.cwd, app.conn.worktrees)}

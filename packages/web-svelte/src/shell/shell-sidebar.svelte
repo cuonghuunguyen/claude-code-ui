@@ -9,9 +9,10 @@
   import { confirmNames } from "@web/sidebar-menus.ts";
   import { quickOpenLabel } from "@web/quick-open-key.ts";
   import { nextPref } from "@web/theme.ts";
-  import { FOCUS_TAB } from "@web/tabs.ts";
+  import { FOCUS_TAB, SCHEDULED_TAB } from "@web/tabs.ts";
   import KeepAwakeButton from "@/composer/keep-awake-button.svelte";
   import FocusRow from "@/chrome/focus-page-focus-row.svelte";
+import ScheduledRow from "@/chrome/scheduled-row.svelte";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import SessionList from "@/chrome/sidebar.svelte";
   import WorkspaceButton from "@/chrome/workspace-button.svelte";
@@ -64,6 +65,7 @@
 {#if app.conn.status !== "unauthorized"}
   {#if app.workspaces.supported}<WorkspaceButton />{/if}
   <FocusRow count={app.alerts.waitingN} active={app.ws.activeId === FOCUS_TAB} onOpen={() => app.ws.open(FOCUS_TAB)} />
+  <ScheduledRow active={app.ws.activeId === SCHEDULED_TAB} onOpen={() => app.ws.open(SCHEDULED_TAB)} />
   <!-- The list renders its text at init: a language change remounts it (React `memo` + `key={locale}`). -->
   {#key loc.locale}
     {#if listShown}

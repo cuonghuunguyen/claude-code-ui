@@ -140,7 +140,7 @@ export interface SendSlice { // S1, app-send.svelte.ts
   /** The engines the new-session tab offers for its folder; empty until the first list. */
   readonly offeredEngines: Engine[];
   readonly draftEngine: Engine; readonly engineEntry: NonNullable<ListResult["engines"]>[number] | undefined; readonly draftModes: PermissionMode[];
-  readonly draft: StartOptions; changeDraft(d: StartOptions): void; modesFor(engine: Engine, model: string): PermissionMode[];
+  readonly draft: StartOptions; changeDraft(d: StartOptions): void; modesFor(engine: Engine, model: string, cwd?: string): PermissionMode[];
   readonly shownEngine: Engine | undefined; readonly shownCaps: EngineCapabilities; readonly shownCwd: string | undefined;
   readonly project: string | undefined; readonly projectSession: string | undefined;
   insert: string | undefined; dockInsert: Record<string, string>; rewindTo: string | undefined;
@@ -304,6 +304,9 @@ export interface BubbleSlice { // app-bubble.svelte.ts (GH-1308)
   followClear(from: string, to: string): void; readonly heir: { from: string; to: string } | undefined; readonly focusSeq: number;
 }
 
+export interface ScheduledSlice { // app-scheduled.svelte.ts
+  readonly rev: number; bump(): void; readonly asked: { id: string; n: number } | undefined; show(taskId: string): void;
+}
 export interface AlertsSlice { // S8, app-alerts.svelte.ts
   focusSel: string | undefined; readonly waiting: ReturnType<typeof import("@web/focus.ts").waitingRequests>; readonly waitingN: number; readonly everWaiting: boolean;
   readonly inApp: boolean; readonly cards: Card[]; readonly cardItems: CardItem[]; readonly cardsNow: number; cardFocus: number; dismissCard(sessionId: string): void;
@@ -376,5 +379,5 @@ export interface App {
   /** Set on a Popup window's page (GH-1243): its one target; the page never writes the main window's workspace keys. */
   popup: import("@web/popup-window.ts").PopupTarget | undefined;
   ui: UiSlice; conn: ConnSlice; workspaces: WorkspacesSlice; ws: WsSlice; send: SendSlice; tabs: TabsSlice; actions: ActionsSlice; panels: PanelsSlice; paneTab: PaneTabSlice; term: TermSlice;
-  docks: DocksSlice; popups: PopupsSlice; split: SplitSlice; asides: AsidesSlice; bubble: BubbleSlice; alerts: AlertsSlice; cmds: CmdsSlice; addons: AddonsSlice; guide: GuideSlice; cache: CacheSlice;
+  docks: DocksSlice; popups: PopupsSlice; split: SplitSlice; asides: AsidesSlice; bubble: BubbleSlice; alerts: AlertsSlice; scheduled: ScheduledSlice; cmds: CmdsSlice; addons: AddonsSlice; guide: GuideSlice; cache: CacheSlice;
 }

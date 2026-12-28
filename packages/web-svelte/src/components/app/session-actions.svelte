@@ -60,10 +60,15 @@
     {/if}
   </Item>
 {/if}
-{#if target.copyId || target.tab}<Separator class="-mx-1 my-1 h-px bg-border" />{/if}
+{#if target.copyId || target.tab || target.scheduled}<Separator class="-mx-1 my-1 h-px bg-border" />{/if}
 {#if target.copyId}
   <Item class={ITEM} onSelect={() => onAction("copy-id")} data-testid="action-copy-id">
     {t("sidebar.action.copySessionId")}
+  </Item>
+{/if}
+{#if target.scheduled}
+  <Item class={ITEM} onSelect={() => onAction("open-schedule")} data-testid="action-open-schedule">
+    {t("schedule.marker.open")}
   </Item>
 {/if}
 {#if target.tab}

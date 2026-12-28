@@ -402,6 +402,7 @@ export function createConn(app: App): ConnSlice {
       },
       // Not on the page's first connection: the offer comes from a reconnect or the next time the page shows.
       onSlept: () => app.alerts.noteSlept(),
+      onScheduleChanged: () => app.scheduled.bump(),
       onConfigChanged: (m) => {
         if (m.kind === "addons") return void (app.addons.addonsRev += 1);
         // The Claude login or account changed: the daemon dropped its model list.
@@ -421,6 +422,7 @@ export function createConn(app: App): ConnSlice {
         });
       },
       onOpen: (hello) => {
+        app.scheduled.bump();
         // Clean up tabs (GH-378): every session tab is "loading" until this connection's first list reply. Per-connection resets and the cache-independent
         // requests run now, before the daemon's burst after the hello is handled.
         const gen = follows.opened(hello);

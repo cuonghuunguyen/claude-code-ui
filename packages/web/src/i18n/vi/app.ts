@@ -229,6 +229,7 @@ export default {
   "app.cmd.tabGotoLast": "Đến tab cuối",
   "app.cmd.shortcutsOpen": "Phím tắt",
   "app.cmd.focusOpen": "Mở Focus",
+  "app.cmd.scheduledOpen": "Mở Lịch chạy",
   "app.cmd.focusNext": "Yêu cầu chờ kế tiếp",
   "app.cmd.notificationsFocus": "Đến thông báo",
   "app.cmd.settingsOpen": "Mở cài đặt",

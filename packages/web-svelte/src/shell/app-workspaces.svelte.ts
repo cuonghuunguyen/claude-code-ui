@@ -1,7 +1,7 @@
 // `app.workspaces` = which projects show; `app.ws` = the Workspace layout (tabs), one per workspace.
 import { isStandalone, ownerOf } from "@web/pane-ref.ts";
 import { hashTab } from "@web/app-shell.ts";
-import { FOCUS_TAB, NEW_TAB, runFromHash } from "@web/tabs.ts";
+import { isAppPage, NEW_TAB, runFromHash } from "@web/tabs.ts";
 import { loadSaved, savedLayouts, saveSaved, seed } from "@web/workspace-tabs.ts";
 import type { SettingsResult, Workspace } from "@claude-ui/protocol";
 import { ALL, joined, loadCached, loadCurrent, memberOf, projectsOf, saveCached, saveCurrent, workspaceFor } from "@web/workspaces.ts";
@@ -32,7 +32,7 @@ export function createWorkspaces(app: App): WorkspacesSlice {
   const storedAtLoad = app.popup ? undefined : loadSaved(held)!;
   const hashAtLoad = location.hash;
   const hash = app.popup ? undefined : hashTab();
-  let link = hash && hash !== FOCUS_TAB && hash !== NEW_TAB && !storedAtLoad!.tabs.includes(hash) ? hash : undefined;
+  let link = hash && !isAppPage(hash) && hash !== NEW_TAB && !storedAtLoad!.tabs.includes(hash) ? hash : undefined;
 
   /** The stored tabs of workspaces that are not shown change in a lazy chunk; a Popup window never writes them. */
   let edits = $state.raw(0);
@@ -184,7 +184,7 @@ export function createWorkspaces(app: App): WorkspacesSlice {
       return held;
     },
     reach(tab) {
-      if (app.popup || !current || tab === NEW_TAB || tab === FOCUS_TAB || isStandalone(tab) || app.ws.tabs.includes(tab)) return false;
+      if (app.popup || !current || tab === NEW_TAB || isAppPage(tab) || isStandalone(tab) || app.ws.tabs.includes(tab)) return false;
       const cwds = cwdsOf(tab);
       return !!cwds && reachFor(cwds, tab);
     },

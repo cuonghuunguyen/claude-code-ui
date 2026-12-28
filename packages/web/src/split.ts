@@ -1,5 +1,5 @@
 // Split view (docs/spec.md "Split view", GH-356): the session area shows a session and another session or a splittable pane (GH-398) side by side or stacked. `activeId` stays the single source of truth for "the current session": the active split always shows it.
-import { FOCUS_TAB, NEW_TAB, closeTab } from "./tabs.ts";
+import { isAppPage, NEW_TAB, closeTab } from "./tabs.ts";
 import { isPaneRef, isStandalone, kindOf, ownerOf, splittable } from "./pane-ref.ts";
 import { t } from "./i18n.ts";
 
@@ -14,7 +14,7 @@ export const SPLIT_MIN_H = 200;
 export const MIN_RATIO = 0.15;
 export const MAX_RATIO = 0.85;
 
-export const isSession = (id: unknown): id is string => typeof id === "string" && !!id && id !== NEW_TAB && id !== FOCUS_TAB && !isPaneRef(id);
+export const isSession = (id: unknown): id is string => typeof id === "string" && !!id && id !== NEW_TAB && !isAppPage(id) && !isPaneRef(id);
 /** Both splits can be drawn: a pane tab needs its session listed (a standalone file tab, GH-1112, has none), a session tab its view or a loading skeleton. */
 export const splitShowable = (ids: readonly string[], o: { listed: (session: string) => boolean; ready: (session: string) => boolean }): boolean =>
   ids.every((id) => (isPaneRef(id) ? isStandalone(id) || o.listed(ownerOf(id)) : o.listed(id) && o.ready(id)));

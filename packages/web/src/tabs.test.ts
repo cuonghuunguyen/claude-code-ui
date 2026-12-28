@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { beforeEach, describe, expect, it } from "vitest";
-import { FOCUS_TAB, NEW_TAB, keysFinal, avatarColor, avatarColors, closeMany, closeTab, stepNoWrap, groupTabs, loadCollapsed, loadPinned, savePinned, loadTabs, moveGroup, moveGroupTo, moveTab, moveTabIn, openTab, saveCollapsed, staleTabs, openFromHash, replaceTab, insertPaneTab, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
+import { FOCUS_TAB, SCHEDULED_TAB, NEW_TAB, keysFinal, avatarColor, avatarColors, closeMany, closeTab, stepNoWrap, groupTabs, loadCollapsed, loadPinned, savePinned, loadTabs, moveGroup, moveGroupTo, moveTab, moveTabIn, openTab, saveCollapsed, staleTabs, openFromHash, replaceTab, insertPaneTab, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
 
 describe("tabs", () => {
   it("restored tabs the daemon does not list are stale; the new-session tab always stays", () => {
@@ -72,6 +72,8 @@ describe("tabs", () => {
     expect(tabFromHash(tabHash(NEW_TAB))).toBe(NEW_TAB);
     expect(tabFromHash("#focus")).toBe(FOCUS_TAB);
     expect(tabFromHash(tabHash(FOCUS_TAB))).toBe(FOCUS_TAB);
+    expect(tabFromHash("#scheduled")).toBe(SCHEDULED_TAB);
+    expect(tabFromHash(tabHash(SCHEDULED_TAB))).toBe(SCHEDULED_TAB);
     expect(tabFromHash("")).toBeUndefined();
     expect(tabFromHash("#token=abc")).toBeUndefined();
   });

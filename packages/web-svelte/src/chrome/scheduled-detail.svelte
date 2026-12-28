@@ -1,0 +1,93 @@
+<script lang="ts">
+  // One Scheduled task: what it does, its actions and its history.
+  import type { ScheduledRun, ScheduledTaskRow } from "@claude-ui/protocol";
+  import Pause from "@lucide/svelte/icons/pause";
+  import Pencil from "@lucide/svelte/icons/pencil";
+  import Play from "@lucide/svelte/icons/play";
+  import Trash2 from "@lucide/svelte/icons/trash-2";
+  import { ENGINE_NAME } from "@web/engine-name.ts";
+  import { scheduleText, timeText, type TaskStateName } from "@web/schedule-form.ts";
+  import { projectName } from "@web/tabs.ts";
+  import { EFFORT_LABEL, MODE_KEYS } from "@web/toolbar-options.ts";
+  import { Button } from "@/components/ui/button";
+  import { t } from "@/lib/runes/i18n.svelte";
+  import ScheduledHistory from "./scheduled-history.svelte";
+  import ScheduledStateBadge from "./scheduled-state-badge.svelte";
+
+  type Props = {
+    row: ScheduledTaskRow;
+    state: TaskStateName;
+    now: number;
+    runs: ScheduledRun[] | undefined;
+    pending: boolean;
+    error: string | undefined;
+    heading?: HTMLElement | null;
+    onRun: () => void;
+    onToggle: () => void;
+    onEdit: () => void;
+    onDelete: () => void;
+    onOpenSession: (id: string) => void;
+  };
+  let { row, state, now, runs, pending, error, heading = $bindable(null), onRun, onToggle, onEdit, onDelete, onOpenSession }: Props = $props();
+
+  const SIZE = "max-md:h-11 pointer-coarse:h-11";
+  const manual = $derived(row.schedule.kind === "manual");
+  // Pause and Resume mean nothing for a finished or a manual task; a paused manual task can be resumed.
+  const toggle = $derived(state === "done" || (manual && row.enabled) ? undefined : row.enabled ? "pause" : "resume");
+  const next = $derived(row.nextRuns.slice(0, 3).map((ms) => timeText(ms, row.timeZone, now)));
+  const runWith = $derived.by(() => {
+    const unset = t("schedule.form.default");
+    if (!row.engine && !row.model && !row.effort && !row.mode) return unset;
+    return [row.engine ? ENGINE_NAME[row.engine] : unset, row.model ?? unset, row.effort ? t(EFFORT_LABEL[row.effort]) : unset, row.mode ? t(MODE_KEYS[row.mode].label) : unset].join(" · ");
+  });
+</script>
+
+{#snippet term(label: string)}<dt class="pt-2 font-medium text-muted-foreground text-xs first:pt-0">{label}</dt>{/snippet}
+
+<div class="flex flex-col gap-3" data-testid="scheduled-task">
+  <div class="flex flex-wrap items-center gap-2">
+    <h2 bind:this={heading} tabindex="-1" class="min-w-0 flex-1 font-medium [overflow-wrap:anywhere] outline-none">{row.name}</h2>
+    <ScheduledStateBadge {state} />
+  </div>
+  <div class="flex flex-wrap gap-2">
+    <Button type="button" variant="outline" class={SIZE} disabled={pending || !!row.active} title={row.active ? t("schedule.runActive") : undefined} onclick={onRun} data-testid="scheduled-run"><Play />{t("schedule.run")}</Button>
+    {#if toggle}
+      <Button type="button" variant="outline" class={SIZE} disabled={pending} onclick={onToggle} data-testid="scheduled-toggle">
+        {#if toggle === "pause"}<Pause />{:else}<Play />{/if}
+        {t(`schedule.${toggle}`)}
+      </Button>
+    {/if}
+    <Button type="button" variant="outline" class={SIZE} disabled={pending} onclick={onEdit} data-testid="scheduled-edit"><Pencil />{t("schedule.edit")}</Button>
+    <Button type="button" variant="destructive" class="ml-auto {SIZE}" disabled={pending} onclick={onDelete} data-testid="scheduled-delete"><Trash2 />{t("schedule.delete")}</Button>
+  </div>
+  {#if row.active}<p class="text-muted-foreground text-xs">{t("schedule.runActive")}</p>{/if}
+  {#if error}<p role="alert" class="text-destructive text-sm [overflow-wrap:anywhere]" data-testid="scheduled-action-error">{error}</p>{/if}
+  <dl class="flex flex-col text-sm">
+    {@render term(t("schedule.detail.project"))}
+    <dd class="[overflow-wrap:anywhere]" title={row.cwd}>{projectName(row.cwd)}</dd>
+    {@render term(t("schedule.detail.schedule"))}
+    <dd class="[overflow-wrap:anywhere]">{scheduleText(row.schedule)}</dd>
+    {@render term(t("schedule.detail.next"))}
+    <dd data-testid="scheduled-next">
+      {#if next.length}{next.join(", ")}{:else}{t(manual ? "schedule.detail.noNext" : row.enabled ? "schedule.detail.nextNone" : "schedule.detail.nextPaused")}{/if}
+    </dd>
+    {@render term(t("schedule.detail.target"))}
+    <dd>{t(`schedule.target.${row.target.kind}`)}</dd>
+    {@render term(t("schedule.detail.runWith"))}
+    <dd class="[overflow-wrap:anywhere]">{runWith}</dd>
+    {#if row.checkCommand}
+      {@render term(t("schedule.form.check"))}
+      <dd class="font-mono text-xs [overflow-wrap:anywhere]">{row.checkCommand}</dd>
+    {/if}
+    {#if row.permissionTimeoutMinutes !== undefined}
+      {@render term(t("schedule.form.timeout"))}
+      <dd>{row.permissionTimeoutMinutes}</dd>
+    {/if}
+    {@render term(t("schedule.detail.prompt"))}
+    <dd class="max-h-60 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{row.prompt}</dd>
+  </dl>
+  <section aria-labelledby="scheduled-history-title">
+    <h3 id="scheduled-history-title" class="mb-1.5 font-medium text-muted-foreground text-xs">{t("schedule.history.title")}</h3>
+    {#if runs}<ScheduledHistory {runs} timeZone={row.timeZone} {now} {onOpenSession} />{/if}
+  </section>
+</div>
