@@ -58,6 +58,7 @@ export function createOpenCode2Catalogue(ctx: CatalogueContext, o: OpenCode2Cata
     autoLog: sharedDecisionLog(() => appSettings.get().opencode),
     autoLogSettings: () => appSettings.get().opencode,
   });
+  engine.onModels = () => ctx.broadcast({ type: "opencode.providersChanged" });
   /** A config change saved while a session runs: the reload waits for idle (folder-reload.ts). Nothing to reload while the server is down. */
   const reloads = createFolderReloads({ all: true, reload: async (_cwd, folders) => !server.running() || engine.reloadLocations(folders), changed: (kind, cwd) => ctx.broadcast({ type: "config.changed", kind, cwd }) });
   const config: EngineConfig = {

@@ -125,6 +125,10 @@ const AGENT_POLL_MS = 250;
 const MODEL_POLLS = 20;
 /** How long a model list that stayed empty after MODEL_POLLS is remembered (a provider change drops it sooner). */
 const EMPTY_MODELS_MS = 30_000;
+/** How long a model list is kept: without an open session no event says that OpenCode's config changed. */
+const MODELS_MS = 60_000;
+/** How long after a folder's first model list it is read once more. */
+const MODELS_SETTLE_MS = 1000;
 const SETTLE_MS = 500;
 /** The longest wait for a folder to list again after a location reload. */
 const RELOAD_SETTLE_MS = 5_000;
@@ -2169,6 +2173,10 @@ class OpenCode2EngineImpl implements Engine {
   private readonly sessions = new Map<string, OpenCode2Session>();
   private unsubscribe: (() => void) | undefined;
   private readonly modelLists = new Map<string, Promise<Models>>();
+  /** The content of each folder's last model list ("": asked, not answered yet), to tell a changed one. */
+  private readonly modelsSeen = new Map<string, string>();
+  /** Set by the catalogue: a folder's model list differs from the one read before. */
+  onModels?: () => void;
   /** Set by the catalogue: makes the session a /clear hands over to. */
   createHeir?: CreateHeir;
 
@@ -2236,6 +2244,8 @@ class OpenCode2EngineImpl implements Engine {
         event: (dir, payload) => {
           // OpenCode loaded or changed a folder's agents or commands (its first load included): read them again.
           if (payload.type === "agent.updated" || payload.type === "command.updated") return this.listsChanged(dir);
+          // A provider or model of the config changed (OpenCode says it several times per change, for each loaded folder).
+          if (payload.type === "model.updated") return this.modelsChanged();
           // A shell's end names no session: the session whose call started it shows it.
           if (payload.type === "shell.exited") return this.sessions.forEach((o) => o.shellExited(payload.properties));
           // A form names its session inside the form.
@@ -2262,13 +2272,13 @@ class OpenCode2EngineImpl implements Engine {
           else if (payload.type === "permission.replied" || payload.type === "form.replied" || payload.type === "form.cancelled")
             for (const o of this.sessions.values()) o.event(payload.type, payload.properties);
         },
-        resync: () => (this.modelLists.clear(), this.listsChanged(undefined), this.sessions.forEach((o) => (o.forgetOwnReverts(), void o.resync()))),
+        resync: () => (this.modelsChanged(), this.listsChanged(undefined), this.sessions.forEach((o) => (o.forgetOwnReverts(), void o.resync()))),
       },
       2,
     );
     // OpenCode lists a folder's built-in agents and commands before its own ones, then says `agent.updated`: an event sent before this stream opened is lost, so the
     // lists read before (a session create or the chooser) are read again once it is open.
-    if (first) void this.server.streamReady().then(() => this.listsChanged(undefined));
+    if (first) void this.server.streamReady().then(() => (this.modelsChanged(), this.listsChanged(undefined)));
   }
   /**
    * The session that shows a global form of `dir`: the only one running there, else the only one running there with a call of the form's MCP server
@@ -2315,6 +2325,18 @@ class OpenCode2EngineImpl implements Engine {
   adoptInline = (id: string, owner: OpenCode2Session) => void this.inlineOwners.set(id, owner);
   releaseInline = (id: string) => void this.inlineOwners.delete(id);
 
+  private modelsTimer: NodeJS.Timeout | undefined;
+  private tellTimer: NodeJS.Timeout | undefined;
+  /** The model lists are read again: at once by the next caller, else in a moment, so the clients learn of a changed list (`onModels`). */
+  private modelsChanged() {
+    this.modelLists.clear();
+    clearTimeout(this.modelsTimer);
+    this.modelsTimer = setTimeout(() => {
+      this.modelLists.clear();
+      if (this.server.running()) for (const key of this.modelsSeen.keys()) void this.models(key || undefined).catch(() => undefined);
+    }, AGENT_POLL_MS);
+    this.modelsTimer.unref();
+  }
   /** The agent lists and commands of `dir` (none: of every folder) are read again; its open sessions show the new ones. */
   private listsChanged(dir: string | undefined) {
     // OpenCode names the folder by its real path: a folder opened through a link matches none, then every folder is read again.
@@ -2350,7 +2372,7 @@ class OpenCode2EngineImpl implements Engine {
     } catch {
       return false;
     }
-    this.modelLists.clear();
+    this.modelsChanged();
     this.listsChanged(undefined);
     return true;
   }
@@ -2490,9 +2512,30 @@ class OpenCode2EngineImpl implements Engine {
         }
       })();
       this.modelLists.set(key, (hit = read));
+      // Known from the start: a change while the read runs reads the folder again.
+      if (!this.modelsSeen.has(key)) this.modelsSeen.set(key, "");
       const forget = () => this.modelLists.get(key) === read && this.modelLists.delete(key);
       // A failure is read again next time. A list that stayed empty after the polls is kept for EMPTY_MODELS_MS (every call would wait the polls again), then read again.
-      read.then((m) => m.list.length || void setTimeout(forget, EMPTY_MODELS_MS).unref(), forget);
+      read.then((m) => {
+        setTimeout(forget, m.list.length ? MODELS_MS : EMPTY_MODELS_MS).unref();
+        // Sorted: OpenCode's order can differ between two reads of the same models. Without the Default row: it can follow the last used model (2.6.4).
+        const now = JSON.stringify(modelsFrom({ list: m.list, def: undefined }).slice(1).map((x) => JSON.stringify(x)).sort());
+        const before = this.modelsSeen.get(key);
+        // An older read never replaces what is known, but its caller got its list: a difference is told.
+        if (!before || this.modelLists.get(key) === read) this.modelsSeen.set(key, now);
+        // A folder OpenCode is still loading lists its built-in models before the config's own ones (2.6.4): its first list is read once more.
+        if (!before && m.list.length)
+          setTimeout(() => {
+            if (!this.server.running() || !this.modelsSeen.has(key)) return;
+            forget();
+            void this.models(cwd).catch(() => undefined);
+          }, MODELS_SETTLE_MS).unref();
+        if (!before || before === now) return;
+        // One change differs in every folder read: the clients are told once.
+        clearTimeout(this.tellTimer);
+        this.tellTimer = setTimeout(() => this.onModels?.(), AGENT_POLL_MS);
+        this.tellTimer.unref();
+      }, forget);
     }
     return hit;
   }
@@ -2510,7 +2553,7 @@ class OpenCode2EngineImpl implements Engine {
     const { list, def } = await this.models(cwd).catch(() => ({ list: [] as ModelRow[], def: undefined }));
     return levelsOf([...list, ...(def ? [def] : [])].find((m) => `${m.providerID}/${m.id}` === model));
   }
-  dropLimits = () => this.modelLists.clear();
+  dropLimits = () => (this.modelLists.clear(), this.modelsSeen.clear());
 }
 
 export type OpenCode2Engine = OpenCode2EngineImpl;
