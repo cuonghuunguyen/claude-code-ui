@@ -162,7 +162,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     if (ends.includes("kept")) ctx.broadcast({ type: "sessions.changed" });
   }
 
-  const stored = (id: string) =>
+  const readThread = (id: string) =>
     server.request<{ thread: Thread }>("thread/read", { threadId: id }).catch(async (err) => {
       if (!GONE.test((err as Error).message)) throw failure(err);
       await lost(id);
@@ -178,7 +178,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
       // It starts no Codex.
       if (isOff() || !server.running()) return;
       asked.add(id);
-      await stored(id).catch(() => asked.delete(id));
+      await readThread(id).catch(() => asked.delete(id));
     }
   }
 
@@ -268,7 +268,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
   async function read(id: string): Promise<(Thread & { cwd: string }) | undefined> {
     if (isOff()) throw new EngineError("engine_off", CODEX_OFF);
     if (!wanted(ctx.settings.entries().map(([k]) => k))) return undefined;
-    const r = await stored(id);
+    const r = await readThread(id);
     const cwd = r && !isInlineThread(id) && !r.thread.parentThreadId && !r.thread.attachedToThreadId ? ctx.allowed(r.thread.cwd) : undefined;
     if (!cwd) return undefined;
     accounts.learn(id, r!.thread.modelProvider);
@@ -406,6 +406,16 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     locate: async (id, live) => {
       const cwd = live?.cwd ?? ctx.allowed(meta.get(id)?.cwd ?? (await read(id))?.cwd);
       return cwd ? { cwd, transcript: false } : undefined;
+    },
+    stored: async (id) => {
+      if (isOff()) throw new EngineError("engine_off", CODEX_OFF);
+      // No prompt yet: Codex keeps nothing of it.
+      if (fresh.has(id)) return undefined;
+      const cwd = (await readThread(id))?.thread.cwd;
+      if (!cwd) return undefined;
+      // `thread/read` does not say it.
+      const archived = (await pages(server, "thread/list", { cwd: [cwd], archived: true, sourceKinds: SOURCES, modelProviders: [], limit: PAGE }, MAX_PAGES)) as Thread[];
+      return { cwd, archived: archived.some((t) => t.id === id) };
     },
     title: async (s) => meta.get(s.id)?.title ?? NEW,
     rename: async (id, cwd, title) => {

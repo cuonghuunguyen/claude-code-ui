@@ -1075,7 +1075,11 @@ describe("OpenCode 2 sessions: rename, archive, delete and Aside", { timeout: TE
     expect(d.requests("PATCH", "/api/session/ses_own").map((r) => r.body).filter((b) => b.title)).toEqual([{ title: "New name" }]);
     await d.ok({ type: "session.archive", sessionId: "ses_own", archived: true });
     expect((await d.ok({ type: "session.list" })).sessions.find((x: any) => x.id === "ses_own")).toMatchObject({ title: "New name", archived: true });
+    // A Scheduled task reads the archive state from the store.
+    const task = { type: "schedule.create", task: { name: "n", prompt: "p", cwd: d.project, target: { kind: "session", sessionId: "ses_own" }, schedule: { kind: "manual" } } };
+    expect(await d.request(task)).toMatchObject({ type: "error", code: "session_archived" });
     await d.ok({ type: "session.archive", sessionId: "ses_own", archived: false });
+    expect(await d.request(task)).toMatchObject({ type: "reply" });
     expect(d.requests("PATCH", "/api/session/ses_own").map((r) => r.body).filter((b) => "archived" in b)).toEqual([{ archived: true }, { archived: false }]);
     expect((await d.ok({ type: "session.list" })).sessions.find((x: any) => x.id === "ses_own").archived).toBe(false);
     await until(() => (d.view("ses_own").states().at(-1) === "idle"));

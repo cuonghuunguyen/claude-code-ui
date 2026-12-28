@@ -304,8 +304,12 @@ export interface BubbleSlice { // app-bubble.svelte.ts (GH-1308)
   followClear(from: string, to: string): void; readonly heir: { from: string; to: string } | undefined; readonly focusSeq: number;
 }
 
+/** A session asked for its task (`id`), or for a new one in it (`session`); `n` tells two asks apart. */
+export type ScheduledAsk = { n: number; id?: string; session?: { id: string; cwd: string } };
 export interface ScheduledSlice { // app-scheduled.svelte.ts
-  readonly rev: number; bump(): void; readonly asked: { id: string; n: number } | undefined; show(taskId: string): void;
+  readonly rev: number; bump(): void; readonly asked: ScheduledAsk | undefined; show(taskId: string): void;
+  /** The page opens its form for a task in this session. */
+  scheduleIn(sessionId: string): void;
 }
 export interface AlertsSlice { // S8, app-alerts.svelte.ts
   focusSel: string | undefined; readonly waiting: ReturnType<typeof import("@web/focus.ts").waitingRequests>; readonly waitingN: number; readonly everWaiting: boolean;

@@ -1,14 +1,20 @@
 # Tác vụ theo lịch
 
-Tác vụ theo lịch mở một phiên mới với prompt đã lưu vào giờ bạn đặt, không cần mở trình duyệt. Dùng cho việc lặp lại, ví dụ phân loại issue mới mỗi sáng.
+Tác vụ theo lịch mở một phiên mới với prompt đã lưu, hoặc tiếp tục một phiên có sẵn, vào giờ bạn đặt, không cần mở trình duyệt. Dùng cho việc lặp lại, ví dụ phân loại issue mới mỗi sáng.
 
 ## Tạo tác vụ
 
 1. Mở **Lịch chạy** ở thanh bên (hoặc bảng lệnh: "Mở Lịch chạy").
 2. Bấm **Tác vụ mới**. Nhập tên, prompt và chọn dự án.
-3. **Chạy ở**: checkout chính, hoặc worktree mới cho mỗi lần chạy (chỉ dự án git).
+3. **Chạy ở**: checkout chính, worktree mới cho mỗi lần chạy (chỉ dự án git), hoặc phiên có sẵn.
 4. **Lịch**: Mỗi giờ, Hằng ngày, Ngày trong tuần, Hằng tuần, Một lần, Thủ công hoặc Tùy chỉnh (biểu thức cron 5 trường). Biểu mẫu hiện ba lần chạy tiếp theo.
 5. Engine, model, effort và chế độ quyền không bắt buộc; bỏ trống thì theo dự án.
+
+Lịch cron có thể có thời điểm kết thúc (**Kết thúc**): không lần chạy nào bắt đầu từ lúc đó trở đi.
+
+## Tiếp tục một phiên có sẵn
+
+Chọn **Phiên có sẵn**, hoặc dùng **Lên lịch trong phiên này** trong menu của phiên. Mỗi lần chạy thêm một lượt vào phiên đó với engine, mô hình, mức suy luận và chế độ quyền của chính phiên, nên giữ được ngữ cảnh trước đó. Lần chạy bị bỏ qua khi phiên đang làm việc hoặc chờ bạn. Xóa hoặc lưu trữ phiên sẽ tạm dừng tác vụ và hiện lý do.
 
 ## Theo dõi các lần chạy
 

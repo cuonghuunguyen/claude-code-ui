@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // Scheduled tasks (GH-1448): the due times the daemon runs a task at and the editor shows.
 import { describe, expect, it } from "vitest";
-import { latestDue, nextRuns, scheduleError } from "../src/schedule.ts";
+import { hasEnded, latestDue, nextRuns, scheduleError } from "../src/schedule.ts";
 import type { ScheduleSpec } from "../src/schedule-types.ts";
 
 const zone = "Europe/Prague";
@@ -53,5 +53,33 @@ describe("schedule times", () => {
     expect(latestDue(once, zone, nine - 1, nine)).toBe(nine);
     expect(latestDue(once, zone, nine, nine + 1)).toBeUndefined();
     expect(latestDue({ kind: "manual" }, zone, 0, nine)).toBeUndefined();
+  });
+});
+
+describe("an end time", () => {
+  const hourly = cron("0 * * * *");
+  const now = at("2027-01-05T08:30:00Z"); // 09:30 in Prague
+
+  it("cuts the next runs off at the wall time of the task's zone", () => {
+    expect(nextRuns(hourly, zone, now, 5, "2027-01-05T12:00").map(iso)).toEqual(["2027-01-05T09:00:00.000Z", "2027-01-05T10:00:00.000Z"]);
+    expect(nextRuns(hourly, "UTC", now, 5, "2027-01-05T09:00")).toEqual([]);
+    expect(nextRuns({ kind: "once", at: "2027-01-05T13:00" }, zone, now, 1, "2027-01-05T09:00")).toHaveLength(1);
+  });
+
+  it("has ended at the time itself, only for a cron schedule", () => {
+    expect(hasEnded(hourly, zone, "2027-01-05T09:30", now)).toBe(true);
+    expect(hasEnded(hourly, zone, "2027-01-05T09:31", now)).toBe(false);
+    expect(hasEnded(hourly, zone, undefined, now)).toBe(false);
+    expect(hasEnded({ kind: "manual" }, zone, "2027-01-01T00:00", now)).toBe(false);
+    expect(hasEnded(hourly, zone, "nonsense", now)).toBe(false);
+  });
+
+  it.each([
+    ["nonsense", "The end time must be YYYY-MM-DDTHH:mm"],
+    ["2027-01-05T09:00", "The end time is in the past"],
+    ["2027-01-05T09:45", "No run before the end time"],
+    ["2027-01-05T11:00", undefined],
+  ])("refuses an end time %s", (endAt, message) => {
+    expect(scheduleError(hourly, zone, now, endAt)).toBe(message);
   });
 });

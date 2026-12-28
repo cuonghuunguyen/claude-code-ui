@@ -78,6 +78,8 @@ export interface EngineCatalogue {
   restore(id: string, background: boolean): Promise<Session | undefined>;
   /** Folder of the session and whether the Engine's store has it (rename, archive and delete write there). */
   locate(id: string, live?: Session): Promise<{ cwd: string; transcript: boolean } | undefined>;
+  /** The session as its store has it now; undefined only when the store does not have it. Throws when the store cannot be read. */
+  stored(id: string): Promise<{ cwd: string; archived: boolean } | undefined>;
   title(s: Session): Promise<string>;
   rename(id: string, cwd: string, title: string): Promise<void>;
   archive(id: string, cwd: string, archived: boolean): Promise<void>;

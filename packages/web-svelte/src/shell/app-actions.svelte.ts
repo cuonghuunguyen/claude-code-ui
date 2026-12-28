@@ -163,6 +163,7 @@ export function createActions(app: App): ActionsSlice {
       }
       if (act === "close-worker") return void runWorkers([sessionId], "close");
       if (act === "remove-worker") return void askRemoveWorker(sessionId);
+      if (act === "schedule-here") return app.scheduled.scheduleIn(sessionId);
       if (act === "open-schedule") {
         const id = app.conn.list.find((x) => x.id === sessionId)?.scheduledTaskId;
         return void (id && app.scheduled.show(id));

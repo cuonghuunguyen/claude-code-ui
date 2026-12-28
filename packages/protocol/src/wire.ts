@@ -121,6 +121,15 @@ export const QUICK_COMPACT_OFFER_PERCENT = 70;
 export const ORCHESTRATION_NOTICE = "[claude-ui orchestration notice]";
 /** Prefix of every prompt the Assistant sends to another session (docs/spec.md "Assistant"); the web app strips it and shows a "from Assistant" caption. */
 export const ASSISTANT_ORIGIN = "[claude-ui from assistant] ";
+/** Opens the note at the end of every scheduled prompt (docs/spec.md "Unattended runs"); the web app hides the note and shows who sent the prompt. */
+export const scheduledNoteHead = (task: string) => `[claude-ui scheduled run: ${task.replace(/\s+/g, " ").trim()}]`;
+// Greedy: the last note wins. A `]` in the name is allowed.
+const SCHEDULED_PROMPT = /^([\s\S]*)\n\n\[claude-ui scheduled run(?:: ([^\n]*))?\] This run started on a schedule/;
+/** The prompt without the note, and the task's name (absent in older notes); undefined for any other text. */
+export const scheduledPromptOf = (text: string): { text: string; task?: string } | undefined => {
+  const m = SCHEDULED_PROMPT.exec(text);
+  return m ? { text: m[1]!, ...(m[2] !== undefined && { task: m[2] }) } : undefined;
+};
 /** Prefix of the user message the daemon sends an Assistant session (watch digest, access result); the web app shows it as a chip. */
 export const ASSISTANT_NOTICE = "[claude-ui assistant notice]";
 /** The providers an Assistant access without `assistantProviders` covers. */
@@ -420,7 +429,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "worker.remove"; sessionId: string }
   /** Scheduled tasks (docs/spec.md "Scheduled tasks"), of the Hub only. Reply ScheduleListResult: the tasks whose folder is inside this daemon's roots. */
   | { type: "schedule.list" }
-  /** Reply ScheduleTaskResult; errors bad_request, bad_schedule, cwd_not_allowed, side_unsupported, not_git, too_many_tasks, save_failed. Broadcasts `schedule.changed`, as every change below. */
+  /** Reply ScheduleTaskResult; errors bad_request, bad_schedule, cwd_not_allowed, side_unsupported, not_git, unknown_session, session_archived, too_many_tasks, save_failed. Broadcasts `schedule.changed`, as every change below. */
   | { type: "schedule.create"; task: ScheduledTaskInput }
   /** Reply ScheduleTaskResult; errors as `schedule.create`, and unknown_task. */
   | { type: "schedule.update"; taskId: string; patch: ScheduledTaskPatch }

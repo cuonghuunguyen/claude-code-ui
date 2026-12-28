@@ -4,7 +4,8 @@ import type { Engine } from "./wire.ts";
 
 /** `once.at`: wall time `YYYY-MM-DDTHH:mm` in the task's time zone. `cron.expr`: 5 fields. */
 export type ScheduleSpec = { kind: "cron"; expr: string } | { kind: "once"; at: string } | { kind: "manual" };
-export type ScheduleTarget = { kind: "main" } | { kind: "worktree" };
+/** `session`: each run is a turn in that stored session; `cwd` of the task is the session's folder, which the daemon sets. */
+export type ScheduleTarget = { kind: "main" } | { kind: "worktree" } | { kind: "session"; sessionId: string };
 export type ScheduledTaskInput = {
   name: string;
   prompt: string;
@@ -25,6 +26,8 @@ export type ScheduledTaskInput = {
   checkCommand?: string;
   /** A request without an answer for this long is denied; default 30, 0 = no limit. */
   permissionTimeoutMinutes?: number;
+  /** Wall time `YYYY-MM-DDTHH:mm` in the task's zone; a cron schedule starts no run at or after it. */
+  endAt?: string;
 };
 /** null unsets an optional field. */
 export type ScheduledTaskPatch = { [K in keyof ScheduledTaskInput]?: ScheduledTaskInput[K] | null };
@@ -36,6 +39,8 @@ export type ScheduledTask = ScheduledTaskInput & {
   updatedAt: number;
   /** Due times up to here do not count: creation, resume or schedule change. */
   from: number;
+  /** Why the daemon paused it; removed on resume. */
+  pauseReason?: { code: string; message: string };
 };
 export type ScheduledRunOutcome = "starting" | "running" | "finished" | "nothing_to_report" | "nothing_to_do" | "failed" | "skipped" | "stopped";
 export type ScheduledRun = {
@@ -61,7 +66,7 @@ export type ScheduledTaskRow = ScheduledTask & {
   last?: ScheduledRun;
   active?: ScheduledRun;
 };
-export type ScheduleFeature = "checkCommand" | "permissionTimeout";
+export type ScheduleFeature = "checkCommand" | "permissionTimeout" | "sessionTarget" | "endTime";
 export type ScheduleListResult = { tasks: ScheduledTaskRow[]; features: ScheduleFeature[] };
 export type ScheduleTaskResult = { task: ScheduledTaskRow };
 export type ScheduleRunResult = { run: ScheduledRun };

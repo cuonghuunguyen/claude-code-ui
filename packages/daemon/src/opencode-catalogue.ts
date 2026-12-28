@@ -494,6 +494,14 @@ export function createOpenCodeCatalogue(ctx: CatalogueContext, o: OpenCodeCatalo
       }
       return cwd && ctx.allowed(cwd) ? { cwd, transcript: false } : undefined;
     },
+    stored: async (id) => {
+      const row = await openCode.request<OpenCodeSessionRow>(`/session/${id}`, { timeoutMs: 0 }).catch((err) => {
+        if (err instanceof OpenCodeHttpError && err.status === 404) return undefined;
+        const e = openCodeFail(err);
+        throw new EngineError(e.code, e.message);
+      });
+      return row?.directory ? { cwd: row.directory, archived: !!row.time?.archived } : undefined;
+    },
     title: async (s) => openCodeMeta.get(s.id)?.title ?? "New session",
     rename: async (id, cwd, title) => {
       await openCode.request(`/session/${id}`, { method: "PATCH", directory: cwd, body: { title } });

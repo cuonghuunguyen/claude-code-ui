@@ -38,6 +38,8 @@
     branch?: string;
     /** Classic, merged group: the project cwd of a session not on this machine; the row shows its Side badge. */
     sideCwd?: string;
+    /** The session is on this computer, so a Scheduled task can run in it. */
+    local?: boolean;
     /** A worker under its coordinator: the row shows its name, place and state as text. */
     workerName?: string;
     place?: string;
@@ -56,7 +58,7 @@
     onRenamed: (id: string, title: string | undefined) => void;
   }
 
-  let { s, ago, st, compactGate, loading, unread, active, renaming, menuRename, depth, classic, branch, sideCwd, workerName, place, tab, coordinator, finished, closedN, cleanable, lang, onOpen, onAction, onRenamed }: Props = $props();
+  let { s, ago, st, compactGate, loading, unread, active, renaming, menuRename, depth, classic, branch, sideCwd, local, workerName, place, tab, coordinator, finished, closedN, cleanable, lang, onOpen, onAction, onRenamed }: Props = $props();
   const sideBadge = SideLabel.get();
   const sideName = $derived(sideCwd ? sideBadge(sideCwd)?.label : undefined);
   const label = $derived.by(() => (void lang, stateLabel(st)));
@@ -72,6 +74,7 @@
     tab,
     watched: !!s.watchedBy,
     scheduled: !!s.scheduledTaskId,
+    schedulable: !!local && s.transcript && !s.archived && !s.assistant && !workerName,
     worker: workerName ? { closed: st === "closed" } : undefined,
     coordinator: coordinator ? { finished, closed: closedN, cleanUp: cleanable } : undefined,
   });

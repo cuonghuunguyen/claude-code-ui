@@ -2,11 +2,12 @@
   // One Scheduled task: what it does, its actions and its history.
   import type { ScheduledRun, ScheduledTaskRow } from "@claude-ui/protocol";
   import Pause from "@lucide/svelte/icons/pause";
+  import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import Pencil from "@lucide/svelte/icons/pencil";
   import Play from "@lucide/svelte/icons/play";
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import { ENGINE_NAME } from "@web/engine-name.ts";
-  import { scheduleText, timeText, type TaskStateName } from "@web/schedule-form.ts";
+  import { dateText, reasonText, scheduleText, timeText, type TaskStateName } from "@web/schedule-form.ts";
   import { projectName } from "@web/tabs.ts";
   import { EFFORT_LABEL, MODE_KEYS } from "@web/toolbar-options.ts";
   import { Button } from "@/components/ui/button";
@@ -27,8 +28,10 @@
     onEdit: () => void;
     onDelete: () => void;
     onOpenSession: (id: string) => void;
+    /** Of the task's session; undefined: not in the list. */
+    sessionTitle: (id: string) => string | undefined;
   };
-  let { row, state, now, runs, pending, error, heading = $bindable(null), onRun, onToggle, onEdit, onDelete, onOpenSession }: Props = $props();
+  let { row, state, now, runs, pending, error, heading = $bindable(null), onRun, onToggle, onEdit, onDelete, onOpenSession, sessionTitle }: Props = $props();
 
   // `aria-disabled`, not `disabled`: a disabled button drops the keyboard focus to the page.
   const SIZE = "max-md:h-11 pointer-coarse:h-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
@@ -37,7 +40,9 @@
   // Pause and Resume mean nothing for a finished or a manual task; a paused manual task can be resumed.
   const toggle = $derived(state === "done" || (manual && row.enabled) ? undefined : row.enabled ? "pause" : "resume");
   const next = $derived(row.nextRuns.slice(0, 3).map((ms) => timeText(ms, row.timeZone, now)));
+  const target = $derived(row.target.kind === "session" ? { id: row.target.sessionId, title: sessionTitle(row.target.sessionId) } : undefined);
   const runWith = $derived.by(() => {
+    if (row.target.kind === "session") return t("schedule.detail.sessionSettings");
     const unset = t("schedule.form.default");
     if (!row.engine && !row.model && !row.effort && !row.mode) return unset;
     return [row.engine ? ENGINE_NAME[row.engine] : unset, row.model ?? unset, row.effort ? t(EFFORT_LABEL[row.effort]) : unset, row.mode ? t(MODE_KEYS[row.mode].label) : unset].join(" · ");
@@ -51,6 +56,12 @@
     <h2 bind:this={heading} tabindex="-1" class="min-w-0 flex-1 font-medium [overflow-wrap:anywhere] outline-none">{row.name}</h2>
     <ScheduledStateBadge {state} />
   </div>
+  {#if !row.enabled && row.pauseReason}
+    {@const reason = reasonText({ reason: row.pauseReason } as ScheduledRun)}
+    <p class="flex items-start gap-2 text-sm text-warning [overflow-wrap:anywhere]" data-testid="scheduled-pause-reason">
+      <CircleAlert class="mt-0.5 size-4 shrink-0" aria-hidden="true" />{t("schedule.detail.pausedBecause", { reason: reason ?? "" })}
+    </p>
+  {/if}
   <div class="flex flex-wrap gap-2">
     <Button type="button" variant="outline" class={SIZE} aria-disabled={busy || undefined} title={row.active ? t("schedule.runActive") : undefined} onclick={() => !busy && onRun()} data-testid="scheduled-run"><Play />{t("schedule.run")}</Button>
     {#if toggle}
@@ -69,12 +80,23 @@
     <dd class="[overflow-wrap:anywhere]" title={row.cwd}>{projectName(row.cwd)}</dd>
     {@render term(t("schedule.detail.schedule"))}
     <dd class="[overflow-wrap:anywhere]">{scheduleText(row.schedule)}</dd>
+    {#if row.endAt && row.schedule.kind === "cron"}
+      {@render term(t("schedule.detail.end"))}
+      <dd data-testid="scheduled-end">{dateText(row.endAt)}</dd>
+    {/if}
     {@render term(t("schedule.detail.next"))}
     <dd data-testid="scheduled-next">
       {#if next.length}{next.join(", ")}{:else}{t(manual ? "schedule.detail.noNext" : row.enabled ? "schedule.detail.nextNone" : "schedule.detail.nextPaused")}{/if}
     </dd>
     {@render term(t("schedule.detail.target"))}
-    <dd>{t(`schedule.target.${row.target.kind}`)}</dd>
+    <dd class="[overflow-wrap:anywhere]">
+      {t(`schedule.target.${row.target.kind}`)}
+      {#if target?.title !== undefined}
+        <button type="button" class="block cursor-pointer rounded text-left underline outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 pointer-coarse:min-h-11" onclick={() => onOpenSession(target.id)} data-testid="scheduled-target-session">{target.title}</button>
+      {:else if target}
+        <span class="block text-muted-foreground">{t("schedule.detail.sessionUnlisted")}</span>
+      {/if}
+    </dd>
     {@render term(t("schedule.detail.runWith"))}
     <dd class="[overflow-wrap:anywhere]">{runWith}</dd>
     {#if row.checkCommand}

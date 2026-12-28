@@ -13,8 +13,17 @@ function onceAt(at: string, timeZone: string): number {
   return d.getTime();
 }
 
-/** Why the schedule cannot be saved; undefined = it can. With `now`, a one-time value that has passed is refused. */
-export function scheduleError(spec: ScheduleSpec, timeZone: string, now?: number): string | undefined {
+/** A cron schedule starts no run at or after `endAt`; false for an unreadable one. */
+export function hasEnded(spec: ScheduleSpec, timeZone: string, endAt: string | undefined, now: number): boolean {
+  try {
+    return spec?.kind === "cron" && !!endAt && onceAt(endAt, timeZone) <= now;
+  } catch {
+    return false;
+  }
+}
+
+/** Why the schedule cannot be saved; undefined = it can. With `now`, a one-time value or an end time that has passed is refused. */
+export function scheduleError(spec: ScheduleSpec, timeZone: string, now?: number, endAt?: string): string | undefined {
   try {
     new Intl.DateTimeFormat("en", { timeZone });
   } catch {
@@ -25,18 +34,36 @@ export function scheduleError(spec: ScheduleSpec, timeZone: string, now?: number
     if (spec?.kind === "once") return now !== undefined && onceAt(spec.at, timeZone) <= now ? "The time is in the past" : (onceAt(spec.at, timeZone), undefined);
     if (spec?.kind !== "cron" || typeof spec.expr !== "string") return "Unknown schedule";
     if (spec.expr.trim().split(/\s+/).length !== 5) return "A cron expression has 5 fields: minute, hour, day of month, month, day of week";
-    return cron(spec.expr.trim(), timeZone).nextRun() ? undefined : "This schedule never runs";
+    const c = cron(spec.expr.trim(), timeZone);
+    if (!c.nextRun()) return "This schedule never runs";
+    return endAt === undefined ? undefined : endError(c, timeZone, endAt, now);
   } catch (e) {
     return (e as Error).message.replace(/^CronPattern: /, "");
   }
 }
 
-/** The next `n` due times after `from`; [] for a manual or unreadable schedule. */
-export function nextRuns(spec: ScheduleSpec, timeZone: string, from: number, n: number): number[] {
+function endError(c: Cron, timeZone: string, endAt: string, now?: number): string | undefined {
+  let end: number;
+  try {
+    end = onceAt(endAt, timeZone);
+  } catch {
+    return "The end time must be YYYY-MM-DDTHH:mm";
+  }
+  if (now === undefined) return undefined;
+  if (end <= now) return "The end time is in the past";
+  const next = c.nextRun(new Date(now))?.getTime();
+  return next !== undefined && next < end ? undefined : "No run before the end time";
+}
+
+/** The next `n` due times after `from`, before `endAt` for a cron schedule; [] for a manual or unreadable schedule. */
+export function nextRuns(spec: ScheduleSpec, timeZone: string, from: number, n: number, endAt?: string): number[] {
   try {
     if (spec.kind === "once") return [onceAt(spec.at, timeZone)].filter((t) => t > from);
     if (spec.kind !== "cron") return [];
-    return cron(spec.expr.trim(), timeZone).nextRuns(n, new Date(from)).map((d) => d.getTime());
+    const runs = cron(spec.expr.trim(), timeZone).nextRuns(n, new Date(from)).map((d) => d.getTime());
+    if (!endAt) return runs;
+    const end = onceAt(endAt, timeZone);
+    return runs.filter((t) => t < end);
   } catch {
     return [];
   }

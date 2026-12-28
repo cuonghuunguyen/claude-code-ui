@@ -81,7 +81,7 @@ import { createOrchestration, SERVER as ORCHESTRATION_SERVER, type Orchestration
 import { ASSISTANT_SERVER, createDaemonMcp, DAEMON_SERVER, ToolError, type McpEngine } from "./daemon-mcp.ts";
 import { createAssistant } from "./assistant/index.ts";
 import { createScheduler } from "./scheduler.ts";
-import { createScheduleStart } from "./schedule-start.ts";
+import { createScheduleStart, ScheduleError } from "./schedule-start.ts";
 import { createScheduleStore } from "./schedule-store.ts";
 import { createProviderKeys } from "./assistant/provider-key.ts";
 import { writeSettings } from "./area-settings.ts";
@@ -479,6 +479,7 @@ export function createDaemon(opts: {
       orchestration.handOver(from.id, heir.id);
       // Watches (as the watched session and as the Assistant), queued events and notices follow the heir.
       assistant.handOver(from.id, heir.id);
+      void scheduler.sessionMoved(from.id, heir.id).catch((e) => console.error(`session ${from.id}: moving its scheduled tasks failed:`, e));
       // An Assistant session stays one after /clear: the heir takes the link fields (it keeps its watches and its origin).
       const link = settings.get(from.id);
       if (link?.assistant || link?.assistantId || link?.watchedBy) saveSettings(() => settings.set(heir.id, { ...(link.assistant && { assistant: true as const }), ...(link.assistantId && { assistantId: link.assistantId }), ...(link.watchedBy && { watchedBy: link.watchedBy }) }));
@@ -1938,6 +1939,32 @@ export function createDaemon(opts: {
     logs: logBuffer,
     secretValues: () => [opts.token, ...secrets.values()],
   });
+  /** A session as its store has it now, for a Scheduled task; throws when that cannot be read. */
+  async function storedSession(id: string): Promise<{ cwd: string; archived: boolean } | undefined> {
+    if (deleting.has(id)) return undefined;
+    const live = sessions.get(id);
+    const owner = catalogues.ownerOf(id, live);
+    const off = owner?.off?.();
+    if (off) throw new ScheduleError(off.code, off.message);
+    // A `/clear` heir without a prompt is not stored yet.
+    return (await owner?.stored(id)) ?? (live?.untitled() ? { cwd: live.cwd, archived: false } : undefined);
+  }
+  /** Why the session takes no scheduled prompt now. */
+  function sessionBusy(id: string): string | undefined {
+    const s = sessions.get(id);
+    const other = settings.get(id)?.busy;
+    if (other && other.pid !== process.pid && claimLive(other)) return "Another claude-ui daemon runs a turn in this session";
+    if (cliHolders(claudeDir, id).some((h) => !h.sdk && (h.status === "busy" || h.status === "waiting")) || (!s && cliTurnRunning(claudeDir, id))) return "A terminal CLI turn is running in this session";
+    // A session that is not live refuses the prompt itself.
+    if (!s?.isLive()) return undefined;
+    if (s.externalTurnRunning()) return "A terminal CLI turn is running in this session";
+    if (s.info().state === "needs_input" || s.openRequests().length) return "The session waits for your answer";
+    if (s.bashRunning()) return "A shell command is running in this session";
+    if (!s.takesQueued()) return "A turn is running in this session";
+    if (autoContinue.isScheduled(id)) return "The session continues after the usage limit";
+    if (queue.sending(id) || queue.items(id).length) return "Queued messages wait in this session";
+  }
+
   const scheduler = createScheduler({
     store: createScheduleStore(opts.scheduler?.dir),
     start: createScheduleStart({
@@ -1949,12 +1976,22 @@ export function createDaemon(opts: {
       createWorktree: (cwd, o) => createIn(cwd, o),
       deleteSession: (id) => deleteSessionById(id, true),
       link: (id, link) => settings.set(id, link),
+      storedSession,
+      openSession: async (id) => {
+        const s = await findSession(id);
+        if (s) return s;
+        const refused = refusals.get(id);
+        throw new ScheduleError(refused?.code ?? "session_failed", refused?.message ?? "The session could not be opened");
+      },
+      sessionBusy,
       allowBypass: opts.allowBypass,
     }),
     requests: (id) => (sessions.get(id)?.openRequests() ?? []).map((p) => ({ id: p.requestId, at: p.at, what: describeRequest(p).slice(0, 200) })),
     expire: (id, requestId, message) => !!sessions.get(id)?.expire(requestId, message),
     limit: (id) => (autoContinue.isScheduled(id) ? "continues" : sessions.get(id)?.limitStop ? "stopped" : undefined),
-    archive: (id) => {
+    archive: (id, runId) => {
+      // Only a session that this run created.
+      if (settings.get(id)?.scheduled?.runId !== runId) return;
       const s = sessions.get(id);
       if (s) compactArchive.later(s);
     },
@@ -1965,6 +2002,15 @@ export function createDaemon(opts: {
         ?.send(sessionId ? { sessionId, title, body } : { sessionId: "scheduled", tag: `schedule-${taskId}`, title, body })
         .catch((e) => console.error("scheduled run: push failed:", (e as Error).message));
     },
+    storedSession,
+    targetable: (id) => {
+      const l = settings.get(id);
+      if (l?.assistant) return "An Assistant session cannot run a scheduled task";
+      if (l?.ownerId) return "An Aside cannot run a scheduled task";
+      if (l?.forkOf) return "A fork run cannot run a scheduled task";
+      if (l?.inlineOf) return "An inline run cannot run a scheduled task";
+    },
+    inTurn: (id) => ["running", "needs_input"].includes(sessions.get(id)?.info().state ?? ""),
     allowed: (p) => allowed(p),
     visible: (cwd) => !!allowed(cwd) || missingInRoots(cwd),
     sideOf: sideLabelOf,
@@ -2253,6 +2299,7 @@ export function createDaemon(opts: {
         console.error(`session ${id}: removing its back marks failed:`, e);
       }
     }
+    void scheduler.sessionGone(id).catch((e) => console.error(`session ${id}: pausing its scheduled tasks failed:`, e));
     broadcast({ type: "sessions.changed", deleted: id });
     return undefined;
   }
@@ -2277,6 +2324,7 @@ export function createDaemon(opts: {
     transcriptCwds.delete(id);
     catalogues.ownerOf(id, s)?.forget?.(id);
     await s.close().catch((e) => console.error(`session ${id}: closing after its transcript was deleted failed:`, e));
+    void scheduler.sessionGone(id).catch((e) => console.error(`session ${id}: pausing its scheduled tasks failed:`, e));
     broadcast({ type: "sessions.changed", deleted: id });
     return true;
   }

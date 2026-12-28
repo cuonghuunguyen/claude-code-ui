@@ -30,8 +30,8 @@ const ZONE = "Europe/Prague";
 const NOW = Date.parse("2026-12-28T09:00:00Z");
 beforeEach(() => void (vi.useFakeTimers({ toFake: ["Date"] }), vi.setSystemTime(NOW)));
 
-function setup(o: { mode?: string } = {}) {
-  const levels: Record<string, AccessLevel> = { [FULL]: "full" };
+function setup(o: { mode?: string; full?: string[] } = {}) {
+  const levels: Record<string, AccessLevel> = Object.fromEntries([FULL, ...(o.full ?? [])].map((p) => [p, "full" as const]));
   const levelOf = (cwd: string): AccessLevel => levels[cwd] ?? "none";
   const access = {
     levelOf,
@@ -60,6 +60,9 @@ function setup(o: { mode?: string } = {}) {
     limit: () => undefined,
     archive: () => {},
     notify: () => {},
+    storedSession: async () => ({ cwd: FULL, archived: false }),
+    targetable: () => undefined,
+    inTurn: () => false,
     allowBypass: true,
     everyMs: 0,
   });
@@ -203,6 +206,32 @@ describe("managing a task", () => {
     // Unset mode means OpenCode's config only while the Engine is pinned: a later Project default could be Claude with bypass.
     expect(tasks()[0]).toMatchObject({ engine: "opencode", prompt: "model text" });
     expect(tasks()[0]!.mode).toBeUndefined();
+  });
+
+  it("a task in an existing session: reads its target, takes a new time, refuses a new prompt", async () => {
+    const { call, card, scheduler, tasks } = setup();
+    const { id } = (await scheduler.create({ name: "n", prompt: "old", cwd: FULL, target: { kind: "session", sessionId: "s-9" }, schedule: { kind: "manual" }, timeZone: ZONE }, "user")) as { id: string };
+    expect((await call("schedule_read", { taskId: id })).task).toMatchObject({ runIn: "existing session", targetSessionId: "s-9", mode: "the session's own" });
+    const { rows } = await card("schedule_update", { taskId: id, prompt: "model text" });
+    expect(rows.Problem).toContain("Only the user can change what runs there.");
+    await expect(call("schedule_update", { taskId: id, prompt: "model text" })).rejects.toThrow("Only the user");
+    const timed = await card("schedule_update", { taskId: id, schedule: { kind: "cron", expr: "*/10 * * * *" } });
+    expect(timed.rows).toMatchObject({ "Run in": "Existing session", "Permission mode": "The session's own", Engine: "The session's own" });
+    await call("schedule_update", { taskId: id, schedule: { kind: "cron", expr: "*/10 * * * *" } });
+    expect(tasks()[0]).toMatchObject({ prompt: "old", schedule: { expr: "*/10 * * * *" } });
+    expect(tasks()[0]!.mode).toBeUndefined();
+  });
+
+  // GH-1452: the card was approved and the call then failed.
+  it("refuses a move of a task with a check command before the card, and keeps an unchanged project", { tags: ["regression"] }, async () => {
+    const { call, card, scheduler, tasks } = setup({ full: [NONE] });
+    const { id } = (await scheduler.create({ ...user, mode: "plan", checkCommand: "true" }, "user")) as { id: string };
+    expect((await card("schedule_update", { taskId: id, project: "billing" })).rows.Problem).toContain("Only the user can move it");
+    const same = await card("schedule_update", { taskId: id, project: "shop-web", name: "Renamed" });
+    expect(same.rows.Problem).toBeUndefined();
+    same.allow();
+    await call("schedule_update", { taskId: id, project: "shop-web", name: "Renamed" });
+    expect(tasks()[0]).toMatchObject({ name: "Renamed", checkCommand: "true" });
   });
 
   it("another engine clears model and effort", async () => {

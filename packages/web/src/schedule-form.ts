@@ -1,14 +1,18 @@
 // Pure parts of the Scheduled page (docs/spec.md "Scheduled page"). It imports croner through `protocol/schedule`, so only the lazy page chunk may import it.
 import type { Effort, Engine, PermissionMode, ScheduledRun, ScheduledTask, ScheduledTaskInput, ScheduledTaskPatch, ScheduledTaskRow, ScheduleFeature, ScheduleSpec, ScheduleTarget } from "@claude-ui/protocol";
-import { nextRuns, scheduleError } from "@claude-ui/protocol/schedule";
+import { hasEnded, nextRuns, scheduleError } from "@claude-ui/protocol/schedule";
 import { dateFormat, t, type Key } from "./i18n.ts";
 
 export const PRESETS = ["hourly", "daily", "weekdays", "weekly", "once", "manual", "custom"] as const;
 export type Preset = (typeof PRESETS)[number];
 /** What the When fields hold; a field that the preset does not show keeps its value. `day`: 0 = Sunday; `at`: YYYY-MM-DDTHH:mm. */
 export type When = { preset: Preset; minute: string; time: string; day: number; at: string; expr: string };
-export type Form = { name: string; prompt: string; cwd: string; target: ScheduleTarget["kind"]; when: When; timeZone: string; engine?: Engine; model?: string; effort?: Effort; mode?: PermissionMode; checkCommand: string; timeout: string };
-export type Field = "name" | "prompt" | "project" | "target" | "schedule" | "engine" | "model" | "effort" | "mode" | "check" | "timeout";
+export type Form = { name: string; prompt: string; cwd: string; target: ScheduleTarget["kind"]; when: When; timeZone: string; engine?: Engine; model?: string; effort?: Effort; mode?: PermissionMode; checkCommand: string; timeout: string;
+  /** Of the target `session`. */
+  sessionId?: string;
+  /** Of a cron schedule; "" = no end. */
+  endAt: string };
+export type Field = "name" | "prompt" | "project" | "target" | "schedule" | "engine" | "model" | "effort" | "mode" | "check" | "timeout" | "session" | "end";
 
 export const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
@@ -54,8 +58,20 @@ export function withPreset(w: When, preset: Preset): When {
   return { ...w, preset, ...(from?.kind === "cron" && { expr: from.expr }) };
 }
 
-export function emptyForm(o: { cwd: string; timeZone: string; now: number }): Form {
-  return { name: "", prompt: "", cwd: o.cwd, target: "main", when: whenOf(undefined, o.now, o.timeZone), timeZone: o.timeZone, checkCommand: "", timeout: "" };
+/** `session`: the form for a task in that session. */
+export function emptyForm(o: { cwd: string; timeZone: string; now: number; session?: { id: string; cwd: string } }): Form {
+  return {
+    name: "",
+    prompt: "",
+    cwd: o.session?.cwd ?? o.cwd,
+    target: o.session ? "session" : "main",
+    ...(o.session && { sessionId: o.session.id }),
+    when: whenOf(undefined, o.now, o.timeZone),
+    timeZone: o.timeZone,
+    checkCommand: "",
+    timeout: "",
+    endAt: "",
+  };
 }
 
 export function formOf(task: ScheduledTask): Form {
@@ -70,6 +86,8 @@ export function formOf(task: ScheduledTask): Form {
     effort,
     mode,
     target: task.target.kind,
+    ...(task.target.kind === "session" && { sessionId: task.target.sessionId }),
+    endAt: task.endAt ?? "",
     when: whenOf(task.schedule, Date.now(), timeZone),
     checkCommand: task.checkCommand ?? "",
     timeout: task.permissionTimeoutMinutes === undefined ? "" : String(task.permissionTimeoutMinutes),
@@ -77,17 +95,20 @@ export function formOf(task: ScheduledTask): Form {
 }
 
 export function inputOf(f: Form, features: readonly ScheduleFeature[]): ScheduledTaskInput {
+  // An existing session keeps its own settings.
+  const own = f.target === "session";
   return {
     name: f.name.trim(),
     prompt: f.prompt,
     cwd: f.cwd,
-    target: { kind: f.target },
+    target: f.target === "session" ? { kind: "session", sessionId: f.sessionId ?? "" } : { kind: f.target },
     schedule: specOf(f.when),
     timeZone: f.timeZone,
-    ...(f.engine && { engine: f.engine }),
-    ...(f.model && { model: f.model }),
-    ...(f.effort && { effort: f.effort }),
-    ...(f.mode && { mode: f.mode }),
+    ...(!own && f.engine && { engine: f.engine }),
+    ...(!own && f.model && { model: f.model }),
+    ...(!own && f.effort && { effort: f.effort }),
+    ...(!own && f.mode && { mode: f.mode }),
+    ...(features.includes("endTime") && specOf(f.when).kind === "cron" && f.endAt && { endAt: f.endAt.slice(0, 16) }),
     ...(features.includes("checkCommand") && f.checkCommand.trim() && { checkCommand: f.checkCommand.trim() }),
     ...(features.includes("permissionTimeout") && f.timeout.trim() && { permissionTimeoutMinutes: Number(f.timeout) }),
   };
@@ -96,7 +117,8 @@ export function inputOf(f: Form, features: readonly ScheduleFeature[]): Schedule
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /** Compared as built values: `30  7 * * *` is not a change of the schedule. */
 const unchanged = (task: ScheduledTask, f: Form) => same(specOf(formOf(task).when), specOf(f.when));
-const isDone = (task: ScheduledTask, now: number) => !task.enabled && task.schedule.kind === "once" && !nextRuns(task.schedule, task.timeZone, now, 1).length;
+const isDone = (task: ScheduledTask, now: number) =>
+  !task.enabled && ((task.schedule.kind === "once" && !nextRuns(task.schedule, task.timeZone, now, 1).length) || hasEnded(task.schedule, task.timeZone, task.endAt, now));
 
 /** Only the changed fields; null unsets one. `task`: as it was when the form opened; `current`: as it is now (a one-time task can fire while its form is open). */
 export function patchOf(task: ScheduledTask, f: Form, features: readonly ScheduleFeature[], now = Date.now(), current: ScheduledTask = task): ScheduledTaskPatch {
@@ -106,7 +128,8 @@ export function patchOf(task: ScheduledTask, f: Form, features: readonly Schedul
   for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) if (!same(before[k], after[k])) patch[k] = after[k] ?? null;
   // An unchanged schedule must not be sent: the daemon would count due times from now.
   if (unchanged(task, f)) delete patch.schedule;
-  else if (isDone(current, now)) patch.enabled = true;
+  // A new time or end makes a finished task run again.
+  if ((!unchanged(task, f) || "endAt" in patch) && isDone(current, now)) patch.enabled = true;
   return patch as ScheduledTaskPatch;
 }
 
@@ -131,6 +154,7 @@ export function formErrors(f: Form, now: number, task?: ScheduledTask): Partial<
   text("name", NAME_MAX);
   text("prompt", PROMPT_MAX);
   if (!f.cwd) errors.project = t("schedule.error.project");
+  if (f.target === "session" && !f.sessionId) errors.session = t("schedule.error.session");
   if (f.timeout.trim() && !within(f.timeout.trim(), TIMEOUT_MINUTES_MAX)) errors.timeout = t("schedule.error.timeout", { max: TIMEOUT_MINUTES_MAX });
   if (!task || !unchanged(task, f)) {
     const spec = specOf(f.when);
@@ -143,12 +167,25 @@ export function formErrors(f: Form, now: number, task?: ScheduledTask): Partial<
       else if (spec.kind === "once" && !nextRuns(spec, f.timeZone, now, 1).length) errors.schedule = t("schedule.error.past");
     }
   }
+  const end = endError(f, now, task);
+  if (end) errors.end = end;
   return errors;
+}
+
+/** A new end time, or an end time of a new schedule, that lets nothing run. */
+function endError(f: Form, now: number, task?: ScheduledTask): string | undefined {
+  const spec = specOf(f.when);
+  if (spec.kind !== "cron" || !f.endAt || (task && unchanged(task, f) && f.endAt === (task.endAt ?? ""))) return undefined;
+  if (emptyField(f.when) || scheduleError(spec, f.timeZone)) return undefined;
+  const endAt = f.endAt.slice(0, 16);
+  if (hasEnded(spec, f.timeZone, endAt, now)) return t("schedule.error.endPast");
+  return scheduleError(spec, f.timeZone, now, endAt) ? t("schedule.error.endNoRun") : undefined;
 }
 
 /** The field a refusal of the daemon belongs to; undefined: the top of the form. */
 export function fieldOfError(code: string | undefined): Field | undefined {
   if (code === "bad_schedule") return "schedule";
+  if (code === "unknown_session" || code === "session_archived") return "session";
   if (code === "not_git") return "target";
   return code === "side_unsupported" || code === "cwd_not_allowed" ? "project" : undefined;
 }
@@ -160,11 +197,17 @@ const clock = (time: string) => {
 /** 2023-01-01 is a Sunday. */
 export const weekdayName = (day: number) => dateFormat({ weekday: "long", timeZone: "UTC" }).format(Date.UTC(2023, 0, 1 + day));
 
+/** A wall time (YYYY-MM-DDTHH:mm) as written, in the app language. */
+export function dateText(wall: string): string | undefined {
+  const at = Date.parse(`${wall}:00Z`);
+  return Number.isNaN(at) ? undefined : dateFormat({ day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC" }).format(at);
+}
+
 export function scheduleText(spec: ScheduleSpec): string {
   if (spec.kind === "manual") return t("schedule.when.manual");
   if (spec.kind === "once") {
-    const at = Date.parse(`${spec.at}:00Z`);
-    return Number.isNaN(at) ? t("schedule.when.unknown") : t("schedule.when.once", { time: dateFormat({ day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC" }).format(at) });
+    const time = dateText(spec.at);
+    return time === undefined ? t("schedule.when.unknown") : t("schedule.when.once", { time });
   }
   if (spec.kind !== "cron" || typeof spec.expr !== "string") return t("schedule.when.unknown");
   const w = whenOf(spec);
@@ -245,6 +288,8 @@ const REASONS: Record<string, Key> = {
   missed_too_old: "schedule.reason.missed_too_old",
   run_active: "schedule.reason.run_active",
   daemon_stopped: "schedule.reason.daemon_stopped",
+  session_deleted: "schedule.reason.session_deleted",
+  session_archived: "schedule.reason.session_archived",
 };
 export function reasonText(run: ScheduledRun): string | undefined {
   if (!run.reason) return undefined;

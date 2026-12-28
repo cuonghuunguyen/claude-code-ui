@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { ScheduledRun, ScheduledTaskRow, ScheduleSpec } from "@claude-ui/protocol";
 import { createScheduleStart, ScheduleError } from "../src/schedule-start.ts";
+import { runNote } from "../src/schedule-rules.ts";
 import { createScheduleStore } from "../src/schedule-store.ts";
 import { createScheduler, type SchedulerDeps } from "../src/scheduler.ts";
 import { createSettings } from "../src/settings.ts";
@@ -17,7 +18,7 @@ const dead = new Set<number>();
 let pids = 1000;
 
 /** One daemon over the config folder `dir`; `start` is a fake that opens the session `s<n>`. */
-function daemon(dir: string, clock: { now: number }, o: { fail?: string; nothing?: string; busy?: Set<string>; limit?: Map<string, "continues" | "stopped"> } = {}) {
+function daemon(dir: string, clock: { now: number }, o: { fail?: string; nothing?: string; busy?: Set<string>; limit?: Map<string, "continues" | "stopped">; stored?: (id: string) => Promise<{ cwd: string; archived: boolean } | undefined> } = {}) {
   const pid = ++pids;
   const starts: { name: string; runId: string; sessionId: string }[] = [];
   const busy = o.busy ?? new Set<string>();
@@ -31,9 +32,15 @@ function daemon(dir: string, clock: { now: number }, o: { fail?: string; nothing
     start: async (task, run, hooks) => {
       if (o.fail) throw new ScheduleError(o.fail, "it failed");
       if (o.nothing) return { nothing: o.nothing };
-      const sessionId = `s-${pid}-${starts.length + 1}`;
+      const existing = task.target.kind === "session" ? task.target.sessionId : undefined;
+      if (existing !== undefined) {
+        const at = await deps.storedSession(existing);
+        if (at?.archived) throw new ScheduleError("session_archived", "The session is archived");
+      }
+      const sessionId = existing ?? `s-${pid}-${starts.length + 1}`;
+      await hooks.session(sessionId, task.cwd, existing !== undefined ? true : undefined);
       busy.add(sessionId);
-      await hooks.session(sessionId, task.cwd);
+      if (existing !== undefined) s.observe({ id: sessionId }, { part: { type: "user_text", id: "u", text: `${task.prompt}\n\n${runNote(task.name)}` } as never });
       starts.push({ name: task.name, runId: run.id, sessionId });
       return { sessionId, local: false };
     },
@@ -53,6 +60,9 @@ function daemon(dir: string, clock: { now: number }, o: { fail?: string; nothing
     },
     limit: (id) => limit.get(id),
     archive: (id) => void archived.push(id),
+    storedSession: o.stored ?? (async () => ({ cwd: dir, archived: false })),
+    targetable: () => undefined,
+    inTurn: (id) => busy.has(id),
     notify: (n) => void notes.push(n.body),
     now: () => clock.now,
     everyMs: 0,
@@ -256,6 +266,9 @@ describe("scheduler", () => {
       createWorktree: async () => undefined,
       deleteSession: async (id) => void deleted.push(id),
       link: () => {},
+      storedSession: async () => undefined,
+      openSession: async () => ({}) as never,
+      sessionBusy: () => undefined,
     });
     const task = { id: "t", name: "t", prompt: "p", cwd: dir, target: { kind: "main" }, schedule: { kind: "manual" }, mode: "plan" } as never;
     await expect(start(task, { id: "r" }, { session: async () => {}, wanted: () => true, signal: new AbortController().signal })).rejects.toMatchObject({ code: "set_failed" });
@@ -269,6 +282,8 @@ describe("scheduler", () => {
     ["a timeout that is not a whole number", { permissionTimeoutMinutes: 1.5 }, "bad_request"],
     ["bypass without the flag", { mode: "bypassPermissions" }, "bad_request"],
     ["a bad expression", { schedule: { kind: "cron", expr: "x" } }, "bad_schedule"],
+    ["an existing session from anyone but the user", { target: { kind: "session", sessionId: "a" } }, "bad_request"],
+    ["an end time that has passed", { endAt: "2027-01-01T00:00" }, "bad_schedule"],
   ])("refuses %s", async (_, extra, code) => {
     const { dir, clock } = fresh();
     const d = daemon(dir, clock);
@@ -448,9 +463,85 @@ describe("scheduler", () => {
       createWorktree: async () => undefined,
       deleteSession: async () => {},
       link: () => {},
+      storedSession: async () => undefined,
+      openSession: async () => ({}) as never,
+      sessionBusy: () => undefined,
     });
     const task = { id: "t", name: "t", prompt: "p", cwd: dir, target: { kind: "main" }, schedule: { kind: "manual" }, mode: "bypassPermissions" } as never;
     await expect(start(task, { id: "r" }, { session: async () => {}, wanted: () => true, signal: new AbortController().signal })).rejects.toMatchObject({ code: "bypass_not_allowed" });
     expect(created).toEqual([]);
+  });
+});
+
+describe("a task in an existing session", () => {
+  const target = { kind: "session", sessionId: "mine" } as const;
+
+  it("refuses a mode of its own", async () => {
+    const { dir, clock } = fresh();
+    const d = daemon(dir, clock);
+    expect(await d.s.create({ name: "t", prompt: "p", cwd: dir, target, schedule: hourly, mode: "plan" }, "user")).toMatchObject({ code: "bad_request" });
+  });
+
+  it("lets one of two tasks due at once run and skips the other", async () => {
+    const { dir, clock } = fresh();
+    const d = daemon(dir, clock);
+    const a = await d.create(hourly, { target });
+    const b = await d.create(hourly, { target });
+    clock.now = at("2027-03-01T01:00:00Z");
+    await d.tick();
+    const outcomes = () => [a, b].map((t) => [d.history(t.id)[0]!.outcome, d.history(t.id)[0]!.reason?.code]).sort();
+    expect(outcomes()).toEqual([["running", undefined], ["skipped", "session_busy"]]);
+    await d.end("mine");
+    expect(outcomes()).toEqual([["finished", undefined], ["skipped", "session_busy"]]);
+  });
+
+  it("ends a run with its turn while background work goes on", async () => {
+    const { dir, clock } = fresh();
+    const d = daemon(dir, clock);
+    const t = await d.create(hourly, { target });
+    clock.now = at("2027-03-01T01:00:00Z");
+    await d.tick();
+    d.busy.delete("mine");
+    d.s.observe({ id: "mine" }, { part: { type: "session_state", id: "session_state", state: "idle", working: true } as never });
+    await d.s.settled();
+    expect(d.history(t.id)[0]).toMatchObject({ outcome: "finished" });
+  });
+
+  it("pauses for an archived session, and only fails the run when the store cannot be read", async () => {
+    const { dir, clock } = fresh();
+    let state: "ok" | "archived" | "unreadable" = "ok";
+    const d = daemon(dir, clock, {
+      stored: async () => {
+        if (state === "unreadable") throw new ScheduleError("engine_off", "off");
+        return { cwd: dir, archived: state === "archived" };
+      },
+    });
+    const t = await d.create({ kind: "manual" }, { target });
+    state = "unreadable";
+    await d.run(t.id);
+    expect(d.row(t.id)).toMatchObject({ enabled: true, last: { outcome: "failed", reason: { code: "engine_off" } } });
+    state = "archived";
+    await d.run(t.id);
+    expect(d.row(t.id)).toMatchObject({ enabled: false, pauseReason: { code: "session_archived" }, last: { outcome: "skipped" } });
+    expect(d.notes).toEqual(["Failed · off", "Paused · The session is archived"]);
+    expect(await d.s.update(t.id, { enabled: true }, "user")).toMatchObject({ code: "session_archived" });
+    state = "ok";
+    expect(await d.s.update(t.id, { enabled: true }, "user")).toMatchObject({ enabled: true });
+    expect(d.row(t.id).pauseReason).toBeUndefined();
+  });
+});
+
+describe("an end time", () => {
+  it("starts nothing at or after it, also no catch-up, and turns the task off", async () => {
+    const { dir, clock } = fresh();
+    const d = daemon(dir, clock);
+    const t = await d.create(hourly, { endAt: "2027-03-01T02:00" });
+    expect(d.row(t.id).nextRuns).toEqual([at("2027-03-01T01:00:00Z")]);
+    // 01:00 was missed and the end has passed.
+    clock.now = at("2027-03-01T02:00:00Z");
+    await d.tick();
+    expect(d.starts).toEqual([]);
+    expect(d.row(t.id)).toMatchObject({ enabled: false, nextRuns: [] });
+    expect(d.notes).toEqual([]);
   });
 });

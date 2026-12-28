@@ -94,7 +94,11 @@ describe("Codex stored sessions", () => {
     await act({ type: "session.archive", archived: true });
     await act({ type: "session.rename", title: "Second" });
     expect(await row(d, CLI)).toMatchObject({ title: "Second", archived: true });
+    // A Scheduled task reads the archive state from the store.
+    const task = { type: "schedule.create", task: { name: "n", prompt: "p", cwd: d.project, target: { kind: "session", sessionId: CLI }, schedule: { kind: "manual" } } };
+    expect(await d.request(task)).toMatchObject({ type: "error", code: "session_archived" });
     await act({ type: "session.archive", archived: false });
+    expect(await d.request(task)).toMatchObject({ type: "reply" });
     expect(await row(d, CLI)).toMatchObject({ archived: false });
     // Codex is started again for it: else the thread would come back with the next list.
     process.kill(d.servers()[0]!, "SIGKILL");

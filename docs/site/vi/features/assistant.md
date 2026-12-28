@@ -25,7 +25,7 @@
 | --- | --- |
 | Xem | Liệt kê dự án và phiên, đọc bản ghi, tìm trong bản ghi, git status và diff, mức dùng |
 | Điều khiển | Bắt đầu, gửi tới, ngắt, đóng, cấu hình, fork, tua lại, đổi tên, lưu trữ và xóa phiên của dự án có quyền. Gửi tới nhiều phiên cùng lúc hiện một thẻ với một hàng cho mỗi phiên; bỏ chọn hàng bạn không muốn |
-| Lịch chạy | Tạo, đổi, tạm dừng, chạy và xóa tác vụ định kỳ của dự án có quyền, và cho biết các lần chạy đã làm gì. Mỗi thay đổi sẽ xin phép bạn và hiện dự án, lịch, chế độ quyền và toàn bộ prompt |
+| Lịch chạy | Tạo, đổi, tạm dừng, chạy và xóa tác vụ định kỳ của dự án có quyền, và cho biết các lần chạy đã làm gì. Mỗi thay đổi sẽ xin phép bạn và hiện dự án, lịch, chế độ quyền và toàn bộ prompt. Với tác vụ tiếp tục một phiên có sẵn, nó chỉ đổi được tên và thời gian |
 | Theo dõi | Được đánh thức khi phiên được theo dõi xong, hỏi, cần quyền hoặc lỗi. Phiên do Assistant bắt đầu được theo dõi theo mặc định |
 | Cài đặt | Đọc và đổi cài đặt, cài đặt dự án, dự án, worktree và side. Một thay đổi sẽ xin phép bạn |
 | Mod, MCP, skill | Liệt kê, cài, bật hoặc tắt (phạm vi người dùng) |

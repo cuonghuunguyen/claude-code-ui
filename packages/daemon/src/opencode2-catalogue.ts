@@ -329,6 +329,12 @@ export function createOpenCode2Catalogue(ctx: CatalogueContext, o: OpenCode2Cata
       }
       return cwd && ctx.allowed(cwd) ? { cwd, transcript: false } : undefined;
     },
+    stored: async (id) => {
+      const client = await server.client().catch((err) => Promise.reject(failure(err)));
+      const gone = await notFound();
+      const row = await client.session.get({ sessionID: id }).catch((err) => (gone(err) ? undefined : Promise.reject(failure(err))));
+      return row ? { cwd: row.location.directory, archived: !!row.time?.archived } : undefined;
+    },
     title: async (s) => meta.get(s.id)?.title ?? "New session",
     rename: async (id, cwd, title) => {
       try {
