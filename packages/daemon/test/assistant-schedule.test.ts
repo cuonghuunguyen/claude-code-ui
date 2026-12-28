@@ -219,6 +219,9 @@ describe("managing a task", () => {
     expect(timed.rows).toMatchObject({ "Run in": "Existing session", "Permission mode": "The session's own", Engine: "The session's own" });
     await call("schedule_update", { taskId: id, schedule: { kind: "cron", expr: "*/10 * * * *" } });
     expect(tasks()[0]).toMatchObject({ prompt: "old", schedule: { expr: "*/10 * * * *" } });
+    await call("schedule_pause", { taskId: id, paused: true });
+    expect((await card("schedule_pause", { taskId: id, paused: false })).rows.Problem).toBeUndefined();
+    expect((await call("schedule_pause", { taskId: id, paused: false })).task.state).toBe("active");
     expect(tasks()[0]!.mode).toBeUndefined();
   });
 

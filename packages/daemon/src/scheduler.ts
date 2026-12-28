@@ -612,8 +612,9 @@ export function createScheduler(deps: SchedulerDeps) {
       let looked: { id: string; cwd: string } | undefined;
       const target = "target" in change ? sessionIdOf(change.target) : sessionIdOf(before?.target);
       const places = "target" in change || "cwd" in change || (!before?.enabled && change.enabled === true);
+      // Another author resumes such a task, and changes none of what runs.
+      if (by !== "user" && target && ("target" in change || "cwd" in change)) return bad(ONLY_USER_SESSION);
       if (before && deps.visible(before.cwd) && target && places) {
-        if (by !== "user") return bad(ONLY_USER_SESSION);
         const at = await lookup(target);
         if ("code" in at) return at;
         looked = { id: target, ...at };
@@ -638,7 +639,8 @@ export function createScheduler(deps: SchedulerDeps) {
         const unset = Object.fromEntries(Object.keys(change).filter((k) => change[k] === null).map((k) => [k, undefined]));
         // `checked.task` last: it carries the defaults of the unset fields.
         const task = JSON.parse(JSON.stringify({ ...current, ...unset, ...checked.task, updatedAt: t, ...((retimed || resumed) && { from: t }) })) as ScheduledTask;
-        if (task.enabled) delete task.pauseReason;
+        // It names the session of the old target.
+        if (task.enabled || "target" in change) delete task.pauseReason;
         store.tasks.change((d) => (d.tasks[id] = task));
         if (resumed) store.runs.change((d) => void delete d.tasks[id]?.failures);
         changed();

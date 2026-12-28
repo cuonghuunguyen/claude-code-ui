@@ -12,7 +12,7 @@ import type { ScheduledRun, ScheduledTaskInput, ServerMessage } from "@claude-ui
 import { scheduledPromptOf, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@claude-ui/protocol";
 import { createDaemon } from "../src/server.ts";
 import { createSettings } from "../src/settings.ts";
-import { calls, fakeQuery, inputs, limitQuery, limitState, permissionQuery, permissionResults } from "./fake-query.ts";
+import { calls, clearQuery, fakeQuery, inputs, limitQuery, limitState, permissionQuery, permissionResults } from "./fake-query.ts";
 import { FINISH_DELAY_MS } from "../src/push.ts";
 
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
@@ -448,5 +448,36 @@ describe("a scheduled task in an existing session", { timeout: 30_000 }, () => {
     const t = await h.make();
     expect(await h.run(t.id)).toMatchObject({ outcome: "failed", reason: { code: "prompt_failed" }, sessionId: ID });
     expect([h.store.deleted, h.store.tagged, h.store.renamed]).toEqual([[], [], []]);
+  });
+
+  it("loads it again for the next run after its CLI failed", async () => {
+    let crash = true;
+    const ok = textQuery("done") as unknown as typeof fakeQuery;
+    const query = ((a: Parameters<typeof fakeQuery>[0]) => {
+      if (!crash || a.options!.persistSession === false) return ok(a);
+      const stream = (async function* () {
+        for await (const _ of a.prompt) {
+          crash = false;
+          throw new Error("CLI crashed");
+        }
+      })();
+      const controls = Object.entries(fakeQuery(a)).filter(([k]) => !["next", "return", "throw"].includes(k));
+      return Object.assign(stream, Object.fromEntries(controls));
+    }) as never;
+    const h = await stored({ query });
+    const t = await h.make();
+    expect(await h.run(t.id)).toMatchObject({ outcome: "failed" });
+    expect(await h.run(t.id, 2)).toMatchObject({ outcome: "finished", sessionId: ID });
+  });
+
+  it("moves the task to the session that /clear went on in", async () => {
+    const h = await stored({ query: clearQuery as never });
+    const t = await h.make();
+    expect((await h.client.request({ type: "session.prompt", sessionId: ID, text: "hi", images: [] })).type).toBe("reply");
+    await vi.waitFor(async () => expect((await h.client.request({ type: "session.prompt", sessionId: ID, text: "/clear", images: [] })).type).toBe("reply"));
+    await vi.waitFor(async () => {
+      const [row] = (await h.client.request({ type: "schedule.list" })).result.tasks;
+      expect(row).toMatchObject({ id: t.id, target: { kind: "session", sessionId: expect.not.stringMatching(ID) } });
+    });
   });
 });

@@ -531,6 +531,47 @@ describe("a task in an existing session", () => {
   });
 });
 
+describe("what an existing session target guards", () => {
+  it("does not steer a turn that starts while the session syncs", async () => {
+    const { dir } = fresh();
+    let busy: string | undefined;
+    const sent: string[] = [];
+    const start = createScheduleStart({
+      allowed: (p: string) => p,
+      storedSession: async () => ({ cwd: dir, archived: false }),
+      sessionBusy: () => busy,
+      openSession: async () => ({ id: "mine", cwd: dir, info: () => ({ permissionMode: "default" }) }) as never,
+      sendPrompt: async (_s: never, text: string, _i: never, stillWanted: () => boolean) => {
+        busy = "A turn is running in this session";
+        if (!stillWanted()) return { code: "cancelled", message: "cancelled" };
+        sent.push(text);
+      },
+    } as never);
+    const task = { id: "t", name: "t", prompt: "p", cwd: dir, target: { kind: "session", sessionId: "mine" } } as never;
+    expect(await start(task, { id: "r" }, { session: async () => {}, wanted: () => true, signal: new AbortController().signal })).toEqual({ skipped: { code: "session_busy", message: busy } });
+    expect(sent).toEqual([]);
+  });
+
+  it("follows the session that /clear made, and leaves the task when the old one is deleted", async () => {
+    const { dir, clock } = fresh();
+    const d = daemon(dir, clock);
+    const t = await d.create(hourly, { target: { kind: "session", sessionId: "mine" } });
+    await d.s.sessionMoved("mine", "heir");
+    await d.s.sessionGone("mine");
+    expect(d.row(t.id)).toMatchObject({ enabled: true, target: { sessionId: "heir" } });
+  });
+
+  it("drops the pause reason when the target changes", async () => {
+    const { dir, clock } = fresh();
+    const d = daemon(dir, clock);
+    const t = await d.create(hourly, { target: { kind: "session", sessionId: "mine" } });
+    await d.s.sessionGone("mine");
+    await d.s.update(t.id, { target: { kind: "main" } }, "user");
+    expect(d.row(t.id)).toMatchObject({ enabled: false, target: { kind: "main" } });
+    expect(d.row(t.id).pauseReason).toBeUndefined();
+  });
+});
+
 describe("an end time", () => {
   it("starts nothing at or after it, also no catch-up, and turns the task off", async () => {
     const { dir, clock } = fresh();

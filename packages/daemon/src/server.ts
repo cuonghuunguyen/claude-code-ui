@@ -1978,6 +1978,13 @@ export function createDaemon(opts: {
       link: (id, link) => settings.set(id, link),
       storedSession,
       openSession: async (id) => {
+        const failed = sessions.get(id);
+        // A CLI that failed leaves the session in error until it is loaded again; without a tab nobody loses its view.
+        if (failed && !failed.isLive() && !holds.get(id)) {
+          sessions.delete(id);
+          syncRunning();
+          await failed.close().catch((e) => console.error(`session ${id}: closing before its reload failed:`, e));
+        }
         const s = await findSession(id);
         if (s) return s;
         const refused = refusals.get(id);
