@@ -1,6 +1,6 @@
 // The Scheduled task tools (docs/spec.md "Assistant: scheduled tasks", "Scheduled tasks from any session"): one builder; a `ScheduleScope` says whose tasks, folders and modes.
 import { z } from "zod";
-import { DEFAULT_ENGINE, EFFORTS, ENGINES, type Effort, type Engine, type PermissionMode, type ScheduledRun, type ScheduledTaskInput, type ScheduledTaskPatch, type ScheduledTaskRow, type ScheduleSpec } from "@claude-ui/protocol";
+import { DEFAULT_ENGINE, EFFORTS, ENGINES, type Effort, type Engine, type PermissionMode, type ScheduledRun, type ScheduledTaskInput, type ScheduledTaskPatch, type ScheduledTaskRow, type ScheduleHistoryResult, type ScheduleSpec } from "@claude-ui/protocol";
 import { nextRuns, scheduleError } from "@claude-ui/protocol/schedule";
 import { ToolError, type DaemonToolCtx, type DaemonToolGroup, type PermissionDetails } from "./daemon-mcp.ts";
 import { gitDirsOf } from "./git.ts";
@@ -37,11 +37,12 @@ type Args = {
   effort?: Effort;
   mode?: (typeof MODES)[number];
   paused?: boolean;
+  side?: string;
 };
 type Op = "create" | "update" | "pause" | "run" | "delete";
 /** A task as the card describes it. */
 type View = Pick<ScheduledTaskInput, "name" | "prompt" | "cwd" | "target" | "schedule" | "engine" | "model" | "effort" | "mode" | "checkCommand" | "endAt"> & { project: string; timeZone: string; enabled: boolean };
-type Plan = { before?: View; after: View; input?: ScheduledTaskInput; patch?: ScheduledTaskPatch; note?: string; /** The resolved mode: the card pins it. */ resolved?: PermissionMode };
+type Plan = { host: ScheduleHost; before?: View; after: View; input?: ScheduledTaskInput; patch?: ScheduledTaskPatch; note?: string; /** The resolved mode: the card pins it. */ resolved?: PermissionMode };
 
 const daemonZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const viewOf = (t: ScheduledTaskRow, project: string): View => ({ name: t.name, prompt: t.prompt, cwd: t.cwd, project, target: t.target, schedule: t.schedule, timeZone: t.timeZone, enabled: t.enabled, engine: t.engine, model: t.model, effort: t.effort, mode: t.mode, checkCommand: t.checkCommand, endAt: t.endAt });
@@ -51,13 +52,56 @@ type ScheduleTool = DaemonToolGroup["tools"][number];
 export type ScheduleToolDeps = Pick<AssistantDeps, "scheduler" | "appSettings" | "sessions" | "models"> & { catalogues: Pick<AssistantDeps["catalogues"], "byName"> };
 export type ResolveArgs = Parameters<ReturnType<typeof runSettings>["resolve"]>[1];
 
+type Failure = { code: string; message: string };
+/** The daemon that keeps a task, or would keep a new one: this one, or a Side's (assistant/schedule.ts). */
+export type ScheduleHost = {
+  /** Shown on the card; absent: this computer. */
+  side?: string;
+  /** Reads what `projectDefaults`, `engineOff` and `resolve` answer from: before a create, or a change of what runs. */
+  load?(cwd: string): Promise<void>;
+  create(input: ScheduledTaskInput): Promise<ScheduledTaskRow | Failure>;
+  update(id: string, patch: ScheduledTaskPatch): Promise<ScheduledTaskRow | Failure>;
+  remove(id: string): Promise<object>;
+  runNow(id: string): Promise<ScheduledRun | Failure>;
+  history(id: string): Promise<ScheduleHistoryResult | Failure>;
+  projectDefaults(cwd: string): { engine: Engine; model?: string };
+  engineOff(engine: Engine): string | undefined;
+  resolve(from: string, a: ResolveArgs): { model?: string; mode: PermissionMode; note?: string };
+  /** undefined: the host checks on save. */
+  isRepo(cwd: string): boolean | undefined;
+};
+
+export function localHost(deps: ScheduleToolDeps, resolve: ScheduleHost["resolve"]): ScheduleHost {
+  return {
+    create: (i) => deps.scheduler().create(i),
+    update: (id, p) => deps.scheduler().update(id, p),
+    remove: (id) => deps.scheduler().remove(id),
+    runNow: (id) => deps.scheduler().runNow(id),
+    history: async (id) => deps.scheduler().history(id),
+    // The Project's Engine and its model, which a task without its own runs on.
+    projectDefaults(cwd) {
+      const settings = deps.appSettings.get();
+      const o = projectOverrides(settings, cwd);
+      return { engine: o.engine ?? settings.sessions.engine ?? DEFAULT_ENGINE, model: o.model };
+    },
+    engineOff: runSettings(deps).engineOff,
+    resolve,
+    isRepo: (cwd) => !!gitDirsOf(cwd),
+  };
+}
+
 /** Who calls: the Assistant, or a normal session (schedule-session.ts). */
 export type ScheduleScope = {
   /** Tasks this caller may see. `dirs`: the folders a `project` filter matches. */
-  tasks(ctx: Ctx): Promise<{ task: ScheduledTaskRow; project: string; dirs: string[] }[]>;
+  tasks(ctx: Ctx): Promise<{ task: ScheduledTaskRow; project: string; dirs: string[]; side?: string; host(): Promise<ScheduleHost> }[]>;
   /** The start folder for `project`; throws ToolError. */
-  folder(ctx: Ctx, project?: string): Promise<{ cwd: string; project: string }>;
-  resolve(from: string, a: ResolveArgs): { model?: string; mode: PermissionMode; note?: string };
+  folder(ctx: Ctx, project?: string, side?: string): Promise<{ cwd: string; project: string; host: ScheduleHost }>;
+  /** The caller can name a Side. */
+  sideArg?: true;
+  /** What the list leaves out, told with it. */
+  notes?(): string[];
+  /** Why a task that is not listed cannot be read now; undefined: it is as unknown as a made-up id. */
+  missing?(ctx: Ctx, taskId: string): Promise<string | undefined>;
   engine(ctx: Ctx): Engine;
   /** Session scope: `project` is optional on create and absent on list. */
   ownProject?: true;
@@ -69,8 +113,6 @@ export type ScheduleScope = {
 };
 
 export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope): ScheduleTool[] {
-  const { engineOff } = runSettings(deps);
-
   /** A result of the scheduler, or its refusal as the tool's. */
   function ok<T>(r: T): Exclude<T, { code: string; message: string }> {
     if (r && typeof r === "object" && "code" in r) throw new ToolError(String((r as unknown as { message: string }).message));
@@ -80,37 +122,33 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
   /** A task the caller may not see is as unknown as a made-up id. */
   async function taskOf(ctx: Ctx, taskId: string) {
     const hit = (await scope.tasks(ctx)).find((t) => t.task.id === taskId);
-    if (!hit) throw new ToolError(`unknown scheduled task ${taskId}`);
+    if (!hit) throw new ToolError((await scope.missing?.(ctx, taskId)) ?? `unknown scheduled task ${taskId}`);
     return hit;
   }
 
-  /** The Project's Engine and its model, which a task without its own runs on. */
-  function projectDefaults(cwd: string) {
-    const settings = deps.appSettings.get();
-    const o = projectOverrides(settings, cwd);
-    return { engine: o.engine ?? settings.sessions.engine ?? DEFAULT_ENGINE, model: o.model };
-  }
-  const checkEngine = (engine: Engine) => {
-    const off = engineOff(engine);
+  const checkEngine = (host: ScheduleHost, engine: Engine) => {
+    const off = host.engineOff(engine);
     if (off) throw new ToolError(off);
   };
   const checkSchedule = (v: View) => {
     const error = scheduleError(v.schedule, v.timeZone, Date.now(), v.endAt);
     if (error) throw new ToolError(error);
   };
-  const checkWorktree = (v: View) => {
-    if (v.target.kind === "worktree" && !gitDirsOf(v.cwd)) throw new ToolError("A new worktree needs a git repository");
+  const checkWorktree = (host: ScheduleHost, v: View) => {
+    if (v.target.kind === "worktree" && host.isRepo(v.cwd) === false) throw new ToolError("A new worktree needs a git repository");
   };
 
   /** Every check and the task as it will be, without a write: the card and the run use the same, so they cannot differ. */
   async function plan(ctx: Ctx, op: Op, a: Args): Promise<Plan> {
     const from = ctx.sessionId;
     if (op === "create") {
-      const dir = await scope.folder(ctx, a.project);
+      const dir = await scope.folder(ctx, a.project, a.side);
+      const host = dir.host;
       const engine = a.engine ?? scope.engine(ctx);
-      checkEngine(engine);
-      const project = projectDefaults(dir.cwd);
-      const r = scope.resolve(from, { engine, model: a.model, mode: a.mode, prompt: a.prompt, autoModel: project.engine === engine ? project.model : undefined });
+      await host.load?.(dir.cwd);
+      checkEngine(host, engine);
+      const project = host.projectDefaults(dir.cwd);
+      const r = host.resolve(from, { engine, model: a.model, mode: a.mode, prompt: a.prompt, autoModel: project.engine === engine ? project.model : undefined });
       const input: ScheduledTaskInput = {
         name: a.name!,
         prompt: a.prompt!,
@@ -126,18 +164,21 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
       };
       const after: View = { ...input, project: dir.project, timeZone: input.timeZone!, enabled: true };
       checkSchedule(after);
-      checkWorktree(after);
-      return { input, after, note: r.note, resolved: r.mode };
+      checkWorktree(host, after);
+      return { host, input, after, note: r.note, resolved: r.mode };
     }
-    const { task, project } = await taskOf(ctx, a.taskId!);
+    const entry = await taskOf(ctx, a.taskId!);
+    const { task, project } = entry;
+    const host = await entry.host();
     const before = viewOf(task, project);
-    if (op === "run" || op === "delete") return { before, after: before };
+    if (op === "run" || op === "delete") return { host, before, after: before };
     if (op === "pause") {
       const after = { ...before, enabled: !a.paused };
       if (after.enabled && !before.enabled) checkSchedule(after);
-      return { before, after, patch: { enabled: after.enabled } };
+      return { host, before, after, patch: { enabled: after.enabled } };
     }
-    const { taskId: _, ...changes } = a;
+    if (a.side !== undefined && a.project === undefined) throw new ToolError("`side` goes with `project`.");
+    const { taskId: _, side: _side, ...changes } = a;
     if (!Object.values(changes).some((v) => v !== undefined)) throw new ToolError("Give at least one field to change.");
     // That session can have any mode: no text of the Assistant runs there.
     if (task.target?.kind === "session" && (["prompt", "project", "newWorktree", "engine", "model", "effort", "mode"] as const).some((k) => a[k] !== undefined)) throw new ToolError(SESSION_ONLY_USER);
@@ -149,7 +190,8 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
     };
     for (const k of ["name", "prompt", "schedule", "timeZone", "effort", "model"] as const) if (a[k] !== undefined) set(k, a[k]);
     if (a.project !== undefined) {
-      const dir = await scope.folder(ctx, a.project);
+      const dir = await scope.folder(ctx, a.project, a.side);
+      if (dir.host.side !== host.side) throw new ToolError("A task cannot move to another computer. Create it there and delete this one.");
       // An unchanged folder stays out of the patch: the scheduler refuses a folder change of a task with a check command.
       if (dir.cwd !== before.cwd) {
         if (task.checkCommand !== undefined) throw new ToolError("This task has a check command. Only the user can move it to another project.");
@@ -158,10 +200,12 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
       after.project = dir.project;
     }
     if (a.newWorktree !== undefined) set("target", { kind: a.newWorktree ? "worktree" : "main" });
+    const runsChange = (["prompt", "project", "newWorktree", "engine", "model", "effort", "mode"] as const).some((k) => a[k] !== undefined);
+    if (runsChange) await host.load?.(after.cwd);
     if (a.engine !== undefined) {
-      checkEngine(a.engine);
+      checkEngine(host, a.engine);
       // The model and effort belong to the old Engine.
-      if (a.engine !== (before.engine ?? projectDefaults(before.cwd).engine)) {
+      if (a.engine !== (before.engine ?? host.projectDefaults(before.cwd).engine)) {
         if (a.model === undefined) set("model", undefined);
         if (a.effort === undefined) set("effort", undefined);
       }
@@ -170,10 +214,10 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
     let note: string | undefined;
     let resolved: PermissionMode | undefined;
     // What runs changes: the mode is resolved again, so no text of the Assistant runs in bypass or with an unset mode.
-    if ((["prompt", "project", "newWorktree", "engine", "model", "effort", "mode"] as const).some((k) => a[k] !== undefined)) {
-      const defaults = projectDefaults(after.cwd);
+    if (runsChange) {
+      const defaults = host.projectDefaults(after.cwd);
       const engine = after.engine ?? defaults.engine;
-      const r = scope.resolve(from, {
+      const r = host.resolve(from, {
         engine,
         model: after.model,
         mode: a.mode ?? (task.mode === "bypassPermissions" ? undefined : task.mode),
@@ -189,8 +233,8 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
       if (mode !== task.mode) set("mode", mode);
     }
     if (a.schedule !== undefined || a.timeZone !== undefined) checkSchedule(after);
-    if (a.project !== undefined || a.newWorktree !== undefined) checkWorktree(after);
-    return { before, after, patch, note, resolved };
+    if (a.project !== undefined || a.newWorktree !== undefined) checkWorktree(host, after);
+    return { host, before, after, patch, note, resolved };
   }
 
   /** The mode of each approved card, by call. A denied one leaves nothing. */
@@ -220,13 +264,14 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
     return next === undefined ? "None" : timeWords(next, v.timeZone);
   }
 
-  function rows(op: Op, { before, after, note }: Plan): PermissionDetails {
+  function rows(op: Op, { host, before, after, note }: Plan): PermissionDetails {
     const changed = (words: (v: View) => string) => {
       const next = words(after);
       const old = before && words(before);
       return old === undefined || old === next ? next : `${old} → ${next}`;
     };
     return [
+      ...(host.side ? [{ label: "Side", value: host.side }] : []),
       ...(before && before.name !== after.name ? [{ label: "Name", value: `${before.name} → ${after.name}` }] : []),
       { label: "Project", value: changed(projectWords) },
       { label: "Schedule", value: changed(whenWords) },
@@ -246,6 +291,7 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
       [
         ["Task", "taskId"],
         ["Name", "name"],
+        ["Side", "side"],
         ["Project", "project"],
         ["Schedule", "schedule"],
         ["Time zone", "timeZone"],
@@ -291,11 +337,12 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
     ...(r.reason && { reason: r.reason.message }),
     ...(r.sessionId && { sessionId: r.sessionId }),
   });
-  function row(t: ScheduledTaskRow, project: string, max = 200) {
+  function row(t: ScheduledTaskRow, project: string, max = 200, side?: string) {
     return {
       taskId: t.id,
       name: t.name,
       project,
+      ...(side && { side }),
       path: t.cwd,
       schedule: t.schedule,
       when: scheduleWords(t.schedule),
@@ -336,8 +383,9 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
     effort: z.enum(EFFORTS as [Effort, ...Effort[]]).optional(),
     mode: z.enum(MODES).optional(),
   };
-  const createShape = scope.ownProject ? { ...fields, project: project.optional() } : fields;
-  const updateShape = { taskId, ...fields, name: fields.name.optional(), prompt: fields.prompt.optional(), project: project.optional(), schedule: fields.schedule.optional() };
+  const side = (scope.sideArg ? { side: z.string().min(1).max(200).optional() } : {}) as { side: z.ZodOptional<z.ZodString> };
+  const createShape = scope.ownProject ? { ...fields, project: project.optional() } : { ...fields, ...side };
+  const updateShape = { taskId, ...side, ...fields, name: fields.name.optional(), prompt: fields.prompt.optional(), project: project.optional(), schedule: fields.schedule.optional() };
   const pauseShape = { taskId, paused: z.boolean() };
   const idShape = { taskId };
   const searchHint = "scheduled task cron recurring repeat every day automation";
@@ -345,21 +393,24 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
 
   const save = async (ctx: DaemonToolCtx, op: "create" | "update", a: Args) => {
     const p = await approved(ctx, op, a);
-    const task = ok(op === "create" ? await deps.scheduler().create(p.input) : await deps.scheduler().update(a.taskId!, p.patch));
-    return { task: row(task, p.after.project), ...(p.note && { modeNote: p.note.replace("the worker runs", "the task runs") }) };
+    const task = ok(op === "create" ? await p.host.create(p.input!) : await p.host.update(a.taskId!, p.patch!));
+    return { task: row(task, p.after.project, 200, p.host.side), ...(p.note && { modeNote: p.note.replace("the worker runs", "the task runs") }) };
   };
 
   const tools: ScheduleTool[] = [
     {
       name: "schedules_list",
       description: scope.words.list,
-      shape: scope.ownProject ? {} : { project: project.optional() },
+      shape: scope.ownProject ? {} : { project: project.optional(), ...side },
       permission: "allow",
       searchHint,
-      run: async (ctx, a: { project?: string }) => {
-        const only = a.project === undefined ? undefined : (await scope.folder(ctx, a.project)).cwd;
+      run: async (ctx, a: { project?: string; side?: string }) => {
+        if (a.side !== undefined && a.project === undefined) throw new ToolError("`side` goes with `project`.");
+        const only = a.project === undefined ? undefined : await scope.folder(ctx, a.project, a.side);
         const zone = daemonZone();
-        return { now: timeWords(Date.now(), zone), timeZone: zone, tasks: (await scope.tasks(ctx)).filter((t) => !only || t.dirs.includes(only)).map((t) => row(t.task, t.project)) };
+        const tasks = (await scope.tasks(ctx)).filter((t) => !only || (t.dirs.includes(only.cwd) && t.side === only.host.side)).map((t) => row(t.task, t.project, 200, t.side));
+        const notes = scope.notes?.() ?? [];
+        return { now: timeWords(Date.now(), zone), timeZone: zone, tasks, ...(notes.length && { notes }) };
       },
     },
     {
@@ -370,8 +421,8 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
       searchHint,
       run: async (ctx, a: { taskId: string; limit?: number }) => {
         const t = await taskOf(ctx, a.taskId);
-        const { runs } = ok(deps.scheduler().history(a.taskId));
-        return { task: row(t.task, t.project, PROMPT_CUT), runs: runs.slice(0, a.limit ?? 20).map((r) => runRow(r, t.task.timeZone)) };
+        const { runs } = ok(await (await t.host()).history(a.taskId));
+        return { task: row(t.task, t.project, PROMPT_CUT, t.side), runs: runs.slice(0, a.limit ?? 20).map((r) => runRow(r, t.task.timeZone)) };
       },
     },
     {
@@ -401,7 +452,7 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
       ...card("pause", pauseShape, (i) => (i.paused === false ? "Resume" : "Pause")),
       run: async (ctx, a: Args) => {
         const p = await approved(ctx, "pause", a);
-        return { task: row(ok(await deps.scheduler().update(a.taskId!, p.patch)), p.after.project) };
+        return { task: row(ok(await p.host.update(a.taskId!, p.patch!)), p.after.project, 200, p.host.side) };
       },
     },
     {
@@ -413,7 +464,7 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
       ...card("run", idShape, () => "Run"),
       run: async (ctx, a: Args) => {
         const p = await approved(ctx, "run", a);
-        return { run: runRow(ok(await deps.scheduler().runNow(a.taskId!)), p.after.timeZone) };
+        return { run: runRow(ok(await p.host.runNow(a.taskId!)), p.after.timeZone) };
       },
     },
     {
@@ -424,8 +475,8 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
       searchHint,
       ...card("delete", idShape, () => "Delete"),
       run: async (ctx, a: Args) => {
-        await approved(ctx, "delete", a);
-        ok(await deps.scheduler().remove(a.taskId!));
+        const p = await approved(ctx, "delete", a);
+        ok(await p.host.remove(a.taskId!));
         return { deleted: true };
       },
     },

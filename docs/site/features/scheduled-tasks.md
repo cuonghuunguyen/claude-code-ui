@@ -21,7 +21,7 @@ Say it in any session, for example "Every weekday at 9 triage new issues". The a
 - Only tasks of the session's own project.
 - The permission mode of the task is never above the session's.
 - A session that a schedule started cannot change tasks.
-- Not on a Side (WSL, Docker, SSH).
+- In a session on a Side (WSL, Docker, SSH), the task belongs to that computer and runs there.
 - This is not `/loop` (stops with the conversation) and not `/schedule` (runs in the cloud).
 
 ## Continue an existing session
@@ -32,6 +32,14 @@ Pick **Existing session**, or use **Schedule in this session** in the session's 
 
 Each task lists its history: time, trigger, outcome and, for a skipped, failed or caught-up run, the reason. A run with a session opens it. **Run now** starts a run at once; **Pause** stops the schedule until **Resume**. A run that asks for permission shows **Needs you**. Without an answer, the request is denied after the permission timeout (**Advanced**; default 30 minutes, 0 waits without limit).
 
+## On another computer (WSL, Docker, SSH)
+
+Pick a project of a Side. The task is stored and run by Claude UI there, so it runs also while this computer is off, as long as Claude UI there runs. The Scheduled page lists all tasks together and names the computer of each.
+
+- Claude UI that was started from this computer stops when it is idle and no computer is connected. A missed time runs once after the next connection (up to 7 days late). To keep the times, start Claude UI on that machine yourself.
+- While the Side is not connected, its tasks are read-only and dated; **Connect** makes them live. After the reconnect you get a notification for a failed run, a paused task or a session that waits for you.
+- A Side with an older Claude UI cannot take tasks: update it.
+
 ## The computer must be awake
 
-Tasks run only while this computer is on and awake. A missed time runs once after it wakes (up to 7 days late). **Keep computer awake** holds the computer awake only while a session runs.
+Tasks run only while their computer is on and awake. A missed time runs once after it wakes (up to 7 days late). **Keep computer awake** holds the computer awake only while a session runs.

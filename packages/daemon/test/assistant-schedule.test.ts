@@ -30,12 +30,14 @@ const ZONE = "Europe/Prague";
 const NOW = Date.parse("2026-12-28T09:00:00Z");
 beforeEach(() => void (vi.useFakeTimers({ toFake: ["Date"] }), vi.setSystemTime(NOW)));
 
-function setup(o: { mode?: string; full?: string[] } = {}) {
-  const levels: Record<string, AccessLevel> = Object.fromEntries([FULL, ...(o.full ?? [])].map((p) => [p, "full" as const]));
+function setup(o: { mode?: string; full?: string[]; far?: ReturnType<typeof farSide>; noLocal?: boolean } = {}) {
+  const levels: Record<string, AccessLevel> = Object.fromEntries([...(o.noLocal ? [] : [FULL]), ...(o.full ?? [])].map((p) => [p, "full" as const]));
   const levelOf = (cwd: string): AccessLevel => levels[cwd] ?? "none";
   const access = {
     levelOf,
     storedHasAccess: (p: string) => levelOf(p) === "full",
+    grantedOn: () => o.far?.granted ?? [],
+    sideLevelOf: (_side: string, path: string): AccessLevel => (o.far?.granted.includes(path) ? "full" : "none"),
     need(cwd: string, project = cwd) {
       if (levelOf(cwd) !== "full") throw new ToolError(`No access to ${project}: call request_access and wait for the user's answer.`);
     },
@@ -79,6 +81,9 @@ function setup(o: { mode?: string; full?: string[] } = {}) {
     catalogues: { byName: () => ({}) },
     appSettings: { get: () => settings },
     scheduler: () => scheduler,
+    sideOf: () => undefined,
+    sides: o.far && { list: () => [{ id: "ssh:dev", label: "SSH: dev", state: o.far!.state === "offline" ? "off" : "ready" }], call: o.far.call },
+    sideSchedules: o.far && (() => o.far!.schedules),
   } as unknown as AssistantDeps;
   const tools = scheduleTools(deps, access as never);
   const tool = (name: string) => tools.find((t) => t.name === name)!;
@@ -92,6 +97,39 @@ function setup(o: { mode?: string; full?: string[] } = {}) {
     return { title, rows: Object.fromEntries(c.details.map((r) => [r.label, r.value])), allow: () => c.onAllow?.() };
   };
   return { call, card, tool, settings, scheduler, store, started, setMode: (m: string) => void (mode = m), tasks: () => scheduler.list().tasks };
+}
+
+/** A Side with the Project /srv/app (access) and, inside it, /srv/app/secret (none); `sent`: every request it got. */
+function farSide(state: "ready" | "old" | "offline" = "ready") {
+  const row = (id: string, cwd: string) => ({ id, name: `Far ${id}`, prompt: "p", cwd, side: "ssh:dev", target: { kind: "main" }, schedule: { kind: "manual" }, timeZone: ZONE, enabled: true, createdAt: 0, updatedAt: 0, from: 0, nextRuns: [] });
+  const tasks = [row("f1", "/srv/app"), row("f2", "/srv/app/secret")];
+  const sent: { type: string; side?: string; author?: string }[] = [];
+  const far = {
+    state,
+    granted: ["/srv/app"],
+    sent,
+    changes: () => sent.filter((m) => m.type.startsWith("schedule.") && m.type !== "schedule.list"),
+    call: async (_id: string, msg: { type: string; side?: string; author?: string; task?: object; taskId?: string; patch?: object }) => {
+      sent.push(msg);
+      const result =
+        msg.type === "session.list"
+          ? { sessions: [], projects: ["/srv/app", "/srv/app/secret", "/srv/shop-web"], engines: [{ engine: "claude" }] }
+          : msg.type === "settings.get"
+            ? { settings: { sessions: {}, projects: { overrides: {} } } }
+            : msg.type === "models.list"
+              ? { models: [{ value: "default", supportsAutoMode: false }] }
+              : msg.type === "schedule.history"
+                ? { runs: [] }
+                : { task: row("f3", "/srv/app") };
+      return { type: "reply", reqId: "", result };
+    },
+    schedules: {
+      list: async () => ({ tasks: tasks as never, features: [], sides: [{ side: "ssh:dev", label: "SSH: dev", state: far.state }] }),
+      ownerOf: (id: string) => (tasks.some((t) => t.id === id) ? "ssh:dev" : undefined),
+      refuse: () => (far.state === "ready" ? undefined : far.state === "old" ? { code: "side_unsupported", message: "Update Claude UI there" } : { code: "side_not_ready", message: "not running" }),
+    },
+  };
+  return far;
 }
 
 const PROMPT = "Triage the new issues.\nLabel each one.";
@@ -287,3 +325,51 @@ it.each([
   ["*/7 * * * *", "Cron: */7 * * * *"],
   ["0 9 1 * 1", "Cron: 0 9 1 * 1"],
 ])("scheduleWords(%s) is %s", (expr, words) => expect(scheduleWords({ kind: "cron", expr })).toBe(words));
+
+describe("a task of a project on a Side", () => {
+  const there = { ...weekdays, project: "app" };
+
+  it("creates it there after approval, with the Side on the card", async () => {
+    const far = farSide();
+    const { call, card, tasks } = setup({ far });
+    const { rows } = await card("schedule_create", there);
+    expect(Object.keys(rows)[0]).toBe("Side");
+    expect(rows.Side).toBe("SSH: dev");
+    // A denied card sends no change.
+    expect(far.changes()).toEqual([]);
+    expect((await call("schedule_create", there)).task).toMatchObject({ side: "SSH: dev" });
+    expect(far.changes()).toMatchObject([{ type: "schedule.create", side: "local", author: "agent", task: { cwd: "/srv/app" } }]);
+    expect(tasks()).toEqual([]);
+  });
+
+  it("neither lists nor changes a task of a project without access", async () => {
+    const far = farSide();
+    const { call } = setup({ far });
+    expect((await call("schedules_list")).tasks.map((t: { taskId: string }) => t.taskId)).toEqual(["f1"]);
+    for (const [name, extra] of [["schedule_read", {}], ["schedule_update", { name: "x" }], ["schedule_delete", {}]] as const) await expect(call(name, { taskId: "f2", ...extra })).rejects.toThrow(/^unknown scheduled task f2$/);
+    expect(far.changes()).toEqual([]);
+  });
+
+  it("refuses a project name on two machines with the choices, and a move to another computer", async () => {
+    const far = farSide();
+    far.granted.push("/srv/shop-web");
+    const { call } = setup({ far });
+    await expect(call("schedule_create", weekdays)).rejects.toThrow(/Several projects are named shop-web.*this computer.*SSH: dev \/srv\/shop-web/);
+    await expect(call("schedule_update", { taskId: "f1", project: FULL })).rejects.toThrow("cannot move to another computer");
+    expect(far.changes()).toEqual([]);
+  });
+
+  it("gives the choices when the name is here without access and on a Side with access", async () => {
+    const far = farSide();
+    far.granted.push("/srv/shop-web");
+    const { call } = setup({ far, noLocal: true });
+    await expect(call("schedule_create", weekdays)).rejects.toThrow(/Several projects are named shop-web.*this computer.*SSH: dev \/srv\/shop-web/);
+  });
+
+  it("says why a Side that is not connected or too old takes no task", async () => {
+    await expect(setup({ far: farSide("old") }).call("schedule_create", there)).rejects.toThrow("Update Claude UI there");
+    const off = setup({ far: farSide("offline") });
+    expect((await off.call("schedules_list")).notes).toEqual([expect.stringContaining("side_connect")]);
+    await expect(off.call("schedule_read", { taskId: "f1" })).rejects.toThrow("side_connect");
+  });
+});

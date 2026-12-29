@@ -65,9 +65,15 @@ export type ScheduledTaskRow = ScheduledTask & {
   lastRun?: { at: number; sessionId: string; runId: string };
   last?: ScheduledRun;
   active?: ScheduledRun;
+  /** A request of the active run's session is open. */
+  waiting?: { requestId: string; what: string };
+  /** The Side that owns the task; absent: this daemon. */
+  side?: string;
 };
 export type ScheduleFeature = "checkCommand" | "permissionTimeout" | "sessionTarget" | "endTime";
-export type ScheduleListResult = { tasks: ScheduledTaskRow[]; features: ScheduleFeature[] };
+/** A Side in the list. `old`: its Claude UI must be updated before it takes tasks from here. `offline`: its rows are the last known ones, as of `asOf`. */
+export type ScheduleSide = { side: string; label: string; state: "ready" | "old" | "offline"; features?: ScheduleFeature[]; asOf?: number; attachStarted?: true };
+export type ScheduleListResult = { tasks: ScheduledTaskRow[]; features: ScheduleFeature[]; sides?: ScheduleSide[] };
 export type ScheduleTaskResult = { task: ScheduledTaskRow };
 export type ScheduleRunResult = { run: ScheduledRun };
 /** Newest first. */

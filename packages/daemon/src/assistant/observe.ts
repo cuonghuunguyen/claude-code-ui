@@ -10,7 +10,7 @@ import { ToolError } from "../daemon-mcp.ts";
 import { MAX_DIFF, MAX_FILES, readGit, refusal, type Denied } from "../git-read.ts";
 import { ORCHESTRATION_LIMITS, waitingForUser } from "../orchestration.ts";
 import { PAGE, readSession } from "../session-text.ts";
-import { sideScopeOf, type SideLists, type SideProject, type SideRef } from "./side-scope.ts";
+import { noAccessOn, sideOwner, sideScopeOf, type SideLists, type SideProject, type SideRef } from "./side-scope.ts";
 import type { AssistantTool, AssistantToolSet } from "./tools.ts";
 
 const UNKNOWN = "unknown project or session";
@@ -63,21 +63,6 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     return scope;
   }
 
-  /**
-   * The Project of a Side that holds `cwd`: the longest Project or worktree path of that Side (a nested Project keeps its own).
-   * At one length a Project's own folder wins over a worktree, and a worktree two Projects list goes to the one without access, whatever the list order.
-   */
-  const sideOwner = (lists: SideLists, sideId: string, cwd: string): { project: SideProject; worktree?: string; dir: string } | undefined => {
-    let best: { project: SideProject; worktree?: string; dir: string } | undefined;
-    const full = (p: SideProject) => access.sideLevelOf(sideId, p.path) === "full";
-    for (const q of lists.projects) {
-      if (q.sideId !== sideId) continue;
-      for (const w of q.worktrees) if (within(w.path, cwd) && (!best || w.path.length > best.dir.length || (w.path.length === best.dir.length && best.worktree !== undefined && full(best.project)))) best = { project: q, worktree: w.name, dir: w.path };
-      if (within(q.path, cwd) && (!best || q.path.length > best.dir.length || (q.path.length === best.dir.length && best.worktree !== undefined))) best = { project: q, dir: q.path };
-    }
-    return best;
-  };
-
   /** The Project a `project` argument names, on this computer or (with `side`, or when no local Project matches) on a Side. */
   async function targetOf(arg: string, side: string | undefined): Promise<{ local: Scope; model: Model; side?: undefined } | { local?: undefined; side: SideProject; worktree?: string; dir: string; cwd: string; lists: SideLists }> {
     const sc = sideScopeOf(deps);
@@ -100,7 +85,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     const path = posix.normalize(arg).replace(/(?<=.)\/+$/, "");
     for (const sideId of new Set(lists.projects.map((q) => q.sideId))) {
       if (want && want !== "local" && want.sideId !== sideId) continue;
-      const found = asPath ? sideOwner(lists, sideId, path) : undefined;
+      const found = asPath ? sideOwner(lists, sideId, path, access) : undefined;
       if (found) hits.set(`${sideId}\0${found.project.path}`, { ...found, cwd: path });
       if (!asPath) for (const q of lists.projects) if (q.sideId === sideId && q.name === arg) hits.set(`${sideId}\0${q.path}`, { project: q, dir: q.path, cwd: q.path });
     }
@@ -141,8 +126,6 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     return { ...read, ...(t.side && { side: t.side.side }) };
   }
 
-  const noAccessOn = (project: SideProject) => new ToolError(`No access to ${project.name} on ${project.side}: call request_access with side "${project.side}" and wait for the user's answer.`);
-
   /**
    * A session of a visible Project the Assistant may read, on this computer or a Side; Assistant sessions and Asides look unknown.
    * This computer wins for an id it knows; a Side is asked only when this computer does not have it, or `side` names it.
@@ -169,7 +152,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     if (rows.length > 1) throw new ToolError(`Several Sides have session ${sessionId}: give side (${rows.map((r) => r.side).join(", ")})`);
     const row = rows[0];
     if (!row) throw localError ?? sc.unknownOn(lists, want);
-    const owner = sideOwner(lists, row.sideId, row.cwd)?.project;
+    const owner = sideOwner(lists, row.sideId, row.cwd, access)?.project;
     if (!owner) throw new ToolError(UNKNOWN);
     if (access.sideLevelOf(row.sideId, owner.path) !== "full") throw noAccessOn(owner);
     return { ref: { sideId: row.sideId, side: row.side }, row };
@@ -225,7 +208,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
           const sessions = { running: 0, needsInput: 0, idle: 0, error: 0 };
           for (const s of lists.sessions) {
             if (s.sideId !== p.sideId) continue;
-            const owner = sideOwner(lists, p.sideId, s.cwd)?.project;
+            const owner = sideOwner(lists, p.sideId, s.cwd, access)?.project;
             if (owner !== p) continue;
             if (s.state === "running") sessions.running++;
             else if (s.state === "needs_input") sessions.needsInput++;
@@ -273,7 +256,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
           let added = false;
           for (const s of lists.sessions) {
             if ((want && want !== "local" && s.sideId !== want.sideId) || (t?.side && s.sideId !== t.side.sideId) || (a.state !== undefined && s.state !== a.state)) continue;
-            const owner = sideOwner(lists, s.sideId, s.cwd);
+            const owner = sideOwner(lists, s.sideId, s.cwd, access);
             if (!owner || (t?.side && owner.project.path !== t.side.path) || access.sideLevelOf(s.sideId, owner.project.path) !== "full") continue;
             rows.push({ s, project: owner.project.name, ...(owner.worktree && { worktree: owner.worktree }), side: s.side, at: s.lastActivity });
             added = true;
@@ -365,7 +348,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
           const targets = lists.projects.filter((p) => (t?.side ? p.sideId === t.side.sideId && p.path === t.side.path : !want || want === "local" || p.sideId === want.sideId) && access.sideLevelOf(p.sideId, p.path) === "full");
           // Folders: the Project, its worktrees and each distinct cwd of its sessions (a subfolder): exact folders, never another Project's.
           const jobs = targets.flatMap((p) => {
-            const dirs = new Set([p.path, ...p.worktrees.map((w) => w.path), ...lists.sessions.filter((x) => x.sideId === p.sideId && sideOwner(lists, p.sideId, x.cwd)?.project === p).map((x) => x.cwd)]);
+            const dirs = new Set([p.path, ...p.worktrees.map((w) => w.path), ...lists.sessions.filter((x) => x.sideId === p.sideId && sideOwner(lists, p.sideId, x.cwd, access)?.project === p).map((x) => x.cwd)]);
             return [...dirs].map((cwd) => ({ p, cwd }));
           });
           const seenIds = new Set<string>();
@@ -378,7 +361,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
                 if (m.type !== "sessions.search.result") return;
                 const h = m.hits[0];
                 // A session of a nested Project (or one the Side lists elsewhere) is not this Project's.
-                if (h && sideOwner(lists, p.sideId, m.cwd)?.project === p && !seenIds.has(`${p.sideId}\0${m.sessionId}`)) (seenIds.add(`${p.sideId}\0${m.sessionId}`), found.push({ sessionId: m.sessionId, title: redact(m.title), snippet: h.snippet, side: p.side, at: at.get(`${p.sideId}\0${m.sessionId}`) ?? 0 }));
+                if (h && sideOwner(lists, p.sideId, m.cwd, access)?.project === p && !seenIds.has(`${p.sideId}\0${m.sessionId}`)) (seenIds.add(`${p.sideId}\0${m.sessionId}`), found.push({ sessionId: m.sessionId, title: redact(m.title), snippet: h.snippet, side: p.side, at: at.get(`${p.sideId}\0${m.sessionId}`) ?? 0 }));
               }, ctx.signal);
               if (r.type === "error" && (r.code === "side_not_ready" || r.code === "side_timeout")) unreachable.add(p.side);
             }

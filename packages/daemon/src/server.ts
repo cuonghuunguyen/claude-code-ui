@@ -70,6 +70,7 @@ import type { KeepAwake } from "./keep-awake.ts";
 import { EDITORS, type Launcher, type OpenCommand } from "./open-external.ts";
 import { createRouter, SIDE_GRACE_MINUTES, type Sides } from "./sides.ts";
 import { CALLBACK_PATH, createMcpCallbacks, redirectBase } from "./mcp-callback.ts";
+import { createSideSchedules, SCHEDULES_CAP, type SideSchedules, type SideSchedulesStore } from "./side-schedules.ts";
 import { createSideWorkers } from "./side-workers.ts";
 import { createListVersions } from "./list-versions.ts";
 import { createSessionSettings } from "./session-settings.ts";
@@ -128,7 +129,7 @@ void ((w: WebSocket): Conn => w);
 export const MAX_FRAME_BYTES = 64 * 1024 * 1024;
 
 /** `daemon_hello.caps` of this build (GH-575): a Hub starts workers on a Side only when it lists remoteWorkers. */
-export const DAEMON_CAPS = ["remoteWorkers"];
+export const DAEMON_CAPS = ["remoteWorkers", SCHEDULES_CAP];
 
 /** Transcript restores running at once. */
 const MAX_RESTORES = 2;
@@ -337,6 +338,8 @@ export function createDaemon(opts: {
   sideCallTimeoutMs?: number;
   /** WSL distros and Docker containers this daemon routes to (sides.ts). */
   sides?: Sides;
+  /** Where the last list of each Side's Scheduled tasks is kept (main.ts: side-schedules.json); absent = in memory. */
+  sideSchedulesStore?: SideSchedulesStore;
   /** GH-523: the sleep inhibitor (keep-awake.ts); none: no keep awake (a side, tests). */
   keepAwake?: KeepAwake;
   /** GH-612: fs.openExternal. `run` starts the OS command, `editors` lists the installed editors; none (a side, tests without it): the request and the editor list are absent. */
@@ -431,8 +434,6 @@ export function createDaemon(opts: {
   };
   // `scheduler` and `assistant` are made further down: read at each call.
   const lineage = createScheduleLineage({ link: (id) => settings.get(id), runsIn: (id) => scheduler.runsIn(id) });
-  /** Scheduled tasks of a Side are on the Side, and its page does not show them: the daemon was started by an attach, a Hub is attached, or the session is a Hub's worker. */
-  const onSide = (id: string) => !!opts.attached || virtual.size > 0 || !!settings.get(id)?.remote;
   const turnMarks = createTurnMarks({ settings, save: saveSettings, live: opts.turnLive });
   const sessionOpts = (initial: Partial<SessionSettings>) => ({
     ...initial,
@@ -444,7 +445,7 @@ export function createDaemon(opts: {
     claudeEnv: (cwd: string) => claudeEnvFor(cwd),
     visualizePlugin: () => (appSettings.get().chat.visualize ? visualizePluginDir() : undefined),
     markdownStylePlugin: () => markdownStylePluginDir(),
-    schedulePlugin: (id: string) => (assistant.isAssistant(id) || lineage.barred(id) || onSide(id) ? undefined : pluginDir("scheduled-tasks")),
+    schedulePlugin: (id: string) => (assistant.isAssistant(id) || lineage.barred(id) ? undefined : pluginDir("scheduled-tasks")),
     alwaysAsks: (tool: string, mcpServer?: { name: string; source: string }) => daemonMcp.alwaysAsks(tool, mcpServer),
     // `resetsAt`: the event's, else the plan fallback of the Session's own account (claude-engine.ts).
     onLimitStop: (id: string, at: number | undefined, relative?: boolean) => {
@@ -736,6 +737,8 @@ export function createDaemon(opts: {
     if (m.type === "sessions.changed" || m.type === "settings_changed") (reposCache.clear(), clearSearchCache());
     connections.forEach((ws) => send(ws, m));
   };
+  /** Not to the Hubs that are attached here: two machines that are attached to each other would pass the message on in a loop. */
+  const toBrowsers = (m: ServerMessage) => connections.forEach((ws) => !virtual.has(ws) && send(ws, m));
   // ponytail: side sessions are not counted; a restart ends their running turns too.
   const updater: Updater | undefined =
     opts.update && createUpdater({ ...opts.update, busy: () => ({ sessions: [...sessions.values()].filter((s) => s.restartWaits()).length, working: [...sessions.values()].filter((s) => s.working()).length, terminals: terminals.count() }), broadcast });
@@ -1709,7 +1712,7 @@ export function createDaemon(opts: {
           real: (p) => real(p),
           allowed: (p) => allowed(p),
         },
-        { lineage, onSide, isAssistant: (id) => assistant.isAssistant(id), pluginDir: pluginDir("scheduled-tasks") },
+        { lineage, isAssistant: (id) => assistant.isAssistant(id), pluginDir: pluginDir("scheduled-tasks") },
       ),
     ],
   });
@@ -1729,6 +1732,7 @@ export function createDaemon(opts: {
     return s;
   }
   // GH-575: this Hub's coordinators drive workers on its Sides (side-workers.ts). Its events go through orchestration like a local worker's.
+  let sideSchedules: SideSchedules | undefined;
   const sideWorkers = opts.sides
     ? createSideWorkers({
         sides: opts.sides,
@@ -1737,8 +1741,18 @@ export function createDaemon(opts: {
         onEvent: (w, e) => orchestration.observe(w, e),
         onGone: (id) => orchestration.droppedRemote(id),
         onReach: (w, change) => orchestration.remoteState(w, change),
+        onSide: { up: (id, caps) => sideSchedules?.up(id, caps), down: (id) => sideSchedules?.down(id), message: (id) => sideSchedules?.changed(id) },
       })
     : undefined;
+  if (opts.sides && sideWorkers)
+    sideSchedules = createSideSchedules({
+      sides: opts.sides,
+      call: sideWorkers.call,
+      local: () => scheduler.list(),
+      changed: () => toBrowsers({ type: "schedule.changed" }),
+      store: opts.sideSchedulesStore,
+      push: (p) => void opts.push?.send(p).catch((e) => console.error("scheduled run of a side: push failed:", (e as Error).message)),
+    });
   const orchestration = createOrchestration({
     links: settings,
     inherit: (id) => lineage.inherit(id),
@@ -1950,6 +1964,7 @@ export function createDaemon(opts: {
     createIn,
     removeIn,
     scheduler: () => scheduler,
+    sideSchedules: () => sideSchedules,
     settingsWrite: (patch) => {
       const r = writeSettings(ctx, { sameHost: false, fromHub: false }, patch, () => appSettings.set(patch));
       return "code" in r ? r : undefined;
@@ -3113,6 +3128,7 @@ export function createDaemon(opts: {
       opts.sides &&
       createRouter({
         sides: opts.sides,
+        schedules: sideSchedules,
         send: (m) => send(ws, m),
         local: (msg) => local(msg, (m) => send(ws, m)),
         encodeList: (result, since) => listVersions.encode(result, since),
@@ -3195,15 +3211,15 @@ export function createDaemon(opts: {
       .catch((e) => console.error("uploads: sweep failed:", e));
   const firstSweep = sweepMs > 0 ? setTimeout(() => void sweepUploads(), opts.uploadSweepFirstMs ?? 60_000).unref() : undefined;
   const sweeper = sweepMs > 0 ? setInterval(() => void sweepUploads(), sweepMs).unref() : undefined;
-  http.on("close", () => (clearInterval(sleepTimer), scheduler.stop(), addons?.close(), backReminders?.stop(), opts.keepAwake?.close(), orchestration.shutdown(), sideWorkers?.close(), assistant.shutdown(), [...mcpRoutes.keys()].forEach(dropMcp), void Promise.all(catalogues.all.map((c) => c.close())), clearInterval(reaper), clearInterval(asideSweeper), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), warmCommit.stop(), logBuffer.release()));
+  http.on("close", () => (clearInterval(sleepTimer), scheduler.stop(), addons?.close(), backReminders?.stop(), opts.keepAwake?.close(), orchestration.shutdown(), sideWorkers?.close(), sideSchedules?.close(), assistant.shutdown(), [...mcpRoutes.keys()].forEach(dropMcp), void Promise.all(catalogues.all.map((c) => c.close())), clearInterval(reaper), clearInterval(asideSweeper), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), warmCommit.stop(), logBuffer.release()));
   // transcriptCaches: sessions whose parsed transcript the daemon holds (tests). orchestration, assistant: their tools (tests).
   return Object.assign(http, {
     accept,
     transcriptCaches: () => [...caches.keys()],
     orchestration,
     assistant,
-    /** Attach server (ADR 0009): a turn runs. A turn that waits on a permission prompt or a question is idle (`needs_input`). */
-    busy: () => [...sessions.values()].some((s) => s.info().state === "running"),
+    /** Attach server (ADR 0009): a turn runs, or a scheduled run is active. Any other turn that waits on a permission prompt or a question is idle (`needs_input`). */
+    busy: () => scheduler.active() || [...sessions.values()].some((s) => s.info().state === "running"),
     /** Browser connections: the real WebSocket clients, not the virtual connections of attached Hubs. */
     browsers: () => connections.size - virtual.size,
     /** An attach-started Hub at the end of its Grace period: closes every session (the CLI ends, pending requests are abandoned) and terminal. */

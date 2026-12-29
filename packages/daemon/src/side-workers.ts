@@ -2,7 +2,7 @@
 // ready Side: one virtual connection per Side (like a browser's, but independent of any browser), request/reply calls, and one background
 // subscription per worker. A RemoteWorker holds the worker's parts so orchestration.ts derives its events, state and reads from them
 // exactly as it does for a local Session. The Side keeps running the worker's CLI lifecycle; the Hub never holds the Side's CLI (background subscribe).
-import type { ClientMessage, Event, Part, ServerMessage, SessionListItem, SessionState } from "@claude-ui/protocol";
+import { LOCAL_SIDE, type ClientMessage, type Event, type Part, type ServerMessage, type SessionListItem, type SessionState } from "@claude-ui/protocol";
 import type { Sides } from "./sides.ts";
 
 /** The Side's error or a transport failure of a call (`side_not_ready`, `side_timeout`, or the Side's own code). */
@@ -26,6 +26,8 @@ type Listener = (e: Event) => void;
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 /** A client message without its reqId (the call adds one). */
 export type SideRequest = DistributiveOmit<ClientMessage, "reqId" | "side">;
+/** `side: "local"`: the Side answers for itself, not for Sides of its own. */
+export type SideCallMessage = SideRequest & { side?: typeof LOCAL_SIDE };
 
 /** Parts that are not a message of the worker's CLI: they do not count as progress. */
 const NOT_PROGRESS = new Set<Part["type"]>(["user_text", "session_state"]);
@@ -129,6 +131,8 @@ export type SideWorkersDeps = {
   /** The hub links to workers on Sides: `{ id, cwd, side }`; their subscriptions start when the Side attaches. */
   links: () => { id: string; cwd: string; side: string }[];
   callMs?: number;
+  /** The Scheduled tasks of the Sides (side-schedules.ts). `up`: the hello arrived; `message`: a message of the Side that is for them. */
+  onSide?: { up(id: string, caps: string[] | undefined): void; down(id: string): void; message(id: string, m: ServerMessage): void };
 };
 
 type Call = { settle: (m: ServerMessage) => void; sync?: (m: ServerMessage) => void };
@@ -157,7 +161,7 @@ export function createSideWorkers(deps: SideWorkersDeps) {
   const notReady = (id: string) => new RemoteError(`${label(id)} is not running. Open it in the project picker to start it.`, "side_not_ready");
 
   /** The Side's answer to `msg`: the reply's result; throws RemoteError for an error answer, a missing connection or a timeout. `sync` sees the answer before any later message of the Side is handled. */
-  function call<T = unknown>(side: string, msg: SideRequest, o: { timeoutMs?: number; sync?: (result: T) => void } = {}): Promise<T> {
+  function call<T = unknown>(side: string, msg: SideCallMessage, o: { timeoutMs?: number; sync?: (result: T) => void } = {}): Promise<T> {
     const c = conns.get(side);
     if (!c) return Promise.reject(notReady(side));
     return new Promise<T>((resolve, reject) => {
@@ -187,6 +191,8 @@ export function createSideWorkers(deps: SideWorkersDeps) {
       c.logEpoch = m.logEpoch;
       c.caps = m.caps;
       c.gotHello();
+      // After `attach` returned: the hello can arrive while it still opens the connection, which a call needs.
+      queueMicrotask(() => conns.get(side) === c && deps.onSide?.up(side, m.caps));
       return;
     }
     if (m.type === "reply" || m.type === "error") {
@@ -206,6 +212,7 @@ export function createSideWorkers(deps: SideWorkersDeps) {
       if (news) deps.onEvent(w, m);
       return;
     }
+    if (m.type === "schedule.changed") return deps.onSide?.message(side, m);
     if (m.type === "sessions.changed") {
       if (m.deleted !== undefined) {
         const w = workers.get(m.deleted);
@@ -338,6 +345,7 @@ export function createSideWorkers(deps: SideWorkersDeps) {
       const c = conns.get(id);
       if (!c) return;
       conns.delete(id);
+      deps.onSide?.down(id);
       clearTimeout(c.refresh);
       for (const [reqId, p] of c.pending) p.settle({ type: "error", reqId, code: "side_not_ready", message: `${label(id)} stopped` });
       for (const w of workers.values())

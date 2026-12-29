@@ -19,6 +19,7 @@ import { createDaemon } from "../src/server.ts";
 import { createSettings } from "../src/settings.ts";
 import { createSides, forwardSidePush, runSide, wslSide, type SideProcess } from "../src/sides.ts";
 import { models } from "./fake-query.ts";
+import { claudeUi } from "./side-hub-harness.ts";
 
 const dir = (p: string) => realpathSync(mkdtempSync(join(tmpdir(), p)));
 const webRoot = dir("sw-web-");
@@ -133,7 +134,8 @@ const hubPushes: PushPayload[] = [];
 const hub = createSides({ targets: [wslSide("Ubuntu")], spawn: spawnSide, onPush: forwardSidePush({ send: async (p) => void hubPushes.push(p) }), posixLocal: true });
 const midCoordinator = randomUUID();
 // A second Hub coordinator that is itself a worker of a root coordinator (depth 1): its workers on the Side are at depth 2.
-writeFileSync(join(cfg, "hub-sessions.json"), JSON.stringify({ [midCoordinator]: { coordinatorId: randomUUID(), name: "mid", cwd: hubRoot, saved: Date.now() } }));
+const scheduledCoordinator = randomUUID();
+writeFileSync(join(cfg, "hub-sessions.json"), JSON.stringify({ [midCoordinator]: { coordinatorId: randomUUID(), name: "mid", cwd: hubRoot, saved: Date.now() }, [scheduledCoordinator]: { fromScheduled: true, cwd: hubRoot, saved: Date.now() } }));
 const hubSettings = createSettings({ file: join(cfg, "hub-settings.json") });
 hubSettings.set({ orchestration: { enabled: true, closeFinished: true }, terminalAccess: { enabled: false }, inlineTask: { enabled: false }, fork: { enabled: false } });
 const hubD = createDaemon({ webRoot, token, roots: [hubRoot], appSettings: hubSettings, query: workerQuery as never, projects: createProjects(), settingsFile: join(cfg, "hub-sessions.json"), history, listCache: false, modelListWaitMs: 0, sides: hub, codex: { command: [process.execPath, "no-codex"] }, push: { publicKey: "", subscribe: () => false, send: async () => {} } });
@@ -276,6 +278,23 @@ describe("a Hub coordinator drives workers on a Side", () => {
   }, 40000);
 });
 
+describe("a worker on a Side started by a scheduled session", () => {
+  it("has no scheduled task tools", async () => {
+    await hub.start("wsl:Ubuntu");
+    const call = async (of: string, name: string, input: object) => JSON.parse(((await hubD.orchestration.tools(of).find((t) => t.name === name)!.handler(input as never, {})) as { content: { text: string }[] }).content[0]!.text);
+    const toolsOf = async (of: string, name: string) => {
+      const before = runs.length;
+      await call(of, "worker_start", { name, project: repo, prompt: "hi", side: LABEL });
+      const got = await claudeUi(await vi.waitFor(() => runs.slice(before).find((r) => r.texts.includes("hi"))?.options ?? Promise.reject(new Error("no CLI"))));
+      await call(of, "worker_wait", { names: [name], timeoutMs: 8000 });
+      await call(of, "worker_remove", { name });
+      return [got.scheduleTools.length, got.plugin];
+    };
+    expect(await toolsOf(randomUUID(), "plain")).toEqual([7, true]);
+    expect(await toolsOf(scheduledCoordinator, "nightly")).toEqual([0, false]);
+  }, 40000);
+});
+
 /** A Side driven by hand: its hello (with or without caps), its list, and what the Hub sent it. */
 function handSide(caps?: string[], epoch = "e", failOn?: string, onGot?: (type: string) => void) {
   const stdin = new PassThrough();
@@ -326,6 +345,7 @@ describe("a Side that cannot run workers for this Hub", () => {
     expect(checkRemoteWorker({ coordinatorId: "c1", name: "ok" }, "bypassPermissions")).toMatch(/does not run in bypassPermissions/);
     expect(checkRemoteWorker({ coordinatorId: "c1", name: "ok" }, "dontAsk")).toMatch(/does not run in dontAsk/);
     expect(checkRemoteWorker({ coordinatorId: "c1", name: "ok", depth: 0 }, undefined)).toMatch(/worker.depth must be/);
+    expect(checkRemoteWorker({ coordinatorId: "c1", name: "ok", fromScheduled: "x" }, undefined)).toMatch(/worker.fromScheduled must be true or absent/);
   });
 });
 

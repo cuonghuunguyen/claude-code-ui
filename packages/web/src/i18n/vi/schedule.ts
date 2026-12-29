@@ -1,7 +1,7 @@
 export default {
   "schedule.title": "Lịch chạy",
   "schedule.new": "Tác vụ mới",
-  "schedule.awake": "Tác vụ chỉ chạy khi máy này đang bật và thức. Lần bị lỡ sẽ chạy một lần sau khi máy thức.",
+  "schedule.awake": "Tác vụ chỉ chạy khi máy của nó đang bật và thức. Lần bị lỡ sẽ chạy một lần sau khi máy thức.",
   "schedule.awakeLink": "Giữ máy thức",
   "schedule.awakeNote": "Tính năng này chỉ giữ máy thức trong lúc chạy.",
   "schedule.loading": "Đang tải tác vụ theo lịch",
@@ -107,7 +107,7 @@ export default {
   "schedule.form.checkHint": "Chạy trong thư mục dự án trước khi mở phiên. Mã thoát 0 thì chạy.",
   "schedule.form.timeout": "Thời hạn chờ quyền (phút)",
   "schedule.form.timeoutHint": "Không có trả lời thì yêu cầu bị từ chối sau thời gian này. 0 là chờ không giới hạn.",
-  "schedule.form.noProject": "Hãy thêm một dự án trên máy này trước",
+  "schedule.form.noProject": "Hãy thêm một dự án trước",
   "schedule.form.openProject": "Mở dự án…",
   "schedule.form.cancel": "Hủy",
   "schedule.form.save": "Lưu",
@@ -148,4 +148,10 @@ export default {
   "schedule.marker.open": "Mở tác vụ theo lịch",
   "schedule.when.everyMinutes": { other: "Mỗi {count} phút" },
   "schedule.when.everyHours": { other: "Mỗi {count} giờ" },
+  "schedule.side.offline": "Chưa kết nối · dữ liệu lúc {time}",
+  "schedule.side.connect": "Kết nối",
+  "schedule.side.old": "Hãy cập nhật Claude UI trên máy đó để lên lịch",
+  "schedule.side.idle": "Claude UI trên {side} dừng khi rảnh và không có máy nào kết nối. Lần bị lỡ sẽ chạy một lần sau khi kết nối lại. Để chạy đúng giờ, hãy khởi động Claude UI trên máy đó.",
+  "schedule.detail.side": "Máy",
+  "schedule.form.offline": "{side} chưa kết nối. Thay đổi của bạn vẫn được giữ ở đây.",
 } as const;

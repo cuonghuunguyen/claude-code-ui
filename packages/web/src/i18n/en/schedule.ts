@@ -1,7 +1,7 @@
 export default {
   "schedule.title": "Scheduled",
   "schedule.new": "New task",
-  "schedule.awake": "Tasks run only while this computer is on and awake. A missed time runs once after it wakes.",
+  "schedule.awake": "Tasks run only while their computer is on and awake. A missed time runs once after it wakes.",
   "schedule.awakeLink": "Keep computer awake",
   "schedule.awakeNote": "It holds this computer awake only during a run.",
   "schedule.loading": "Loading scheduled tasks",
@@ -107,7 +107,7 @@ export default {
   "schedule.form.checkHint": "Runs in the project folder before the session starts. Exit code 0 starts the run.",
   "schedule.form.timeout": "Permission timeout (minutes)",
   "schedule.form.timeoutHint": "Without an answer the request is denied after this time. 0 waits without limit.",
-  "schedule.form.noProject": "Add a project on this computer first",
+  "schedule.form.noProject": "Add a project first",
   "schedule.form.openProject": "Open project…",
   "schedule.form.cancel": "Cancel",
   "schedule.form.save": "Save",
@@ -148,4 +148,10 @@ export default {
   "schedule.marker.open": "Open scheduled task",
   "schedule.when.everyMinutes": { one: "Every minute", other: "Every {count} minutes" },
   "schedule.when.everyHours": { one: "Every hour", other: "Every {count} hours" },
+  "schedule.side.offline": "Not connected · as of {time}",
+  "schedule.side.connect": "Connect",
+  "schedule.side.old": "Update Claude UI there to schedule tasks",
+  "schedule.side.idle": "Claude UI on {side} stops when it is idle and no computer is connected. Missed times run once after the next connection. To keep the times, start Claude UI on that machine.",
+  "schedule.detail.side": "Computer",
+  "schedule.form.offline": "{side} is not connected. Your changes are kept here.",
 } as const;

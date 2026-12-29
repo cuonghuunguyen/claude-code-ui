@@ -93,7 +93,7 @@ const sessionIdOf = (target: unknown): string | undefined => {
   const t = target as { kind?: unknown; sessionId?: unknown } | undefined;
   return t?.kind === "session" && typeof t.sessionId === "string" && t.sessionId.length > 0 && t.sessionId.length <= 100 ? t.sessionId : undefined;
 };
-const PAUSED_NOTE = `The task was paused after ${FAILURES_MAX} failed runs in a row`;
+export const PAUSED_NOTE = `The task was paused after ${FAILURES_MAX} failed runs in a row`;
 
 export function createScheduler(deps: SchedulerDeps) {
   const { store, now = Date.now, pid = process.pid, live = claimLive } = deps;
@@ -380,6 +380,11 @@ export function createScheduler(deps: SchedulerDeps) {
   /** Denies the requests nobody answered in time, and ends a limited run whose continue will not come. */
   function sweep() {
     for (const [sessionId, t] of tracked) {
+      // Task and session deleted: no event ends this entry, and it would count as work for ever.
+      if (!taskOf(t.taskId) && !deps.hasSession(sessionId)) {
+        tracked.delete(sessionId);
+        continue;
+      }
       try {
         const minutes = taskOf(t.taskId)?.permissionTimeoutMinutes ?? PERMISSION_TIMEOUT_MINUTES;
         for (const q of minutes ? deps.requests(sessionId) : []) {
@@ -423,6 +428,8 @@ export function createScheduler(deps: SchedulerDeps) {
     const t = tracked.get(s.id);
     if (!t) return;
     const p = e.part;
+    // The row says whether a request is open: a Hub keeps that for the time it is away. After the part is stored.
+    if (p.type === "permission_request" || p.type === "question") queueMicrotask(changed);
     if (t.waiting) {
       if (p.type !== "user_text" || p.parentId || !scheduledPromptOf(p.text)) return;
       delete t.waiting;
@@ -480,12 +487,14 @@ export function createScheduler(deps: SchedulerDeps) {
     const state = stateOf(task.id);
     const last = state?.runs.at(-1);
     const active = state && [...state.runs].reverse().find(isActive);
+    const request = active?.sessionId && tracked.get(active.sessionId)?.runId === active.id ? deps.requests(active.sessionId)[0] : undefined;
     return {
       ...task,
       nextRuns: task.enabled ? nextRuns(task.schedule, task.timeZone, now(), 3, task.schedule?.kind === "cron" ? task.endAt : undefined) : [],
       ...(state?.lastRun && { lastRun: state.lastRun }),
       ...(last && { last: wire(last) }),
       ...(active && { active: wire(active) }),
+      ...(request && { waiting: { requestId: request.id, what: request.what } }),
     };
   }
 
@@ -516,7 +525,7 @@ export function createScheduler(deps: SchedulerDeps) {
       const path = o.at?.cwd ?? cwd;
       // Before `allowed`: a Side's path is not one of this computer.
       const side = deps.sideOf(path);
-      if (side !== undefined) return fail("side_unsupported", `Scheduled tasks run only in projects on this computer, not on ${side}`);
+      if (side !== undefined) return fail("side_unsupported", `This folder is on ${side}: a task cannot move to another computer. Create it there.`);
       const real = deps.allowed(path);
       if (!real || deps.isAssistantDir(real)) return fail("cwd_not_allowed", `outside the allowlisted roots: ${path}`);
       dir = real;
@@ -557,6 +566,8 @@ export function createScheduler(deps: SchedulerDeps) {
   const tasksOf = (sessionId: string) => Object.values(store.tasks.get().tasks).filter((t) => sessionIdOf(t.target) === sessionId);
 
   return {
+    /** A run started or followed here has not ended: its check command, its turns, a request that waits, background work, a usage limit. */
+    active: () => starting.size > 0 || tracked.size > 0,
     /** A run of a task is under way in this session. Read from the store: it also holds after a restart, before `reconcile`. */
     runsIn: (sessionId: string): boolean => Object.values(store.runs.get().tasks).some((t) => t.runs.some((r) => isActive(r) && r.sessionId === sessionId)),
     /** A session was deleted: its tasks are paused at once. */

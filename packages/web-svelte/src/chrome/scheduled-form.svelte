@@ -13,7 +13,7 @@
 </script>
 
 <script lang="ts">
-  import type { GitStatusResult, ScheduleTaskResult, ScheduleFeature } from "@claude-ui/protocol";
+  import { LOCAL_SIDE, type GitStatusResult, type ScheduleTaskResult, type ScheduleFeature, type ScheduleSide } from "@claude-ui/protocol";
   import { nextRuns, scheduleError } from "@claude-ui/protocol/schedule";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
@@ -34,6 +34,10 @@
     /** The same task as the daemon has it now. */
     current?: ScheduledTaskRow;
     features: ScheduleFeature[];
+    /** The Sides of the list, and the Side of a project folder. */
+    sides: ScheduleSide[];
+    sideOf: (cwd: string) => string;
+    sideName: (id: string) => string;
     /** The session the new task continues. */
     session?: { id: string; cwd: string };
     sessions: (cwd: string) => { id: string; title: string }[];
@@ -47,7 +51,7 @@
     onCancel: () => void;
     onOpenProject: () => void;
   };
-  let { task, current, features, session, sessions, projects, defaultProject, request, run, now, dirty = $bindable(false), onSaved, onCancel, onOpenProject }: Props = $props();
+  let { task, current, features: hubFeatures, sides, sideOf, sideName, session, sessions, projects, defaultProject, request, run, now, dirty = $bindable(false), onSaved, onCancel, onOpenProject }: Props = $props();
 
   const first = untrack(() => (task ? formOf(task) : emptyForm({ cwd: defaultProject ?? "", timeZone: browserZone(), now: Date.now(), session })));
   let form = $state<Form>({ ...first, when: { ...first.when } });
@@ -63,6 +67,13 @@
   let advancedOpen = $state(untrack(() => !!(task?.checkCommand || task?.permissionTimeoutMinutes !== undefined)));
   let element = $state<HTMLFormElement>();
   let errorLine = $state<HTMLElement>();
+
+  // The machine that keeps the task: an edited one stays where it is.
+  const side = $derived(task ? (task.side ?? LOCAL_SIDE) : sideOf(form.cwd));
+  const machine = $derived(side === LOCAL_SIDE ? undefined : sides.find((s) => s.side === side));
+  const features = $derived(side === LOCAL_SIDE ? hubFeatures : (machine?.features ?? []));
+  /** Why nothing can be saved there now. */
+  const blocked = $derived(machine?.state === "old" ? t("schedule.side.old") : machine?.state === "offline" ? t("schedule.form.offline", { side: sideName(side) }) : undefined);
 
   const validate = () => formErrors($state.snapshot(form) as Form, Date.now(), task);
   const check = (field: Field) => (errors = { ...errors, [field]: validate()[field] });
@@ -87,7 +98,14 @@
     errors = { ...errors, project: undefined, target: undefined, session: undefined };
   }
 
-  const projectOptions = $derived([...new Set([...projects, ...(form.cwd ? [form.cwd] : [])])].map((p) => ({ value: p, label: projectName(p), detail: p })));
+  const projectOptions = $derived(
+    [...new Set([...projects.filter((p) => !task || sideOf(p) === side), ...(form.cwd ? [form.cwd] : [])])].map((p) => {
+      const id = task ? side : sideOf(p);
+      if (id === LOCAL_SIDE) return { value: p, label: projectName(p), detail: p };
+      const old = sides.find((s) => s.side === id)?.state === "old";
+      return { value: p, label: projectName(p), detail: `${sideName(id)} · ${old ? t("schedule.side.old") : p}`, disabled: old };
+    }),
+  );
   const engine = $derived(form.engine ?? run.defaultEngine(form.cwd));
   const models = $derived(run.models(engine, form.cwd));
   const engineOptions = $derived([...new Set([...run.engines(form.cwd), ...(form.engine ? [form.engine] : [])])].map((e) => ({ value: e, label: ENGINE_NAME[e] })));
@@ -106,12 +124,12 @@
     untrack(() => run.loadModels(e, cwd));
   });
   $effect(() => {
-    const cwd = form.cwd;
+    const [cwd, at] = [form.cwd, side];
     gitless = false;
     if (!cwd) return;
     let stale = false;
     untrack(() =>
-      request({ type: "git.status", cwd }).then(
+      request({ type: "git.status", cwd, ...(at !== LOCAL_SIDE && { side: at }) }).then(
         (r) => {
           if (stale || (r as GitStatusResult).status) return;
           gitless = true;
@@ -147,7 +165,7 @@
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (saving) return;
+    if (saving || blocked) return;
     topError = undefined;
     errors = validate();
     const bad = (Object.keys(CONTROL) as Field[]).find((f) => errors[f]);
@@ -157,7 +175,7 @@
     if (patch && !Object.keys(patch).length) return onCancel();
     saving = true;
     try {
-      const r = (await request(task ? { type: "schedule.update", taskId: task.id, patch } : { type: "schedule.create", task: inputOf(value, features) })) as ScheduleTaskResult;
+      const r = (await request(task ? { type: "schedule.update", taskId: task.id, patch } : { type: "schedule.create", side, task: inputOf(value, features) })) as ScheduleTaskResult;
       onSaved(r.task);
     } catch (err) {
       const { message, code } = err as Error & { code?: string };
@@ -198,7 +216,7 @@
     {/snippet}
   </ScheduledField>
 
-  <ScheduledField id="schedule-project" label={t("schedule.form.project")} error={errors.project}>
+  <ScheduledField id="schedule-project" label={t("schedule.form.project")} error={errors.project} hint={blocked ?? (machine?.attachStarted ? t("schedule.side.idle", { side: sideName(side) }) : undefined)}>
     {#snippet children(c)}
       {#if projectOptions.length}
         <ScheduledSelect {...c} value={form.cwd || undefined} options={projectOptions} onChange={changeProject} />
@@ -358,7 +376,7 @@
 
   <div class="flex justify-end gap-2">
     <Button type="button" variant="ghost" class={SIZE} onclick={onCancel} onmousedown={keepFocus} data-testid="scheduled-cancel">{t("schedule.form.cancel")}</Button>
-    <Button type="submit" class="{SIZE} aria-disabled:opacity-50" aria-disabled={saving || undefined} onmousedown={keepFocus} data-testid="scheduled-save">
+    <Button type="submit" class="{SIZE} aria-disabled:opacity-50" aria-disabled={saving || !!blocked || undefined} onmousedown={keepFocus} data-testid="scheduled-save">
       {#if saving}<LoaderCircle class="animate-spin motion-reduce:animate-none" aria-hidden="true" />{/if}
       {task ? t("schedule.form.save") : t("schedule.form.create")}
     </Button>
