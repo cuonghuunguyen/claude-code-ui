@@ -40,3 +40,6 @@ jobs:
         run: npx vitest run --changed "origin/$BASE" --passWithNoTests
       - if: github.event_name != 'pull_request'
         run: npm test
+      # The package as a user installs it: pack, install, start, connect.
+      - if: github.event_name != 'pull_request'
+        run: npm run pack-check -w claude-code-ui

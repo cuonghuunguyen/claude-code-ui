@@ -71,5 +71,5 @@ The real web app runs against a scripted fake daemon and Playwright captures it.
    - Screenshots of a changed screen are retaken (`npm run docs:shots`).
    - `npm run docs:build` passes (dead links fail it).
 3. `npm ci && npm run typecheck && npm test` (the Tests workflow runs the same on a push to the `release-*` branch and the `v*` tag).
-4. `npm run pack-check -w claude-code-ui`: builds, packs, installs the tarball in a temp dir, runs `--version` / `--help`, starts it on a free port, expects HTTP 200 on `/` and a WebSocket connect with the pairing token.
+4. `npm run pack-check -w claude-code-ui`: builds, packs, installs the tarball in a temp dir, runs `--version` / `--help`, starts it on a free port, expects HTTP 200 on `/` and a WebSocket connect with the pairing token. The Tests workflow runs it too, for a machine whose npm registry refuses new versions.
 5. `npm publish -w claude-code-ui` (`prepack` rebuilds).
