@@ -2,6 +2,52 @@
 
 All notable changes to `claude-code-ui` (npm). Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.12.0 - 2026-12-29
+
+### Added
+
+- **Scheduled tasks**: start a session at a set time, with no browser open. The new **Scheduled** page in the sidebar has the task list, a form (once, hourly, daily, weekdays, weekly or cron; main checkout or a new worktree per run) and the run history. A task can also continue an existing session. A permission request that nobody answers within 30 minutes is denied, a run with nothing to report stays quiet, and 3 failed runs in a row pause the task. Tasks run only while claude-ui runs, and not yet for projects on a Side ([#1448](https://github.com/cuonghuunguyen/claude-code-ui/issues/1448), [#1449](https://github.com/cuonghuunguyen/claude-code-ui/issues/1449), [#1450](https://github.com/cuonghuunguyen/claude-code-ui/issues/1450), [#1452](https://github.com/cuonghuunguyen/claude-code-ui/issues/1452)).
+- Ask for a scheduled task in any session, or in the Assistant: "every weekday at 9, triage new issues". Each change shows a permission card, in every permission mode ([#1451](https://github.com/cuonghuunguyen/claude-code-ui/issues/1451), [#1465](https://github.com/cuonghuunguyen/claude-code-ui/issues/1465)).
+- **Workspaces**: named groups of projects. A workspace filters the sidebar and has its own tabs, pins and split. Switch at the top of the sidebar or with **Switch workspace…** in the command palette ([#157](https://github.com/cuonghuunguyen/claude-code-ui/issues/157)).
+- **Codex (experimental)**: a third engine next to Claude and OpenCode, off by default. Turn it on in Settings › Engines › Codex and sign in with the browser, a code or an API key. It has chat with approvals, model and effort, Rewind, Fork, Asides, subagents, inline tasks, workers, the plan meter, commit messages, and the MCP, Skills and Plugins dialogs. It needs the `codex` CLI. Not checked with every kind of account ([#1360](https://github.com/cuonghuunguyen/claude-code-ui/issues/1360), [#1361](https://github.com/cuonghuunguyen/claude-code-ui/issues/1361), [#1362](https://github.com/cuonghuunguyen/claude-code-ui/issues/1362), [#1363](https://github.com/cuonghuunguyen/claude-code-ui/issues/1363), [#1364](https://github.com/cuonghuunguyen/claude-code-ui/issues/1364), [#1365](https://github.com/cuonghuunguyen/claude-code-ui/issues/1365)).
+- **Continue on Side…** in the session menu moves a session to another Side: the agent writes a handoff that you edit, your changes are committed and pushed only after you click **Commit and push**, and a new session starts there ([#725](https://github.com/cuonghuunguyen/claude-code-ui/issues/725)).
+- A coordinator can start and drive workers on a Side (WSL, Docker, SSH) ([#575](https://github.com/cuonghuunguyen/claude-code-ui/issues/575)).
+- Slash commands that the app has its own UI for open it on every engine: `/model`, `/effort`, `/permissions`, `/plan`, `/usage`, `/context`, `/rename`, `/export`, `/copy`, `/diff`, `/status`, `/theme`, `/rewind`, `/fork` and more. `/model <name>`, `/effort high` and `/rename <title>` apply the value. `/memory` lists the instruction files in effect. A CLI command that cannot work here (`/vim`, `/hooks`) is not sent and says why ([#1471](https://github.com/cuonghuunguyen/claude-code-ui/issues/1471)).
+- Settings › Engines › Claude shows and changes the settings of Claude Code itself (`/config`) ([#1471](https://github.com/cuonghuunguyen/claude-code-ui/issues/1471)).
+- Command palette: New scheduled task, Rename session, Quick compact, Export transcript, Open session in popup window, Show or hide thinking and timestamps, Instruction files, Status, Usage, and Fork session for Claude. 15 more commands can be bound to a key ([#1476](https://github.com/cuonghuunguyen/claude-code-ui/issues/1476)).
+- Recommendations for scheduled tasks, workspaces, Discuss, popup windows, OpenCode Auto mode and the `@` search filters ([#1477](https://github.com/cuonghuunguyen/claude-code-ui/issues/1477)).
+- The Assistant lists, searches and reads sessions, usage and git of projects on Sides ([#1350](https://github.com/cuonghuunguyen/claude-code-ui/issues/1350), [#1352](https://github.com/cuonghuunguyen/claude-code-ui/issues/1352)).
+- Claude Opus 5.6 in the model picker (Claude Agent SDK 0.3.358).
+
+### Changed
+
+- **Desktop app**: built with Electron instead of Tauri. The builds up to 1.11.1 cannot update to it: uninstall the old app and install the new one once.
+- MCP sign-in from a browser on another machine finishes by itself when claude-ui is opened over HTTPS: no address to paste. Pasting still works ([#1440](https://github.com/cuonghuunguyen/claude-code-ui/issues/1440)).
+- MCP, skill and plugin switches change at the click; the save runs in the background, and a failed one moves the switch back and says why ([#54](https://github.com/cuonghuunguyen/claude-code-ui/issues/54)).
+- The first message of a new session needs one round trip instead of two to four ([#813](https://github.com/cuonghuunguyen/claude-code-ui/issues/813)).
+- Streaming stays as fast in a long session as in a short one ([#1169](https://github.com/cuonghuunguyen/claude-code-ui/issues/1169), [#1170](https://github.com/cuonghuunguyen/claude-code-ui/issues/1170)).
+- The first page load has only the English texts; another language loads when it is in use ([#1326](https://github.com/cuonghuunguyen/claude-code-ui/issues/1326)).
+- The user docs cover the features since 1.8.0, and the Vietnamese pages match the English ones ([#1476](https://github.com/cuonghuunguyen/claude-code-ui/issues/1476)).
+
+### Fixed
+
+- Desktop app: an update on Windows failed while a session was open, and an update could end in "web app not built".
+- OpenCode 2: a session with 100 or more messages opens again ([#1434](https://github.com/cuonghuunguyen/claude-code-ui/issues/1434)).
+- OpenCode 2: the new session of a Quick compact shows the digest at once; before, the conversation looked lost ([#1435](https://github.com/cuonghuunguyen/claude-code-ui/issues/1435)).
+- OpenCode 2: models of a provider in its config are always listed, also when it was added while the app runs ([#1436](https://github.com/cuonghuunguyen/claude-code-ui/issues/1436)).
+- `/compact`, `/clear` and other commands that cost no context no longer run a Quick compact first on a cold session ([#1345](https://github.com/cuonghuunguyen/claude-code-ui/issues/1345)).
+- A Docker Side reconnects after its container starts again, and open sessions of a Side show current content after a reconnect ([#331](https://github.com/cuonghuunguyen/claude-code-ui/issues/331), [#1340](https://github.com/cuonghuunguyen/claude-code-ui/issues/1340), [#1342](https://github.com/cuonghuunguyen/claude-code-ui/issues/1342)).
+- Plugins Restart and closing an idle worker no longer stop a running background subagent without a word: they are refused with the reason ([#146](https://github.com/cuonghuunguyen/claude-code-ui/issues/146)).
+- A message sent again after a dropped link while the session compacts is sent once ([#1303](https://github.com/cuonghuunguyen/claude-code-ui/issues/1303)).
+- WSL: a session file left by a dead CLI no longer holds the prompt box after a reboot ([#117](https://github.com/cuonghuunguyen/claude-code-ui/issues/117)).
+
+### Security
+
+- OpenCode Auto mode: with OpenCode's `share: "auto"` (1.18.0 to 1.19.0) the app's hidden sessions, prompt included, were uploaded to OpenCode's share service. They no longer are ([#1244](https://github.com/cuonghuunguyen/claude-code-ui/issues/1244)).
+- OpenCode Auto mode skips an instruction file that was swapped for a link out of the project ([#1246](https://github.com/cuonghuunguyen/claude-code-ui/issues/1246)).
+- A password with a raw `/` in a URL is no longer shown in the MCP and Plugins dialogs and in error texts ([#312](https://github.com/cuonghuunguyen/claude-code-ui/issues/312)).
+- Updated `parse5`, `es-toolkit` and `hono` to versions without their known vulnerabilities.
+
 ## 1.11.1 - 2026-12-21
 
 ### Fixed

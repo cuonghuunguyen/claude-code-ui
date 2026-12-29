@@ -16,7 +16,7 @@ Three dialogs manage Claude Code's MCP servers, skills and plugins, the same way
 - Turn a server on or off, reconnect it, sign in to it, or remove it.
 - **Add MCP server:** give a name, pick the **Transport** (stdio, SSE or HTTP) and the **Scope**, then **Add server**.
 - OpenCode sessions: the dialog also offers the **User** scope, the global OpenCode config. See [OpenCode engine](opencode).
-- If a server needs a browser sign-in, finish it and paste the **Callback URL** back into the dialog when asked.
+- If a server needs a browser sign-in, finish it: the dialog updates by itself, also from another machine when claude-ui is open over HTTPS (for example Tailscale). When the dialog asks for the address instead, paste the one the browser ended on. **Paste the address instead** switches to that by hand.
 
 ## Slash commands
 
@@ -52,7 +52,7 @@ Lists every command and skill. Each skill has a **state**:
 
 In a [Codex](codex) session (experimental), `/mcp`, `/skills` and `/plugins` open the same dialogs for Codex.
 
-- **MCP servers:** add (stdio or HTTP), turn on or off, reconnect, sign in, remove. claude-ui writes only your user `config.toml`. A server of the project's `.codex/config.toml` is shown but cannot be changed here. Sign-in works only in a browser on the computer of Codex, and there is no **Clear authentication**. Opening the dialog starts your MCP programs, as Codex does.
+- **MCP servers:** add (stdio or HTTP), turn on or off, reconnect, sign in, remove. claude-ui writes only your user `config.toml`. A server of the project's `.codex/config.toml` is shown but cannot be changed here. Sign-in also works from a browser on another machine. There is no **Clear authentication**. Opening the dialog starts your MCP programs, as Codex does.
 - **Skills:** on or off per skill. A skill goes into a prompt as `$name`.
 - **Plugins:** installed plugins (switch, **Uninstall**), plugins to install, marketplaces from GitHub, Git or a folder. Nothing is installed or updated without a click. The online catalogue of an account is not listed. There is no update of one plugin: updating a Git marketplace updates its installed plugins. Codex also updates its Git marketplaces by itself when it starts.
 
