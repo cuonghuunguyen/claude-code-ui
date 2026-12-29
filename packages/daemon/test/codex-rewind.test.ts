@@ -252,10 +252,10 @@ describe("Codex rewind", () => {
 });
 
 describe("Codex slash commands", () => {
-  it("lists /compact and /clear; Quick compact is a gap", async () => {
+  it("lists /compact, /clear, /review and /goal; Quick compact is a gap", async () => {
     const d = await boot();
     const id = await d.session();
-    expect(d.parts(id).find((p) => p.type === "commands").commands.map((c: { name: string }) => c.name)).toEqual(["compact", "clear"]);
+    expect(d.parts(id).find((p) => p.type === "commands").commands.map((c: { name: string }) => c.name)).toEqual(["compact", "clear", "review", "goal"]);
     expect((await d.list()).engines.find((e) => e.engine === "codex").capabilities).toMatchObject({ slashCommands: true, quickCompact: false, quickCompactInPlace: false });
     expect(await d.request({ type: "session.quickCompact", sessionId: id })).toMatchObject({ type: "error", message: expect.stringContaining("Use /compact") });
   });

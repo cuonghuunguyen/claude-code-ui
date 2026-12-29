@@ -1,4 +1,5 @@
 // The Codex Engine (docs/spec.md "Codex engine"): experimental. A session is a thread of the daemon's app-server.
+import { CODEX_APP_COMMANDS } from "./app-command-tables.ts";
 import { randomUUID } from "node:crypto";
 import { capabilitiesFromSupport, CODEX_OFF, EFFORTS, gapReason, inlineNoticeText, inlineOrphan, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, permissionModesFor, type Effort, type EffortLevel, type Part, type PermissionMode, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable, type TokenUsage } from "@claude-ui/protocol";
 import { isAside } from "./aside.ts";
@@ -24,7 +25,7 @@ type Json = Record<string, any>;
 export const CODEX_SUPPORT: SupportTable = {
   shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", contextUsage: "supported", steering: "supported", effort: "supported",
   rewind: "supported", slashCommands: "supported", aside: "supported", forkAt: "supported", subagents: "supported", backgroundSubagents: "supported", forkRun: "supported", idleStop: "supported", planMeter: "supported",
-  inlineTask: "supported",
+  inlineTask: "supported", forkSession: "supported", review: "supported", goal: "supported",
   deniedRetry: { gap: "Codex only tells its reviewer about the user's approval; the reviewer can deny the call again." },
   fileRewind: { gap: "Codex's revert changes the conversation only; it does not restore files." },
   agents: { gap: "Codex has no primary agents to run a session as." },
@@ -35,13 +36,17 @@ export const CODEX_SUPPORT: SupportTable = {
   quickCompactKeepsTasks: { gap: "thread/revert restarts the thread and ends its background commands." },
   share: { gap: "Codex has no share link for a session." },
 };
-export const CODEX_CAPABILITIES = capabilitiesFromSupport(CODEX_SUPPORT, { permissionModes: CODEX_MODES, modelList: "onDemand", config: CODEX_CONFIG });
+export const CODEX_CAPABILITIES = capabilitiesFromSupport(CODEX_SUPPORT, { permissionModes: CODEX_MODES, modelList: "onDemand", config: CODEX_CONFIG, appCommands: CODEX_APP_COMMANDS });
 
 /** Every Codex model takes Codex's own reviewer (auto mode). */
 export const codexModes = (o: { allowBypass?: boolean }) => permissionModesFor({ ...o, supportsAuto: true, modes: CODEX_MODES });
 
 /** Run by the daemon, only when typed alone. */
-export const CODEX_COMMANDS: SlashCommand[] = LOCAL_COMMANDS.filter((c) => c.name === "compact" || c.name === "clear").map(({ aliases: _, ...c }) => c);
+export const CODEX_COMMANDS: SlashCommand[] = [
+  ...LOCAL_COMMANDS.filter((c) => c.name === "compact" || c.name === "clear").map(({ aliases: _, ...c }) => c),
+  { name: "review", description: "Review the uncommitted changes", argumentHint: "[instructions]" },
+  { name: "goal", description: "Set a goal Codex works on until it is complete", argumentHint: "[<objective>|clear|pause|resume]" },
+];
 /** The command that a prompt is; with an image it is a message. */
 const commandOf = (text: string, images: string[]) => (images.length ? undefined : /^\/(compact|clear|new|reset)$/.exec(text.trim())?.[1]);
 const BUSY = "Stop the turn first";

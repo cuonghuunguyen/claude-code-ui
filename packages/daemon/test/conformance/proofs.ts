@@ -10,6 +10,8 @@ export const CHECKS = {
   agents: "agents follow the support table entry",
   effort: "effort follows the support table entry",
   contextUsage: "context usage follows the support table entry",
+  review: "the /review command follows the support table entry",
+  goal: "the /goal command follows the support table entry",
 } as const;
 
 export const PROOFS: Record<Feature, Proof> = {
@@ -28,6 +30,9 @@ export const PROOFS: Record<Feature, Proof> = {
   agents: { check: CHECKS.agents },
   effort: { check: CHECKS.effort },
   contextUsage: { check: CHECKS.contextUsage },
+  review: { check: CHECKS.review },
+  goal: { check: CHECKS.goal },
+  forkSession: { flagOnly: "Fork is a catalogue call (fork), not a call of the running EngineSession." },
   share: { flagOnly: "Sharing is a catalogue call to OpenCode's share service, not a Session behaviour." },
   aside: { flagOnly: "The Aside is a forked Session the daemon opens (aside.open, the catalogue's forkForAside), not a call of the running EngineSession." },
   forkAt: { flagOnly: "Fork from a prompt is a catalogue call (fork), not a call of the running EngineSession." },

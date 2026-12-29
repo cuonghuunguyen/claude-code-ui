@@ -70,6 +70,9 @@ export function createConfigArea(ctx: ConfigAreaContext, conn: Pick<Connection, 
   };
 
   const handlers: Handlers<ConfigTypes> = {
+    "memory.list": (_msg, res) => res.fail("config_unsupported", "Memory files are not listed yet."),
+    "engineConfig.get": (_msg, res) => res.fail("config_unsupported", "Engine settings are not available yet."),
+    "engineConfig.set": (_msg, res) => res.fail("config_unsupported", "Engine settings are not available yet."),
     "mcp.authResult": (msg, res) => res.reply(mcpCallbacks.result(msg.id)),
     "mcp.list": request,
     "mcp.toggle": request,

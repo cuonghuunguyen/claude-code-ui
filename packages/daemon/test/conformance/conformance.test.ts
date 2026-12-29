@@ -110,6 +110,23 @@ describe.each(DRIVERS)("$label", (driver) => {
     }
   });
 
+  // Claude and Codex name a command once, and Claude may offer it as an alias (`/review` of `code-review`).
+  for (const name of ["review", "goal"] as const)
+    it(CHECKS[name], async () => {
+      const run = await driver.open({});
+      try {
+        const commands = () => run.events.flatMap((e) => (e.part.type === "commands" ? e.part.commands : []));
+        const listed = () => commands().some((c) => c.name === name || c.aliases?.includes(name));
+        if (!gapReason(driver.support[name])) await until(`the /${name} command`, listed);
+        else {
+          await until("the commands part", () => commands().length > 0);
+          expect(listed()).toBe(false);
+        }
+      } finally {
+        await run.close();
+      }
+    });
+
   it("capability flags of the support table follow it", async () => {
     const run = await driver.open({});
     try {

@@ -3,7 +3,8 @@ import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelInfo } from "@claude-ui/protocol";
 import { clearDrafts } from "@web/drafts.ts";
-import { openCodeCommands } from "@web/commands.ts";
+import { legacyRows } from "@web/commands.ts";
+import { ALL_CAPABILITIES } from "@claude-ui/protocol";
 import PromptBox from "./prompt-box.svelte";
 
 Element.prototype.scrollIntoView ??= () => {};
@@ -191,7 +192,7 @@ describe("prompt box", () => {
   it("/models in an OpenCode session opens the model chooser and sends nothing; /variants on a model without variants shows the reason and a dimmed row (GH-1310)", async () => {
     const onPrompt = vi.fn(async () => {});
     const onDialog = vi.fn();
-    const extraCommands = openCodeCommands({ variants: false, agents: false, share: false, prompts: 1, empty: false, thinking: true, timestamps: false });
+    const extraCommands = legacyRows({ ...ALL_CAPABILITIES, providers: true }, { variants: false, agents: false, share: false, prompts: 1, empty: false, thinking: true, timestamps: false });
     const { box, byId } = render({ onPrompt, onDialog, extraCommands });
     type(box, "/models");
     key(box, { key: "Enter" });

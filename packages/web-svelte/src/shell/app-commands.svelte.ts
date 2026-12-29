@@ -257,7 +257,7 @@ export function createCmds(app: App): CmdsSlice {
   }
   /** `/diff`: the Changes panel when panels exist, else the Changes viewer (the palette's Changes rows). */
   const showChanges = () => (app.panels.panelHost ? (app.panels.inSight("changes") ? undefined : app.panels.reveal("changes")) : app.panels.openViewer({ kind: "changes" }));
-  /** The web app's own commands (OpenCode sessions, GH-1310); `/models`, `/variants` and `/agents` open the toolbar chooser in the prompt box and never get here. */
+  /** The web app's own commands (OpenCode sessions, GH-1310); `/model`, `/effort` and `/agents` open the toolbar chooser in the prompt box and never get here. */
   function openSessionCommand(d: DialogName, arg: string | undefined, sessionId: string | undefined) {
     const sid = sessionId ?? projectSession();
     switch (d) {
@@ -279,7 +279,7 @@ export function createCmds(app: App): CmdsSlice {
         return setToast(t(toggleTimestamps() ? "app.slash.timestampsShown" : "app.slash.timestampsHidden"));
       case "fork":
         return openPalettePage("session.fork");
-      case "themes":
+      case "theme":
         return openSettingsGroup("appearance");
       case "rename":
         return void (sid && renameSession(sid, arg));

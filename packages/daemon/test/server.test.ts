@@ -1,5 +1,6 @@
 // @module-tag user-visible
 // @module-tag slow
+import { CLAUDE_APP_COMMANDS } from "../src/app-command-tables.ts";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -148,7 +149,7 @@ describe("daemon", () => {
 
   it("session.create and session.list carry the Engine's capability flags", async () => {
     // Claude's flags derive from its support table: the two features it lacks (agents, providers) are sent as false; it compacts in place.
-    const CLAUDE = { ...ALL_CAPABILITIES, agents: false, providers: false, quickCompact: true, quickCompactInPlace: true, quickCompactKeepsTasks: false, share: false, forkAt: false, idleStop: false };
+    const CLAUDE = { ...ALL_CAPABILITIES, agents: false, providers: false, quickCompact: true, quickCompactInPlace: true, quickCompactKeepsTasks: false, share: false, forkAt: false, idleStop: false, forkSession: true, review: true, goal: true, appCommands: CLAUDE_APP_COMMANDS };
     const c = await client();
     const created = (await c.request({ type: "session.create", cwd: webRoot })) as { result: { session: { id: string; capabilities?: unknown } } };
     expect(created.result.session.capabilities).toEqual(CLAUDE);

@@ -376,7 +376,7 @@
     const dialog = row?.dialog;
     if (onDialog && dialog && (!images.length || dialog === "resume")) {
       const arg = dialog === "resume" || row.args ? dialogArg(body) : undefined;
-      if (dialog === "models" || dialog === "variants" || dialog === "agents") return void (openPicker(dialog), (pastes = {}), edit(""));
+      if (dialog === "model" || dialog === "effort" || dialog === "agents") return void (openPicker(dialog === "model" ? "models" : dialog === "effort" ? "variants" : "agents"), (pastes = {}), edit(""));
       return void (arg ? onDialog(dialog, arg) : onDialog(dialog), (pastes = {}), edit(""));
     }
     const addonCmd = sessionKey && addonCommandOf(body, addonRows);

@@ -1,6 +1,8 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { ASIDE_COMMAND, QUICK_COMPACT_COMMAND, isQuickCompact, activeCommand, asideOf, choose, insertSlash, dialogArg, dialogOf, matchCommands, openCodeCommands, rowOf, sessionCwd, withDialogCommands } from "./commands.ts";
+import { ASIDE_COMMAND, QUICK_COMPACT_COMMAND, isQuickCompact, activeCommand, asideOf, choose, insertSlash, dialogArg, dialogOf, matchCommands, appRows, legacyRows, matchValue, unsupportedOf, unsupportedText, rowOf, sessionCwd, withDialogCommands, type AppRowsCtx } from "./commands.ts";
+import { ALL_CAPABILITIES, APP_COMMAND_ALIASES, type AppCommandId, type AppCommands, type EngineCapabilities, type ModelInfo } from "@claude-ui/protocol";
+import { CLAUDE_APP_COMMANDS, CODEX_APP_COMMANDS, OPENCODE2_APP_COMMANDS, OPENCODE_APP_COMMANDS } from "../../daemon/src/app-command-tables.ts";
 
 const cmd = (name: string, argumentHint = "") => ({ name, description: `${name} desc`, argumentHint });
 const all = [cmd("review", "<pr>"), cmd("compact"), cmd("code-review"), cmd("init")];
@@ -168,26 +170,34 @@ describe("/btw", () => {
   });
 });
 
-describe("OpenCode session rows (GH-1310)", () => {
-  const ctx = { variants: true, agents: true, share: true, prompts: 2, empty: false, thinking: true, timestamps: false };
-  const rows = openCodeCommands(ctx);
+const rowsCtx: AppRowsCtx = { variants: true, agents: true, share: true, prompts: 2, empty: false, thinking: true, timestamps: false, session: true, planMode: true, canUsage: true, canContext: true, forkAt: true, forkSession: true, running: false };
+
+describe("OpenCode session rows of a daemon without App commands (GH-1310)", () => {
+  const caps: EngineCapabilities = { ...ALL_CAPABILITIES, providers: true, forkAt: true };
+  const rows = legacyRows(caps, rowsCtx);
 
   it("/mo and /model open models, /effort variants, /continue resumes, /mcps opens MCP", () => {
-    expect(["/mo", "/model", "/models"].map((t) => dialogOf(t, [], rows))).toEqual(["models", "models", "models"]);
-    expect(dialogOf("/effort", [], rows)).toBe("variants");
+    expect(["/mo", "/model", "/models"].map((t) => dialogOf(t, [], rows))).toEqual(["model", "model", "model"]);
+    expect(dialogOf("/effort", [], rows)).toBe("effort");
     expect(dialogOf("/agent", [], rows)).toBe("agents");
     expect(dialogOf("/continue", [], rows)).toBe("resume");
     expect(dialogOf("/sessions login", [], rows)).toBe("resume");
     expect(dialogOf("/mcps", [], rows)).toBe("mcp");
+    expect(dialogOf("/themes", [], rows)).toBe("theme");
+    expect(dialogOf("/help", [], rows)).toBe("skills");
     expect(dialogOf("/models", [])).toBeUndefined();
+  });
+
+  it("an Engine that forks from a prompt gets /fork only; one that does not, none", () => {
+    expect(legacyRows({ ...ALL_CAPABILITIES, forkAt: true }, rowsCtx).map((r) => r.name)).toEqual(["fork"]);
+    expect(legacyRows(ALL_CAPABILITIES, rowsCtx)).toEqual([]);
   });
 
   it("a row gives way to a server command of the same name or alias", () => {
     const server = [cmd("status"), { ...cmd("shown"), aliases: ["diff"] }];
-    const status = openCodeCommands(ctx).concat({ name: "status", description: "", argumentHint: "", dialog: "status" });
-    expect(withDialogCommands(server, status).filter((c) => c.name === "status")).toHaveLength(1);
-    expect(withDialogCommands(server, status).some((c) => c.name === "diff")).toBe(false);
-    expect(dialogOf("/status", [cmd("status")], status)).toBeUndefined();
+    expect(withDialogCommands(server, rows).filter((c) => c.name === "status")).toEqual([server[0]]);
+    expect(withDialogCommands(server, rows).some((c) => c.name === "diff")).toBe(false);
+    expect(dialogOf("/status", [cmd("status")], rows)).toBeUndefined();
     expect(dialogOf("/diff", server, rows)).toBeUndefined();
   });
 
@@ -199,14 +209,130 @@ describe("OpenCode session rows (GH-1310)", () => {
   });
 
   it("/variants is unavailable with a reason when the model has none; /thinking says Hide or Show", () => {
+    const of = (more: Partial<AppRowsCtx>) => legacyRows(caps, { ...rowsCtx, ...more });
     expect(rowOf("/variants", [], rows)!.unavailable).toBeUndefined();
-    expect(rowOf("/variants", [], openCodeCommands({ ...ctx, variants: false }))!.unavailable).toBe("This model has no reasoning variants");
-    expect(rowOf("/timeline", [], openCodeCommands({ ...ctx, prompts: 0 }))!.unavailable).toBe("No messages in this session yet");
-    expect(["/copy", "/export"].map((t) => rowOf(t, [], openCodeCommands({ ...ctx, empty: true }))!.unavailable)).toEqual(["This session has no messages yet", "This session has no messages yet"]);
-    expect(["/share", "/unshare"].map((t) => rowOf(t, [], openCodeCommands({ ...ctx, share: false }))!.unavailable)).toEqual(["Not supported by this session's engine", "Not supported by this session's engine"]);
+    expect(rowOf("/variants", [], of({ variants: false }))!.unavailable).toBe("This model has no reasoning variants");
+    expect(rowOf("/timeline", [], of({ prompts: 0 }))!.unavailable).toBe("No messages in this session yet");
+    expect(["/copy", "/export"].map((t) => rowOf(t, [], of({ empty: true }))!.unavailable)).toEqual(["This session has no messages yet", "This session has no messages yet"]);
+    expect(["/share", "/unshare"].map((t) => rowOf(t, [], of({ share: false }))!.unavailable)).toEqual(["Not supported by this session's engine", "Not supported by this session's engine"]);
     expect(rowOf("/share", [], rows)!.unavailable).toBeUndefined();
     expect(rows.find((r) => r.name === "thinking")!.description).toBe("Hide thinking");
-    expect(openCodeCommands({ ...ctx, thinking: false }).find((r) => r.name === "thinking")!.description).toBe("Show thinking");
+    expect(of({ thinking: false }).find((r) => r.name === "thinking")!.description).toBe("Show thinking");
+  });
+});
+
+const TABLES: [string, AppCommands][] = [["Claude", CLAUDE_APP_COMMANDS], ["Codex", CODEX_APP_COMMANDS], ["OpenCode 1", OPENCODE_APP_COMMANDS], ["OpenCode 2", OPENCODE2_APP_COMMANDS]];
+const opened = (id: string) => (id === "sessions" ? "resume" : id);
+
+describe.each(TABLES)("App commands of %s", (_engine, app) => {
+  const rows = appRows(app, rowsCtx);
+  const listed = withDialogCommands([], rows);
+
+  it("opens the UI of every command typed alone under each of the Engine's names, and takes no name the aliases do not list", () => {
+    for (const [id, names] of Object.entries(app.names))
+      for (const n of names) {
+        expect(APP_COMMAND_ALIASES[id as AppCommandId], `${id} ${n}`).toContain(n);
+        expect(dialogOf(`/${n}`, [], rows), `/${n}`).toBe(opened(id));
+      }
+    expect(rows.map((r) => r.app)).toEqual(Object.keys(APP_COMMAND_ALIASES).filter((id) => id in app.names));
+  });
+
+  it("lists one row per UI under the Engine's own name", () => {
+    expect(rows.map((r) => r.name)).toEqual(rows.map((r) => app.names[r.app!]![0]));
+    const names = listed.map((r) => r.name);
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  it("accepts the other Engines' names, except its unsupported and reserved ones", () => {
+    for (const [id, all] of Object.entries(APP_COMMAND_ALIASES))
+      for (const n of all) {
+        const taken = !!app.names[id as AppCommandId] && !(n in app.unsupported) && !app.reserved?.includes(n);
+        expect(rows.some((r) => r.app === id && (r.name === n || r.aliases?.includes(n))), `${id} ${n}`).toBe(taken);
+      }
+  });
+
+  it("wins over a custom command of the same name, which the list drops", () => {
+    const own = app.names.model![0]!;
+    expect(dialogOf(`/${own}`, [cmd(own)], rows)).toBe("model");
+    expect(withDialogCommands([cmd(own)], rows).filter((r) => r.name === own).map((r) => r.description)).toEqual(["Choose the model"]);
+  });
+});
+
+describe("App commands", () => {
+  const claude = appRows(CLAUDE_APP_COMMANDS, rowsCtx);
+  const opencode = appRows(OPENCODE_APP_COMMANDS, rowsCtx);
+
+  it("/undo is rewind in Claude, and stays the daemon's command in OpenCode", () => {
+    expect(dialogOf("/undo", [cmd("undo")], claude)).toBe("rewind");
+    expect(dialogOf("/undo", [cmd("undo")], opencode)).toBeUndefined();
+    expect(withDialogCommands([cmd("undo")], opencode).map((r) => r.name)).toContain("undo");
+  });
+
+  it("a command that takes no argument is sent with its arguments when the session lists it, else opens its UI", () => {
+    expect(rowOf("/config theme=x", [cmd("config")], claude)).toBeUndefined();
+    expect(rowOf("/config theme=x", [], claude)!.dialog).toBe("config");
+    expect(["/model opus", "/effort high", "/permissions plan", "/plan do X", "/rename New"].map((t) => dialogOf(t, [cmd("model"), cmd("rename")], claude))).toEqual(["model", "effort", "permissions", "plan", "rename"]);
+  });
+
+  it("unsupportedOf refuses a built-in the session does not list; custom commands and unknown names are sent", () => {
+    expect(unsupportedOf("/vim", [], CODEX_APP_COMMANDS)).toBe("terminal");
+    expect(unsupportedOf(" /add-dir ../x ", [], CLAUDE_APP_COMMANDS)).toBe("outOfScope");
+    expect(unsupportedOf("/stats", [], OPENCODE2_APP_COMMANDS)).toBe("use:usage");
+    expect(dialogOf("/stats", [], appRows(OPENCODE2_APP_COMMANDS, rowsCtx))).toBeUndefined();
+    expect(unsupportedOf("/vim", [cmd("vim")], CODEX_APP_COMMANDS)).toBeUndefined();
+    expect(unsupportedOf("/vim", [{ ...cmd("editor"), aliases: ["vim"] }], CODEX_APP_COMMANDS)).toBeUndefined();
+    expect(["/init", "/constructor", "see /vim", "/vim"].map((t, i) => unsupportedOf(t, [], i === 3 ? undefined : CODEX_APP_COMMANDS))).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  it("the reason names the command and what to do instead", () => {
+    expect(unsupportedText("vim", "terminal")).toContain("/vim");
+    expect(unsupportedText("side", "use:btw")).toContain("/btw");
+    expect(unsupportedText("x", "later" as never)).toContain("/x");
+  });
+
+  it("in the New session tab the commands that need no session work; the others say they need one", () => {
+    const rows = appRows(OPENCODE_APP_COMMANDS, { ...rowsCtx, session: false, prompts: 0, empty: true });
+    const free = ["model", "effort", "permissions", "plan", "usage", "config", "memory", "theme", "sessions"];
+    for (const r of rows) expect(r.unavailable, r.name).toBe(free.includes(r.app!) ? undefined : "Needs a session: send a message first");
+  });
+
+  it("/rewind waits for a stopped turn, /plan needs a plan mode, /usage and /context need data", () => {
+    const of = (more: Partial<AppRowsCtx>, text: string) => rowOf(text, [], appRows(CLAUDE_APP_COMMANDS, { ...rowsCtx, ...more }))!.unavailable;
+    expect(of({ running: true }, "/rewind")).toBe("Stop the turn first");
+    expect(of({ prompts: 0 }, "/rewind")).toBe("No messages in this session yet");
+    expect(of({ planMode: false }, "/plan")).toContain("/agents");
+    expect(of({ canUsage: false }, "/usage")).toContain("/usage");
+    expect(of({ canContext: false }, "/context")).toContain("/context");
+  });
+
+  it("/fork is offered with either fork, and not at all without one", () => {
+    const names = (more: Partial<AppRowsCtx>) => appRows(CLAUDE_APP_COMMANDS, { ...rowsCtx, ...more }).map((r) => r.name);
+    expect(names({ forkAt: false })).toContain("fork");
+    expect(names({ forkSession: false })).toContain("fork");
+    expect(names({ forkAt: false, forkSession: false })).not.toContain("fork");
+  });
+
+  it("one row in the list for resume and sessions", () => {
+    const names = withDialogCommands([], opencode).map((r) => r.name);
+    expect(names.filter((n) => n === "resume" || n === "sessions")).toEqual(["sessions"]);
+    expect(dialogOf("/resume bug", [], opencode)).toBe("resume");
+    expect(dialogOf("/continue", [])).toBe("resume");
+  });
+});
+
+describe("matchValue", () => {
+  const model = (value: string, displayName: string): ModelInfo => ({ value, displayName, description: "" });
+  const options = { models: [model("default", "Default (recommended)"), model("opus", "Opus 4.9"), model("claude-sonnet-5", "Sonnet 5"), model("claude-sonnet-4-6", "Sonnet 4.6")], efforts: ["default", "low", "medium", "high"] as const, modes: ["default", "acceptEdits", "plan"] as const };
+  const of = (id: "model" | "effort" | "permissions", arg: string) => matchValue(id, arg, { models: options.models, efforts: [...options.efforts], modes: [...options.modes] });
+
+  it("finds a value, a label, a unique prefix or a unique word, whatever the case", () => {
+    expect([of("model", "opus"), of("model", "OPUS 4.9"), of("model", "op"), of("model", "recommended")]).toEqual(["opus", "opus", "opus", "default"]);
+    expect([of("effort", "High"), of("effort", "med")]).toEqual(["high", "medium"]);
+    expect([of("permissions", "acceptEdits"), of("permissions", "Plan mode"), of("permissions", "accept")]).toEqual(["acceptEdits", "plan", "acceptEdits"]);
+  });
+
+  it("gives nothing when the text is ambiguous or unknown", () => {
+    expect([of("model", "sonnet"), of("model", "nonsense"), of("model", ""), of("effort", "max")]).toEqual([undefined, undefined, undefined, undefined]);
   });
 });
 

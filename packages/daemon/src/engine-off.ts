@@ -76,6 +76,7 @@ export const WHILE_OFF: { readonly [T in SessionRequest]: "allowed" | "off" } = 
   "worker.close": "off",
   "worker.remove": "off",
   "worker.keepOpen": "off",
+  "memory.list": "off",
   "mcp.list": "off",
   "mcp.toggle": "off",
   "mcp.reconnect": "off",
