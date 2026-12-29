@@ -9,6 +9,14 @@ Two JSON files in the config dir that all daemons of one user share: `scheduled-
 - A due time must run once, also with several daemons on one folder. The claim of a due time (read, check, write) happens in one lock.
 - A change whose save fails is dropped, not kept in memory: a run whose claim is not on disk must not start.
 
+## The machine of the folder owns the task
+
+A task for a project of a Side (WSL, Docker, SSH) is stored and run by the Daemon there. The Hub forwards requests and shows the tasks of all Sides. Decided, not built yet: today the Hub refuses a folder on a Side.
+
+- A Side is a full Hub (ADR 0009) with the folder, git, engines, settings and scheduler of its machine, so its tasks also run while the Hub is away.
+- Rejected: the Hub keeps the schedule and starts sessions on the Side, as for workers (ADR 0020). One list, but every run would need the connection, and the Hub would have to follow runs across a drop.
+- Accepted limit: a Daemon that an attach started still ends after its grace period, also with enabled tasks, and nothing starts it again after a reboot. Missed times are caught up after the next attach. A Hub the user started on that machine keeps the times.
+
 ## Considered options
 
 - **SQLite**: transactions instead of a lock file, but a native dependency or `node:sqlite` (not in every supported Node) for at most 100 tasks of 100 records.
