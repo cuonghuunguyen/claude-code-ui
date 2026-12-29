@@ -1,4 +1,5 @@
 // The Claude Engine: the Agent SDK query of a Session and its messages (ADR 0012). The only daemon session file that imports the SDK.
+import { CLAUDE_APP_COMMANDS } from "./app-command-tables.ts";
 import { randomUUID } from "node:crypto";
 import {
   query as sdkQuery,
@@ -176,8 +177,8 @@ export const THROWAWAY_TIMEOUT_MS = 30_000;
  * gets no prompt and is closed right after the answer or after THROWAWAY_TIMEOUT_MS. disableAllHooks: viewing a session
  * must not run the user's hooks (SessionStart fires on every CLI start, resume included; verified with SDK 0.3.285).
  */
-export async function withQuery<T>(fn: (q: Query) => Promise<T>, query: typeof sdkQuery = sdkQuery, options: Options = {}): Promise<T> {
-  const q = openQuery(query, options);
+export async function withQuery<T>(fn: (q: Query) => Promise<T>, query: typeof sdkQuery = sdkQuery, options: Options = {}, prompt?: AsyncIterable<SDKUserMessage>): Promise<T> {
+  const q = openQuery(query, options, prompt);
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(`no answer from the CLI within ${THROWAWAY_TIMEOUT_MS} ms`)), THROWAWAY_TIMEOUT_MS);
@@ -190,10 +191,10 @@ export async function withQuery<T>(fn: (q: Query) => Promise<T>, query: typeof s
   }
 }
 
-/** A query with no prompt, for control requests only (withQuery, config queries); the caller closes it. */
-export const openQuery = (query: typeof sdkQuery = sdkQuery, options: Options = {}): Query =>
+/** A query for control requests (withQuery, config queries), without a prompt unless `prompt` sends one (a local command); the caller closes it. */
+export const openQuery = (query: typeof sdkQuery = sdkQuery, options: Options = {}, prompt: AsyncIterable<SDKUserMessage> = new InputQueue()): Query =>
   query({
-    prompt: new InputQueue(),
+    prompt,
     options: {
       settingSources: SETTING_SOURCES,
       env: claudeEnv(),
@@ -204,7 +205,7 @@ export const openQuery = (query: typeof sdkQuery = sdkQuery, options: Options = 
   });
 
 /** withQuery() in the daemon-wide throwaway queue. */
-export const queuedQuery = <T,>(fn: (q: Query) => Promise<T>, query: typeof sdkQuery = sdkQuery, options: Options = {}): Promise<T> => queued(() => withQuery(fn, query, options));
+export const queuedQuery = <T,>(fn: (q: Query) => Promise<T>, query: typeof sdkQuery = sdkQuery, options: Options = {}, prompt?: AsyncIterable<SDKUserMessage>): Promise<T> => queued(() => withQuery(fn, query, options, prompt));
 
 /** The model list as the account of `env` sees it (absent: the daemon's account). */
 export const listModels = (query: typeof sdkQuery = sdkQuery, env?: NodeJS.ProcessEnv): Promise<ModelInfo[]> => withQuery((q) => q.supportedModels(), query, env ? { env } : {});
@@ -1893,12 +1894,12 @@ export const CLAUDE_FORKS_ITSELF = "Claude runs a fork run with its own Agent to
 /** What Claude has: every feature of the table except the ones it has no use for (primary agents, providers). */
 export const CLAUDE_SUPPORT: SupportTable = {
   shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", deniedRetry: "supported", subagents: "supported", backgroundSubagents: "supported", inlineTask: "supported", forkRun: "supported", rewind: "supported", fileRewind: "supported", steering: "supported",
-  effort: "supported", aside: "supported", forkAt: { gap: "Claude Code forks a whole session only." }, agents: { gap: "Claude has no primary agents to choose." }, contextUsage: "supported", planMeter: "supported", account: "supported", providers: { gap: "Claude models come from the Claude login, not from providers." }, slashCommands: "supported", quickCompact: "supported", quickCompactInPlace: "supported", quickCompactKeepsTasks: { gap: "The compact stops the CLI, which ends its in-process background tasks." },
+  effort: "supported", aside: "supported", forkSession: "supported", review: "supported", goal: "supported", forkAt: { gap: "Claude Code forks a whole session only." }, agents: { gap: "Claude has no primary agents to choose." }, contextUsage: "supported", planMeter: "supported", account: "supported", providers: { gap: "Claude models come from the Claude login, not from providers." }, slashCommands: "supported", quickCompact: "supported", quickCompactInPlace: "supported", quickCompactKeepsTasks: { gap: "The compact stops the CLI, which ends its in-process background tasks." },
   share: { gap: "Claude sessions have no share link." },
   idleStop: { gap: "Claude Code's Stop does not end background work." },
 };
 /** No `config`: Claude has the full set of the config dialogs. */
-export const CLAUDE_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(CLAUDE_SUPPORT, { permissionModes: PERMISSION_MODES });
+export const CLAUDE_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(CLAUDE_SUPPORT, { permissionModes: PERMISSION_MODES, appCommands: CLAUDE_APP_COMMANDS });
 
 export const claudeEngine: Engine = {
   name: "claude",

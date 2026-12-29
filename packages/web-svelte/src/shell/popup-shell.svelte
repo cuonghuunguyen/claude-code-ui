@@ -114,7 +114,7 @@
             onLoadOlder: () => Promise.resolve(),
             onAside: notHere,
             onQuickCompact: undefined,
-            onMode: (mode) => void app.send.configure({ type: "session.setPermissionMode", sessionId: sid, mode }).then((ok) => ok && app.asides.unlock(sid)),
+            onMode: (mode) => app.send.configure({ type: "session.setPermissionMode", sessionId: sid, mode }).then((ok) => (ok && app.asides.unlock(sid), ok)),
             onPrompt: (text, images) => (isClearCommand(text) ? notHere() : app.send.sendPrompt(sid, text, images)),
           }}
         />

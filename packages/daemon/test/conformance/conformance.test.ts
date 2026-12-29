@@ -110,6 +110,31 @@ describe.each(DRIVERS)("$label", (driver) => {
     }
   });
 
+  // Claude and Codex name a command once, and Claude may offer it as an alias (`/review` of `code-review`).
+  for (const name of ["review", "goal"] as const)
+    it(CHECKS[name], async () => {
+      // Claude and OpenCode run their own command from a prompt; Codex's is a call of the daemon.
+      const run = await driver.open({ codex: name });
+      try {
+        const commands = () => run.events.flatMap((e) => (e.part.type === "commands" ? e.part.commands : []));
+        const listed = () => commands().some((c) => c.name === name || c.aliases?.includes(name));
+        if (!gapReason(driver.support[name])) await until(`the /${name} command`, listed);
+        else {
+          await until("the commands part", () => commands().length > 0);
+          expect(listed()).toBe(false);
+        }
+        if (driver.adapter === "codex") {
+          // `/goal` is no turn of its own.
+          run.start(name === "review" ? "/review" : "/goal tidy up");
+          await run.waitUntil(`the turn of /${name}`, () => run.events.some((e) => e.part.type === "turn_result"));
+          expect(run.requests(name === "review" ? /^review\/start$/ : /^thread\/goal\/set$/)).toHaveLength(1);
+          expect(run.events.some((e) => e.part.type === "assistant_text")).toBe(true);
+        }
+      } finally {
+        await run.close();
+      }
+    });
+
   it("capability flags of the support table follow it", async () => {
     const run = await driver.open({});
     try {

@@ -7,6 +7,7 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxGroup, ComboboxGroupLabel, ComboboxInput, ComboboxItem, ComboboxItemIndicator, ComboboxList, ComboboxTrigger } from "@/components/ui/combobox";
   import Chooser from "./toolbar-chooser.svelte";
+  import { focusHandler } from "@/components/ui/_attrs";
   import type { ChooserItem } from "./toolbar.types.ts";
 
   /** Model chooser (GH-680): the Chooser's trigger and rows, plus a search field in the popup over the model name, id and provider. Below SEARCH_FROM items it is a plain Chooser (no field to find a model among a few). */
@@ -22,9 +23,11 @@
     footer?: Snippet<[() => void]>;
     /** `/models` (GH-1310): each new number opens the popup. */
     openSeq?: number;
+    /** Where the focus goes when a popup a slash command opened closes (default: its trigger). */
+    returnFocus?: () => HTMLElement | null;
   }
 
-  let { label, value, items, onChange, testId, class: className = "", disabled = false, footer, openSeq }: Props = $props();
+  let { label, value, items, onChange, testId, class: className = "", disabled = false, footer, openSeq, returnFocus }: Props = $props();
   let open = $state(false);
   // The text of the search field (bits-ui does not filter: the matching rows are rendered here).
   let search = $state("");
@@ -39,9 +42,11 @@
   const close = () => setOpen(false);
   // Only a request that arrives after this mounted opens it: a chooser that mounts again (model change, layout switch) must not open by itself.
   let seen = untrack(() => openSeq);
+  let byCommand = false;
   $effect(() => {
-    if (openSeq !== undefined && openSeq !== seen) untrack(() => ((seen = openSeq), (open = !disabled)));
+    if (openSeq !== undefined && openSeq !== seen) untrack(() => ((seen = openSeq), (byCommand = true), (open = !disabled)));
   });
+  const closeFocus = focusHandler(() => (byCommand ? returnFocus?.() : true));
   const setOpen = (o: boolean) => {
     open = o;
     // The field starts empty on each open.
@@ -50,10 +55,10 @@
 </script>
 
 {#if items.length < SEARCH_FROM}
-  <Chooser {label} {value} {items} {onChange} {testId} class={className} {disabled} {footer} {openSeq} />
+  <Chooser {label} {value} {items} {onChange} {testId} class={className} {disabled} {footer} {openSeq} {returnFocus} />
 {:else}
   <Combobox {open} onOpenChange={setOpen} bind:value={() => value, () => {}} {disabled} inputValue={search} onValueChange={(v) => v && v !== value && onChange(v)}>
-    <ComboboxTrigger aria-expanded={open} aria-label={`${visible}, ${label}`} title={`${label}: ${current?.label ?? value}`} data-testid={testId} class="{GHOST} flex min-w-0 items-center justify-between {className}">
+    <ComboboxTrigger aria-expanded={open} aria-label={`${visible}, ${label}`} title={`${label}: ${current?.label ?? value}`} data-testid={testId} onpointerdown={() => (byCommand = false)} class="{GHOST} flex min-w-0 items-center justify-between {className}">
       <span class="truncate">
         {#if current?.trigger}
           <span><span class={current.trigger.shortClass}>{current.trigger.short}</span><span class={current.trigger.longClass}>{current.trigger.long}</span></span>
@@ -64,6 +69,7 @@
       <ChevronDownIcon aria-hidden="true" class="pointer-events-none size-4 shrink-0 text-muted-foreground" />
     </ComboboxTrigger>
     <ComboboxContent
+      onCloseAutoFocus={closeFocus}
       side="top"
       align="start"
       sideOffset={4}

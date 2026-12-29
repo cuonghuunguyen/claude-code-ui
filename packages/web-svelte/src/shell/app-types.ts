@@ -334,7 +334,9 @@ export interface CmdsSlice { // S9, app-commands.svelte.ts
   shortcutsOpen: boolean; shortcutsEdit: string | undefined; closeShortcuts(): void;
   mcp: DialogOf<{ cwd: string; sessionId?: string; server?: string }>; skillsDialog: DialogOf<{ cwd: string; sessionId?: string }>;
   shellsDialog: DialogOf<{ sessionId?: string }>; statusDialog: DialogOf<{ cwd: string; sessionId: string }>; plugins: DialogOf<{ cwd: string; sessionId?: string }>;
-  settingsOpen: boolean; addonsOpen: boolean; openSettingsGroup(id: string): void;
+  settingsOpen: boolean; addonsOpen: boolean; openSettingsGroup(id: string, engine?: import("@claude-ui/protocol").Engine): void;
+  /** The Engine `/config` opened Settings for. */ settingsEngine: import("@claude-ui/protocol").Engine | undefined;
+  memoryDialog: DialogOf<{ cwd: string; sessionId?: string; engine?: import("@claude-ui/protocol").Engine }>; /** Bumped by `/usage`: the plan meter opens. */ readonly usageSeq: number;
   openDialog(d: import("@web/commands.ts").DialogName, arg?: string, sessionId?: string): void; openMcp(server?: string): void; openPlugins(): void; openSkills(): void; openShells(sessionId?: string): void; openResume(arg?: string): void;
   readonly skillsCommands: SlashCommand[]; runCommand(r: ReturnType<typeof import("@web/commands.ts").choose>): void; mcpRows(): Promise<import("@web/palette-types.ts").PaletteItem[]>;
   resumeSearch: { text: string; seq: number } | undefined;

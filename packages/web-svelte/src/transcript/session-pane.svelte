@@ -9,8 +9,8 @@
   import { markOf, turnReplies, foldBriefTurns } from "@web/back-marks.ts";
   import { clearing } from "@web/clear.ts";
   import type { RequestError } from "@web/client.ts";
-  import { openCodeCommands, type DialogName } from "@web/commands.ts";
-  import { effortOptions } from "@web/toolbar-options.ts";
+  import type { DialogName } from "@web/commands.ts";
+  import { slashRows } from "../composer/slash-rows.ts";
   import { bannerDiscussions, foldedTag, openDiscussion } from "@web/discussions.ts";
   import { engineName } from "@web/engine-name.ts";
   import { entryMention } from "@web/files.ts";
@@ -359,18 +359,19 @@
     });
   });
   const items = $derived(timeline(view, undefined, { thinking: thinkingShown.current }));
-  // OpenCode session commands (GH-1310): slash rows the web app runs itself. Another Engine that forks from a prompt gets `/fork` only.
+  // Slash rows the web app runs itself (App commands).
   const extraCommands = $derived(
-    (engine === "opencode" || caps.forkAt) && onDialog
-      ? openCodeCommands({
-          variants: effortOptions(models, view.model ?? session.model, caps).length > 0,
-          agents: !!caps.agents,
-          share: !!caps.share,
+    onDialog
+      ? slashRows({
+          caps,
+          models,
+          model: view.model ?? session.model,
+          modes: modesNow,
           prompts: items.filter((i) => i.kind === "part" && i.part.type === "user_text").length,
-          empty: view.order.length === 0 && !view.older,
           thinking: thinkingShown.current,
           timestamps: timestampsShown.current,
-        }).filter((c) => engine === "opencode" || c.dialog === "fork")
+          view,
+        })
       : undefined,
   );
   const baseItems = $derived<SignalItem[]>(signalOnly ? signalItems(items, (c) => awaitingPermission(view).has(c.toolUseId)) : items);

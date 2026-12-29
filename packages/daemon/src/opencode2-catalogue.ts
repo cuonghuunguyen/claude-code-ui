@@ -1,5 +1,6 @@
 // The OpenCode 2 adapter's catalogue (ADR 0015): creates, lists and restores sessions of the daemon's OpenCode 2 server through `@opencode/client`.
 // Create, list, restore, models, rename, archive, delete, the Aside fork, agents and the slash commands (the daemon's and OpenCode's).
+import { openCodeMemory } from "./memory-files.ts";
 import { sharedDecisionLog } from "./auto-mode-log.ts";
 import { autoOptionsOf } from "./opencode-auto-mode.ts";
 import { existsSync, rmSync } from "node:fs";
@@ -292,6 +293,7 @@ export function createOpenCode2Catalogue(ctx: CatalogueContext, o: OpenCode2Cata
   return {
     engine,
     config,
+    memoryFiles: async (cwd) => openCodeMemory(cwd),
     requests: login.requests,
     loginBusy: login.busy,
     settled: () => reloads.settled(),

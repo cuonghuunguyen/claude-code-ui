@@ -119,6 +119,8 @@ export function createOpenCodeCatalogues(ctx: CatalogueContext, o: OpenCodeCatal
       skills: async (msg, cwd) => ((await known()) === v1 ? v1.config!.skills(msg, cwd) : v2.config!.skills(msg, cwd)),
       plugins: async (msg, cwd) => ((await known()) === v1 ? v1.config!.plugins(msg, cwd) : v2.config!.plugins(msg, cwd)),
     },
+    // Both versions read the same files: no look at the binary.
+    memoryFiles: v1.memoryFiles,
     listScope: v1.listScope,
     ownsId: v1.ownsId,
     entry: () => pick().entry(),

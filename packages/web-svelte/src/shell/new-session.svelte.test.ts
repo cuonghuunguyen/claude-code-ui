@@ -3,7 +3,8 @@
 import { WithContext, act, collapse, createRoot, h, settle, squash } from "@/lib/test-root.svelte.ts";
 import { type ComponentProps } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ModelInfo } from "@claude-ui/protocol";
+import { ALL_CAPABILITIES, type ModelInfo } from "@claude-ui/protocol";
+import { CLAUDE_APP_COMMANDS } from "../../../daemon/src/app-command-tables.ts";
 import { FIRST_SEND_TIMEOUT_MS } from "@web/first-send.ts";
 import { SideLabel } from "@/lib/context.ts";
 import NewSessionTab from "@/composer/new-session-tab.svelte";
@@ -24,7 +25,7 @@ const OPENCODE_CAPS = { permissionModes: ["default", "plan"], effort: false, rew
 function Draft({ engine, sideLabel = () => undefined, ...p }: Props) {
   let draft = $state<StartOptions>({ model: "default", mode: "default", effort: "default", engine }); const setDraft = (next: StartOptions | ((prev: StartOptions) => StartOptions)) => (draft = typeof next === "function" ? (next as (prev: StartOptions) => StartOptions)(draft) : next);
   return (
-    h(WithContext, { setup: () => SideLabel.set(sideLabel), child: h(NewSessionTab, { ...p, active: true, get draft() { return draft; }, get onDraft() { return (d: StartOptions) => setDraft(d.engine !== draft.engine ? { ...d, model: "default", effort: "default" } : d); }, modes: ["default", "acceptEdits", "plan"], get caps() { return draft.engine === "opencode" ? OPENCODE_CAPS : undefined; } }) })
+    h(WithContext, { setup: () => SideLabel.set(sideLabel), child: h(NewSessionTab, { ...p, active: true, get draft() { return draft; }, get onDraft() { return (d: StartOptions) => setDraft(d.engine !== draft.engine ? { ...d, model: "default", effort: "default" } : d); }, modes: ["default", "acceptEdits", "plan"], get caps() { return draft.engine === "opencode" ? OPENCODE_CAPS : (p as { caps?: EngineCapabilities }).caps; } }) })
   );
 }
 afterEach(() => (unmount(), clearDrafts()));
@@ -701,4 +702,19 @@ it("the engine chooser offers only the engines it is given; a Codex start error 
   await type(box, "hi");
   await key(box, { key: "Enter" });
   expect(el.querySelector('[data-testid="engine-error-settings"]')!.textContent).toContain("Open Codex settings");
+});
+
+it("App commands in the new-session tab: /plan <text> starts the session in plan mode; /copy says it needs a session and keeps the text", async () => {
+  const onStart = vi.fn(async () => {});
+  const caps = { ...ALL_CAPABILITIES, appCommands: CLAUDE_APP_COMMANDS };
+  const { el, box } = await render({ onStart, onDialog: () => {}, caps } as never);
+  await type(box, "/copy");
+  await key(box, { key: "Enter" });
+  await key(box, { key: "Enter" });
+  expect(el.querySelector('[data-testid="prompt-error"]')?.textContent).toContain("Needs a session");
+  expect(box.value).toBe("/copy");
+  await type(box, "/plan look around");
+  await key(box, { key: "Enter" });
+  await settle();
+  expect(onStart).toHaveBeenCalledWith("/p/a", { model: "default", mode: "plan", effort: "default" }, { text: "look around", images: [] });
 });

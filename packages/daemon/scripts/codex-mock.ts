@@ -40,6 +40,8 @@ function review(request: Json): Step[] | undefined {
 
 /** The steps of the next response: those after as many tool calls as the prompt already has outputs. */
 export function nextSteps(input: Json[]): Step[] {
+  const goal = goalSteps(input);
+  if (goal) return goal;
   const at = input.map((i) => (i.role === "user" || i.type === "agent_message") && stepsOf(textOf(i)).length > 0).lastIndexOf(true);
   if (at < 0) return [{ verb: "say", arg: "The mock model has no directive." }];
   // A turn that is over (its answer is in the history) followed by a prompt without a directive.
@@ -54,6 +56,26 @@ export function nextSteps(input: Json[]): Step[] {
   const out = steps.slice(from, end < 0 ? undefined : end + 1);
   // A steering message came in while the turn ran: the answer names it.
   if (end < 0 && newUser.length) out.push({ verb: "say", arg: `Steered: ${newUser.join(" ")}` });
+  return out.length ? out : [{ verb: "say", arg: "Done." }];
+}
+
+/**
+ * A turn that Codex starts for a goal: its user message has `source="goal"` (no directive of its own), and the objective is the output of its
+ * `goal_objective` call. Each goal turn runs the directives of the objective; `mock: tool goals/update_goal {"status":"complete"}` ends the goal.
+ */
+function goalSteps(input: Json[]): Step[] | undefined {
+  const at = input.map((i) => i.role === "user" && /<codex_internal_context source="(user_)?goal">/.test(textOf(i))).lastIndexOf(true);
+  if (at < 0 || input.slice(at + 1).some((i) => i.role === "user" && stepsOf(textOf(i)).length > 0)) return undefined;
+  const objective = input.filter((i) => i.type === "function_call_output" && i.name === "goal_objective").at(-1);
+  return stepsAfter(stepsOf(String(objective?.output ?? "")), input.slice(at + 1).filter((i) => /_call_output$/.test(i.type ?? "") && i.name !== "goal_objective").length);
+}
+
+/** The directives of the response that follows `skip` tool outputs. */
+function stepsAfter(steps: Step[], skip: number): Step[] {
+  let from = 0;
+  while (skip > 0 && from < steps.length) if (TOOL_VERBS.has(steps[from++]!.verb)) skip--;
+  const end = steps.findIndex((s, i) => i >= from && TOOL_VERBS.has(s.verb));
+  const out = steps.slice(from, end < 0 ? undefined : end + 1);
   return out.length ? out : [{ verb: "say", arg: "Done." }];
 }
 

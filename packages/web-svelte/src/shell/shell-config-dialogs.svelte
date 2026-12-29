@@ -1,12 +1,13 @@
 <script lang="ts">
   // The `overlays` part 3: the open-path dialogs (S5), Open project (S3), the config dialogs (S9): MCP, slash commands, shells, addons, plugins, settings (App.tsx 4926-5042).
-  import type { FsListResult, SideCheck, SideSetup, SshAddResult } from "@claude-ui/protocol";
+  import { capabilitiesOf, DEFAULT_ENGINE, engineOf, LOCAL_SIDE, type FsListResult, type SideCheck, type SideSetup, type SshAddResult } from "@claude-ui/protocol";
   import { projectOf } from "@web/sessions.ts";
   import { projectName } from "@web/tabs.ts";
   import { pushSupported } from "@web/push.ts";
   import { sideOfCwd as sideOfCwdOf } from "@web/project-settings.ts";
   import DialogFallback from "@/components/app/lazy-dialog-dialog-fallback.svelte";
   import OnFirstOpen from "@/components/app/lazy-dialog.svelte";
+  import { t } from "@/lib/runes/i18n.svelte";
   import { useApp } from "./app-context.ts";
   import ShellAddonCommands from "./shell-addon-commands.svelte";
 
@@ -17,6 +18,20 @@
   const request = <T,>(m: Parameters<NonNullable<typeof app.conn.client>["request"]>[0]) => app.conn.client!.request(m) as Promise<T>;
   const proj = $derived(app.send.project);
   const root = $derived(proj ? projectOf(proj, app.conn.worktrees) : undefined);
+  // What `/status` says about its session: Engine, model and mode as the toolbar shows them.
+  const statusSession = $derived.by(() => {
+    const sid = cmds.statusDialog?.sessionId;
+    const s = sid ? (app.conn.list.find((x) => x.id === sid) ?? app.conn.infos[sid]) : undefined;
+    if (!s) return { caps: app.send.shownCaps, engine: app.send.shownEngine ?? DEFAULT_ENGINE, model: "", mode: "default" as const };
+    const view = app.conn.views[s.id];
+    const model = view?.model ?? s.model;
+    return {
+      caps: capabilitiesOf(s),
+      engine: engineOf(s),
+      model: app.conn.modelsOf(engineOf(s), s.cwd).find((m) => m.value === model)?.displayName ?? model,
+      mode: view?.permissionMode ?? s.permissionMode,
+    };
+  });
 </script>
 
 <!-- Open file by path (GH-1112): the path dialog, the confirm for a file outside the allowed folders, the "add as a project?" of `claude-ui open <folder>` (App.tsx 4961-4978). -->
@@ -113,7 +128,28 @@
   <OnFirstOpen
     open={cmds.statusDialog.open}
     load={() => import("@/composer/status-dialog.svelte")}
-    props={{ open: cmds.statusDialog.open, cwd: cmds.statusDialog.cwd, sessionId: cmds.statusDialog.sessionId, request, onClose: () => (cmds.statusDialog = { ...cmds.statusDialog!, open: false }) }}
+    props={{ open: cmds.statusDialog.open, cwd: cmds.statusDialog.cwd, sessionId: cmds.statusDialog.sessionId, ...statusSession, request, onClose: () => (cmds.statusDialog = { ...cmds.statusDialog!, open: false }) }}
+  />
+{/if}
+{#if cmds.memoryDialog}
+  <OnFirstOpen
+    open={cmds.memoryDialog.open}
+    load={() => import("@/composer/memory-dialog.svelte")}
+    props={{
+      open: cmds.memoryDialog.open,
+      cwd: cmds.memoryDialog.cwd,
+      sessionId: cmds.memoryDialog.sessionId,
+      engine: cmds.memoryDialog.engine,
+      request,
+      // `openByPath` reads the local side only: a Side's path would be not found, or name a file of this machine.
+      onOpen: (path: string) => {
+        const { cwd } = cmds.memoryDialog!;
+        cmds.memoryDialog = { ...cmds.memoryDialog!, open: false };
+        if (sideOfCwdOf(app.conn.cwdSides, cwd) !== LOCAL_SIDE) return app.ui.setToast(t("files.openPath.notLocal"));
+        void pt.openByPath(path);
+      },
+      onClose: () => (cmds.memoryDialog = { ...cmds.memoryDialog!, open: false }),
+    }}
   />
 {/if}
 {#if cmds.shellsDialog}
@@ -185,7 +221,8 @@
     push: { on: app.alerts.pushOn, supported: pushSupported(), busy: app.alerts.pushBusy, error: app.alerts.pushError, toggle: () => void app.alerts.togglePush() },
     changed: app.conn.settingsChanged,
     request,
-    onClose: () => (cmds.settingsOpen = false),
+    initialEngine: cmds.settingsEngine,
+    onClose: () => ((cmds.settingsOpen = false), (cmds.settingsEngine = undefined)),
     tabGrouping: app.tabs.grouping,
     onTabGrouping: (g: typeof app.tabs.grouping) => (app.tabs.grouping = g),
     onRestartGuide: () => app.guide.startGuide("settings"),

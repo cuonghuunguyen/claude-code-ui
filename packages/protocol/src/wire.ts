@@ -1,4 +1,5 @@
 // WebSocket wire protocol (docs/spec.md "Wire protocol"). JSON, one message per frame.
+import type { AppCommands } from "./app-commands.ts";
 import type { AgentInfo, Effort, EffortLevel, Part, PermissionMode, PlanUsage, SessionState, SlashCommand } from "./parts.ts";
 import type { HistSummary } from "./histogram.ts";
 import type { ScheduledTaskInput, ScheduledTaskPatch } from "./schedule-types.ts";
@@ -92,6 +93,14 @@ export type EngineCapabilities = {
   deniedRetry?: boolean;
   /** A share link of the session (OpenCode 1; `/share`, `/unshare`, GH-1310). Absent = false. */
   share?: boolean;
+  /** Fork of a whole session (`session.fork` without `messageId`). Absent = false. */
+  forkSession?: boolean;
+  /** The session has a `/review` command. Absent = false. */
+  review?: boolean;
+  /** The session has a `/goal` command. Absent = false. */
+  goal?: boolean;
+  /** The App commands' names and the unsupported built-ins of the Engine. Absent = a daemon before App commands: the web keeps the old rows. */
+  appCommands?: AppCommands;
   /** Stop on an idle session ends its background work (subagents, commands). Absent = false. */
   idleStop?: boolean;
   /** Primary agents to choose from (OpenCode): the agent chooser; Shift+Tab cycles agents. Absent = false. */
@@ -643,6 +652,12 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * Reply WorktreeRemoveResult. Broadcasts `sessions.changed`.
    */
   | { type: "worktree.remove"; cwd: string; path: string; expectSafe?: boolean; expect?: { uncommitted: number; ahead: number; ignored?: number }; deleteBranch?: boolean }
+  /** `/memory`: the instruction files in effect for `cwd` (the session's own, when given). Reply MemoryListResult; errors bad_cwd, cwd_not_allowed, config_unsupported, engine_off. */
+  | { type: "memory.list"; cwd: string; sessionId?: string; engine?: Engine }
+  /** Claude Code's own settings (`/config`), of the project `cwd` when given. Reply EngineConfigResult; errors config_unsupported, config_failed. */
+  | { type: "engineConfig.get"; cwd?: string }
+  /** Sets one key through the CLI's `/config`. Reply EngineConfigResult; errors config_unsupported, config_failed (`message` is the CLI's text). */
+  | { type: "engineConfig.set"; cwd?: string; key: string; value: string }
   // MCP servers dialog (docs/spec.md "Config dialogs"): the live query of `sessionId` when it has one, else the config query of `cwd`. `engine`: the Engine of the shown session or new-session tab (absent = the session's own, else claude).
   /** Reply McpListResult. */
   | { type: "mcp.list"; cwd: string; sessionId?: string; engine?: Engine }
@@ -889,6 +904,12 @@ export type DiscussionPointResult = { discussion: Discussion; point: DiscussionP
 export type SessionShareResult = { url?: string };
 /** session.fork. */
 export type SessionForkResult = { session: SessionInfo };
+/** `auto`: the auto memory the Engine writes itself. */
+export type MemoryFile = { path: string; scope: "user" | "project" | "local" | "auto"; tokens?: number };
+export type MemoryListResult = { files: MemoryFile[] };
+/** `scope`: where the value is stored. `value` absent: not known. `overridden`: a `user` value that the project's own settings override. */
+export type EngineConfigKey = { key: string; value?: string | boolean; options?: string[]; kind: "toggle" | "select" | "text"; scope: "user" | "project"; overridden?: boolean };
+export type EngineConfigResult = { keys: EngineConfigKey[] };
 /** Continue on another Side (GH-725): where a session went on. */
 export type ContinuedLink = { sessionId: string; side: string; sideLabel: string; cwd: string; title?: string; at: number };
 export const CONTINUE_EXPORT_FILES = 20;

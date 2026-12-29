@@ -1,5 +1,6 @@
 // The OpenCode Engine (ADR 0012, docs/spec.md "OpenCode engine"): sessions run on the daemon's OpenCode server (opencode-server.ts). One event
 // stream of the server feeds every open session; prompts, permissions and questions go back as HTTP calls.
+import { OPENCODE_APP_COMMANDS } from "./app-command-tables.ts";
 import { limitOfApiError, type LimitStop } from "./opencode-limit.ts";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -41,10 +42,11 @@ export const OPENCODE_SUPPORT: SupportTable = {
   shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", deniedRetry: { gap: NO_AUTO_MODE }, subagents: "supported", backgroundSubagents: "supported", inlineTask: "supported", forkRun: "supported", rewind: "supported", fileRewind: "supported", steering: "supported",
   effort: "supported", aside: "supported", forkAt: "supported", agents: "supported", contextUsage: "supported", planMeter: { gap: "OpenCode reports no plan usage." }, account: { gap: "OpenCode has no Claude account switch; providers sign in instead." }, providers: "supported", slashCommands: "supported", quickCompact: "supported", quickCompactInPlace: "supported", quickCompactKeepsTasks: "supported",
   share: "supported", idleStop: "supported",
+  forkSession: "supported", review: "supported", goal: { gap: "OpenCode has no goal." },
 };
 /** What the config dialogs (MCP servers, skills, plugins) can do on OpenCode 1. */
 export const OPENCODE_CONFIG: ConfigCapabilities = { mcpScopes: ["project", "user"], pluginRemoveScopes: ["project", "user"], mcpTransports: ["stdio", "http"], skillStates: ["on", "ask", "off"], gaps: { mcpTools: "OpenCode does not list the tools of a server.", skillTokens: "OpenCode does not report a token count.", pluginSwitch: "OpenCode has no switch for a plugin. Uninstall removes it from opencode.json.", pluginUpdate: "OpenCode has no update for a plugin.", pluginCatalog: "OpenCode has no plugin catalog. Type an npm package or a path.", pluginRemoveScope: "A plugin found in a plugins folder (.opencode/plugins or ~/.config/opencode/plugins) is removed by deleting its file.", pluginStatus: "OpenCode reports no load result or error for a plugin.", marketplaces: "OpenCode has no marketplaces." } };
-export const OPENCODE_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(OPENCODE_SUPPORT, { permissionModes: OPENCODE_PERMISSION_MODES, config: OPENCODE_CONFIG });
+export const OPENCODE_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(OPENCODE_SUPPORT, { permissionModes: OPENCODE_PERMISSION_MODES, config: OPENCODE_CONFIG, appCommands: OPENCODE_APP_COMMANDS });
 
 export type Rule = { permission: string; pattern: string; action: "allow" | "ask" | "deny" };
 /** An entry of `GET /agent`. */

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import type { PlanUsage } from "@claude-ui/protocol";
   import FolderCogIcon from "@lucide/svelte/icons/folder-cog";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
@@ -16,9 +17,20 @@
     usage: PlanUsage;
     switcher?: PlanAccounts;
     project?: PlanProject;
+    /** `/usage`: each new number opens the popover. */
+    openSeq?: number;
+    /** Where the focus goes when a popup a slash command opened closes (default: its trigger). */
+    returnFocus?: () => HTMLElement | null;
   }
 
-  let { usage, switcher, project }: Props = $props();
+  let { usage, switcher, project, openSeq, returnFocus }: Props = $props();
+  let open = $state(false);
+  let byCommand = $state(false);
+  // Only a request that arrives after this mounted opens it.
+  let seen = untrack(() => openSeq);
+  $effect(() => {
+    if (openSeq !== undefined && openSeq !== seen) untrack(() => ((seen = openSeq), (byCommand = true), (open = true)));
+  });
   const ring = usageRing();
   const level = $derived(planLevel(usage));
   // Settings > Usage limits > Usage ring shows: the number and ring follow the chosen window; level, color and icon stay with the worst one.
@@ -35,11 +47,12 @@
   const named = $derived(project ? t("app.plan.namedProject", { account: project.account, project: project.name, summary }) : usage.account ? `${usage.account}: ${summary}` : summary);
 </script>
 
-<Popover>
+<Popover bind:open>
   <PopoverTrigger
     aria-label={t("app.plan.showDetails", { summary: named })}
     title={named}
     data-testid="plan-meter"
+    onpointerdown={() => (byCommand = false)}
     data-level={level}
     data-unavailable={unavailable || undefined}
     class="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs tabular-nums outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-accent max-md:h-11 pointer-coarse:h-11 {unavailable ? 'max-md:min-w-11 max-md:justify-center pointer-coarse:min-w-11 pointer-coarse:justify-center ' : ''}{level === 'ok' ? 'text-muted-foreground hover:text-foreground data-popup-open:text-foreground' : TEXT[level]}"
@@ -59,5 +72,5 @@
       </span>
     {/if}
   </PopoverTrigger>
-  <PlanPopup {usage} side="bottom" {switcher} {project} />
+  <PlanPopup {usage} side="bottom" {switcher} {project} finalFocus={byCommand ? () => returnFocus?.() : undefined} />
 </Popover>

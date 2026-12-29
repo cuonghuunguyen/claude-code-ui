@@ -27,6 +27,7 @@ import type { FsOpsContext } from "./fs-ops.ts";
 import type { createUploads } from "./uploads.ts";
 import type { FirstSend } from "./first-send.ts";
 import type { createTerminals } from "./terminals.ts";
+import type { createClaudeSettings } from "./claude-settings.ts";
 import type { createConfig } from "./config.ts";
 import type { createMcpCallbacks } from "./mcp-callback.ts";
 import type { createPlugins } from "./plugins.ts";
@@ -98,6 +99,8 @@ export type DaemonContext = {
   /** The waiting MCP sign-ins whose page returns to this daemon. */
   mcpCallbacks: ReturnType<typeof createMcpCallbacks>;
   config: ReturnType<typeof createConfig>;
+  /** Claude Code's own settings (`/config`). */
+  claudeSettings: ReturnType<typeof createClaudeSettings>;
   plugins: ReturnType<typeof createPlugins>;
   /** Slash commands per cwd; cleared when the configuration changes. */
   commandCache: Map<string, { at: number; list: Promise<SlashCommand[]> }>;

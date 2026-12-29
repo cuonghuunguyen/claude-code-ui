@@ -3,11 +3,14 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fakeUsage } from "../fake-query.ts";
-import type { CanUseTool, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { CanUseTool, SDKMessage, SDKUserMessage, SlashCommand } from "@anthropic-ai/claude-agent-sdk";
 
 /** A line of the recorder (scripts/record-fixture.ts) that is not an SDK message: the engine asked `canUseTool`, the recorder pressed Stop, or it sent a steering message. */
 export type RecorderLine = { type: "__can_use_tool"; toolName: string; toolUseID: string; input: Record<string, unknown>; reply: { behavior: "allow" | "deny" } } | { type: "__action"; action: "interrupt" | "steer" };
 type Line = SDKMessage | RecorderLine;
+
+/** The built-ins `supportedCommands()` of Claude Code 2.1.358 lists with an empty config folder (names and aliases only). */
+const COMMANDS = JSON.parse(readFileSync(new URL("./claude-commands.json", import.meta.url), "utf8")) as SlashCommand[];
 
 export function fixtureTurns(file: URL): Line[][] {
   const turns: Line[][] = [[]];
@@ -106,7 +109,7 @@ export const fixtureQuery = (file: URL, rewind: RewindHooks = {}) => {
       setPermissionMode: async () => {},
       applyFlagSettings: async () => {},
       supportedModels: async () => [],
-      supportedCommands: async () => [],
+      supportedCommands: async () => COMMANDS,
       getContextUsage: async () => fakeUsage,
       interrupt: async () => interrupted(),
       close: stop,

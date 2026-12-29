@@ -5,6 +5,7 @@ import { act, createRoot, settle as settleDom } from "@/lib/test-root.svelte.ts"
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CODEX_CAPABILITIES } from "../../../daemon/src/codex-engine.ts";
 import { OPENCODE_CAPABILITIES } from "../../../daemon/src/opencode-engine.ts";
+import { CLAUDE_APP_COMMANDS } from "../../../daemon/src/app-command-tables.ts";
 import { tabHash, NEW_TAB } from "@web/tabs.ts";
 import { ALL_CAPABILITIES, type SessionListItem } from "@claude-ui/protocol";
 
@@ -42,6 +43,9 @@ vi.mock("@web/client.ts", async (orig) => ({
         if (m.type === "fs.search") return { paths: [] };
         if (m.type === "mcp.list") return { servers: [] };
         if (m.type === "session.agents") return { agents: [] };
+        if (m.type === "engineConfig.get") return { keys: [] };
+        if (m.type === "memory.list") return { files: [{ path: "/home/u/.claude/CLAUDE.md", scope: "user" }] };
+        if (m.type === "session.fork") return { session: { ...(list.sessions as SessionListItem[])[0], id: "99999999-2222-3333-4444-555555555555" } };
         if (m.type === "session.subscribe" && closed) throw closed;
         if (m.type === "session.subscribe") return { logEpoch: "e1", seq: 0, session: (list.sessions as SessionListItem[]).find((s) => s.id === m.sessionId) };
         if (m.type === "models.list") {
@@ -79,7 +83,7 @@ beforeEach(() => {
   closed = refuses = undefined;
   localStorage.clear();
   document.hasFocus = () => true;
-  settings = { orchestration: {}, labels: { projects: {}, sides: {} }, sessions: { engine: "claude" } };
+  settings = { orchestration: {}, claude: {}, labels: { projects: {}, sides: {} }, sessions: { engine: "claude" } };
   list = { sessions: [item(CLAUDE, "claude"), item(OC, "opencode")], projects: ["/p/demo"], engines: [claude, oc(["default"])] };
 });
 afterEach(() => (act(() => root.unmount()), el.remove()));
@@ -353,7 +357,7 @@ it("/fork in a Codex session lists its prompts and forks before the picked one, 
   await act(async () => (opts as { onEvents?: (es: unknown[]) => void }).onEvents!([{ type: "event", sessionId: CX, seq: 1, part: { type: "user_text", id: "u1", text: "make it blue", images: [] } }]));
   await settle();
   await slash("/");
-  expect(rows().filter((r) => /^\/(fork|models|undo|share|timeline)/.test(r))).toEqual([expect.stringMatching(/^\/fork/)]);
+  expect(rows().filter((r) => /^\/(fork|models|undo|share)/.test(r))).toEqual([expect.stringMatching(/^\/fork/)]);
   await slash("/fork");
   await act(async () => void el.querySelector('textarea[aria-label="Prompt"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
   await settle();
@@ -401,4 +405,40 @@ it("while Codex is off the settings of its session cannot be changed; the reason
   await turn(on);
   expect(el.textContent).not.toContain(OFF);
   expect(settings()).toEqual([false, false]);
+});
+
+it("Claude /fork forks the whole session into a new tab; /config opens Settings at Claude Code's own settings", async () => {
+  const capabilities = { ...ALL_CAPABILITIES, appCommands: CLAUDE_APP_COMMANDS, forkSession: true, forkAt: false };
+  list = { ...list, sessions: [{ ...item(CLAUDE, "claude"), capabilities }] };
+  await mount(tabHash(CLAUDE));
+  await act(async () => (opts as { onEvents?: (es: unknown[]) => void }).onEvents!([{ type: "event", sessionId: CLAUDE, seq: 1, part: { type: "user_text", id: "u1", text: "make it blue", images: [] } }]));
+  await settle();
+  const enter = async (text: string) => {
+    await slash(text);
+    await act(async () => void el.querySelector('textarea[aria-label="Prompt"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await settle();
+  };
+  await enter("/config");
+  await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Claude Code settings"), { timeout: 10_000 });
+  root.unmount(); await settleDom();
+  el.remove();
+  document.body.innerHTML = "";
+  await mount(tabHash(CLAUDE));
+  await act(async () => (opts as { onEvents?: (es: unknown[]) => void }).onEvents!([{ type: "event", sessionId: CLAUDE, seq: 1, part: { type: "user_text", id: "u1", text: "make it blue", images: [] } }]));
+  await settle();
+  await enter("/fork");
+  expect(sent.find((m) => m.type === "session.fork")).toEqual({ type: "session.fork", sessionId: CLAUDE });
+});
+
+it("/memory of a session of another computer opens no file of this one and says so", async () => {
+  const capabilities = { ...ALL_CAPABILITIES, appCommands: CLAUDE_APP_COMMANDS };
+  list = { sessions: [{ ...item(CLAUDE, "claude"), cwd: "/p/side", capabilities }], projects: ["/p/side"], engines: [claude], sideEngines: { "ssh:box": [claude] }, cwdSides: { "/p/side": "ssh:box" }, sides: [{ id: "local", label: "Local", state: "ready" }, { id: "ssh:box", label: "Box", state: "ready" }] };
+  await mount(tabHash(CLAUDE));
+  await slash("/memory");
+  await act(async () => void el.querySelector('textarea[aria-label="Prompt"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  await vi.waitFor(() => expect(document.querySelector('[data-testid="memory-file"]')).not.toBeNull(), { timeout: 10_000 });
+  await act(async () => document.querySelector<HTMLElement>('[data-testid="memory-file"]')!.click());
+  await settle();
+  expect(document.body.textContent).toContain("Only a browser on the daemon machine");
+  expect(sent.filter((m) => JSON.stringify(m).includes("CLAUDE.md"))).toEqual([]);
 });

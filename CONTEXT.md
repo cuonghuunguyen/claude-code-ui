@@ -394,6 +394,10 @@ _Avoid_: permission rule scope (different thing)
 A query with no prompt, started in a project cwd for a config dialog when the session has no live query; held open while the dialog uses it, closed 30 s after its last request.
 _Avoid_: throwaway (that one closes after one answer)
 
+**App command**:
+A slash command claude-ui runs itself (opens a picker, a dialog or a panel, or changes a setting of the Session) instead of sending it to the Engine. It wins over an Engine command, custom command or skill of the same name. The `/` list shows it under the name the Engine uses.
+_Avoid_: dialog command, local command, client command (different thing)
+
 **Skill state**:
 How much of a skill Claude sees: On (listed with its description, and yours to invoke), Name only (listed by name), User only (yours to invoke, Claude does not see it), Off (hidden from both). Claude Code's `skillOverrides` values `on`, `name-only`, `user-invocable-only`, `off`; set in the "Slash commands" dialog.
 

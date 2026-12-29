@@ -2,6 +2,7 @@
 // (`GET /api/event`, opencode-server.ts) feeds every open session; prompts, Stop and permission replies go back as client calls.
 // Has: create, list, prompt, stream, stop, permissions, models, the read-only rules of an Aside, rewind, /undo /redo /compact, bash mode, questions, agents, OpenCode's
 // slash commands, inline tasks, Fork runs and the daemon's MCP servers (orchestration, claude-ui).
+import { OPENCODE2_APP_COMMANDS } from "./app-command-tables.ts";
 import { limitOfFailure, type LimitStop } from "./opencode-limit.ts";
 import { randomUUID } from "node:crypto";
 import type { OpenCodeClient } from "@opencode/client";
@@ -39,6 +40,7 @@ export const OPENCODE2_SUPPORT: SupportTable = {
   shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", deniedRetry: { gap: NO_AUTO_MODE }, subagents: "supported", backgroundSubagents: "supported", inlineTask: "supported", forkRun: "supported", rewind: "supported", fileRewind: "supported", steering: "supported",
   effort: "supported", aside: "supported", forkAt: "supported", agents: "supported", contextUsage: "supported", planMeter: { gap: "OpenCode reports no plan usage." }, account: { gap: "OpenCode has no Claude account switch; providers sign in instead." }, providers: "supported", slashCommands: "supported", quickCompact: "supported", quickCompactInPlace: { gap: "OpenCode 2 has no API that cuts the history of a session." }, quickCompactKeepsTasks: { gap: "OpenCode 2 has no in-place quick compact." },
   share: { gap: "OpenCode 2's API has no share link." }, idleStop: "supported",
+  forkSession: "supported", review: "supported", goal: { gap: "OpenCode has no goal." },
 };
 /**
  * The config dialogs (GH-864): OpenCode 2 signs an MCP server in through the OAuth attempt of its integration (`mcpAuth` is no gap here), reports a plugin's load result
@@ -48,7 +50,7 @@ export const OPENCODE2_CONFIG: ConfigCapabilities = (({ pluginStatus: _status, p
 /** What the OpenCode 2 adapter has (`/compact`, `/undo`, `/redo` are the daemon's commands, the others OpenCode's; `aside` is the `fork` flag). Nothing is taken from OpenCode 1's flags. */
 /** The permission modes of OpenCode 2: the same as OpenCode 1's (Auto mode, GH-1195: a classifier model decides each ask, opencode-auto-mode.ts). */
 export const OPENCODE2_PERMISSION_MODES: PermissionMode[] = OPENCODE_PERMISSION_MODES;
-export const OPENCODE2_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(OPENCODE2_SUPPORT, { permissionModes: OPENCODE2_PERMISSION_MODES, config: OPENCODE2_CONFIG });
+export const OPENCODE2_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(OPENCODE2_SUPPORT, { permissionModes: OPENCODE2_PERMISSION_MODES, config: OPENCODE2_CONFIG, appCommands: OPENCODE2_APP_COMMANDS });
 
 /** A permission rule of OpenCode 2. */
 export type Rule2 = { action: string; resource: string; effect: "allow" | "deny" | "ask" };

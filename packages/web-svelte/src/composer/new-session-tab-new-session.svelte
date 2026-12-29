@@ -4,6 +4,9 @@
   import type { Worktree, ModelInfo, PermissionMode, Engine, EngineCapabilities, SlashCommand, AgentsResult, AgentInfo } from "@claude-ui/protocol";
   import { DEFAULT_ENGINE } from "@claude-ui/protocol";
   import type { DialogName } from "@web/commands.ts";
+  import { slashRows } from "./slash-rows.ts";
+  import { thinkingShown } from "@/lib/runes/thinking.svelte";
+  import { timestampsShown } from "@/lib/runes/timestamps.svelte";
   import type { RequestError } from "@web/client.ts";
   import { NEW_TAB_DRAFT } from "@web/drafts.ts";
   import { ENGINE_NAME } from "@web/engine-name.ts";
@@ -139,6 +142,8 @@
     void engine;
     commands = [];
   });
+  // App commands without a session; a daemon before them has no such rows here.
+  const extraCommands = $derived(cwd && onDialog && caps ? slashRows({ caps, models, model: draft.model, modes, prompts: 0, thinking: thinkingShown.current, timestamps: timestampsShown.current }) : []);
 </script>
 
 <div class="flex w-full max-w-[720px] flex-col items-center gap-4">
@@ -148,6 +153,7 @@
       {cwd}
       {commands}
       onDialog={cwd ? onDialog : undefined}
+      {extraCommands}
       {models}
       {modelFooter}
       model={draft.model}

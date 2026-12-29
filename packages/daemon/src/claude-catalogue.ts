@@ -4,15 +4,17 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { appendFile, open, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { createAdapter, EFFORTS, permissionModesFor, type ModelInfo, type PermissionMode, type SessionListItem, type SlashCommand } from "@claude-ui/protocol";
-import { deleteSession, forkSession, getSessionInfo, listSessions, renameSession, tagSession, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { createAdapter, EFFORTS, permissionModesFor, type ModelInfo, type PermissionMode, type SessionListItem, type MemoryFile, type SlashCommand } from "@claude-ui/protocol";
+import { deleteSession, forkSession, getSessionInfo, listSessions, renameSession, tagSession, type Query, type query as sdkQuery, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { asideForkPoint } from "./aside.ts";
 import { CLAUDE_CAPABILITIES, claudeEngine } from "./claude-engine.ts";
 import { readDefaultMode } from "./default-mode.ts";
 import { projectOverrides } from "./project-overrides.ts";
 import { isModel, type CatalogueContext, type CatalogueList, type EngineCatalogue, type ListCtx } from "./engine-catalogue.ts";
 import { lastEntryTime, mapLimit } from "./session-scan.ts";
-import { Session, transcriptModel, type SessionSettings, type Transcript } from "./session.ts";
+import { timed } from "./config.ts";
+import { claudeMemoryOnDisk, once } from "./memory-files.ts";
+import { queuedQuery, Session, transcriptModel, type SessionSettings, type Transcript } from "./session.ts";
 import { interleaveRuns } from "./transcript.ts";
 import { capOf, fitCap, writeDigestFiles } from "./quick-compact.ts";
 import { claudeDigestEvents, claudeSummarise, inPlaceRows, nameRows } from "./quick-compact-claude.ts";
@@ -138,6 +140,8 @@ export type ClaudeDeps = {
   /** Quick compact: the session's uploads folder (the CLI reads it without a prompt; the digest's files go in it) and the env of the Project's Claude account for the summary turn. */
   uploadDir?(id: string): string | undefined;
   claudeEnvFor?(cwd: string): NodeJS.ProcessEnv;
+  /** The SDK's query() (tests inject a fake). */
+  query?: typeof sdkQuery;
   supportsAuto(model: string, cwd?: string): boolean;
   localFiles(cwd: string): Promise<string[]>;
   commandsOf(cwd: string): Promise<SlashCommand[]>;
@@ -251,8 +255,17 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
     return CLEARED.test(info.summary) ? clearedTitle(s.id, info.cwd ?? s.cwd) : info.summary;
   }
 
+  async function memoryFiles(cwd: string, s?: Session): Promise<MemoryFile[]> {
+    const read = async (q: Query) => (await q.getContextUsage({ detail: "summary" })).memoryFiles ?? [];
+    const live = s?.claudeQuery();
+    const listed = await (live ? timed(read(live)) : queuedQuery(read, d.query, { cwd, persistSession: false, env: d.claudeEnvFor?.(cwd) })).catch((err: Error) => (console.error(`memory files of ${cwd} failed:`, err.message), []));
+    const scopes: Record<string, MemoryFile["scope"]> = { Project: "project", Local: "local", AutoMem: "auto" };
+    return once([...listed.map((f) => ({ path: f.path, scope: scopes[f.type] ?? "user", tokens: f.tokens })), ...claudeMemoryOnDisk(d.claudeDir, cwd)]);
+  }
+
   return {
     engine: claudeEngine,
+    memoryFiles,
     listScope: "roots",
     ownsId: (id) => UUID.test(id) && !foreign(id),
     isLocal: async (id) => UUID.test(id) && !!ctx.allowed((await history.getSessionInfo(id).catch(() => undefined))?.cwd),

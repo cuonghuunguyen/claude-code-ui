@@ -1,6 +1,6 @@
 // The Engine catalogue (CONTEXT.md "Engine catalogue", ADR 0012): everything about the stored sessions of one Engine outside a live run.
 // The `Engine` (engine.ts) is the live run; `catalogue.engine` reaches it. server.ts knows only this interface and the registry.
-import type { ClientMessage, Engine as EngineName, EngineCapabilities, ModelInfo, PermissionMode, PlanUsage, ServerMessage, SettingsPatch, SessionListItem, SlashCommand } from "@claude-ui/protocol";
+import type { ClientMessage, Engine as EngineName, EngineCapabilities, ModelInfo, PermissionMode, MemoryFile, PlanUsage, ServerMessage, SettingsPatch, SessionListItem, SlashCommand } from "@claude-ui/protocol";
 import type { Engine } from "./engine.ts";
 import type { Session, SessionSettings } from "./session.ts";
 import type { Link, SessionSettingsStore } from "./session-settings.ts";
@@ -48,6 +48,8 @@ export type EngineConfig = {
 export interface EngineCatalogue {
   /** The config dialogs of this Engine; absent = none (the request is refused with `config_unsupported`). */
   readonly config?: EngineConfig;
+  /** The instruction files in effect for `cwd` (`memory.list`); `session`: the shown one, when it is of that folder. Absent = the request is refused with `config_unsupported`. */
+  memoryFiles?(cwd: string, session?: Session): Promise<MemoryFile[]>;
   /** The live run of this Engine's sessions. */
   readonly engine: Engine;
   /**

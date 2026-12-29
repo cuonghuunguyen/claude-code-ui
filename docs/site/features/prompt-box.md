@@ -33,9 +33,30 @@ While Claude works, a `!` command waits in the queue like a message and runs whe
 - Type `/` to list commands and skills. Pick one with the arrows and <kbd>Enter</kbd>. <kbd>Tab</kbd> inserts it.
 - A `/command` works in the middle of a message too, like in Claude Code.
 - Some open a dialog instead of being sent: `/mcp`, `/skills` (or `/help`), `/plugins`, `/resume`. See [MCP, skills & plugins](config-dialogs).
+- Many built-in commands open the app's own UI on every engine. See [Commands the app runs itself](#app-commands).
 - `/clear` starts a fresh session in the same tab. In an OpenCode session `/new` and `/reset` do the same; the new session keeps the model, agent, permission mode and effort.
 - `/btw <question>` asks an [aside](aside) in a floating popup, also while Claude works.
 - `/tasks` (or `/bashes`) opens the [Background shells](background-shells) list.
+
+## Commands the app runs itself {#app-commands}
+
+These commands are not sent to the engine. The `/` list shows each one under the name of the session's engine; the names of the other engines work too (`/models` in Claude, `/model` in OpenCode).
+
+| Command | Does |
+| --- | --- |
+| `/model`, `/effort`, `/permissions` (OpenCode: `/models`, `/variants`) | Opens the picker. With a value (`/effort high`) it applies it; a value that fits none or several opens the picker. |
+| `/plan` | Switches to Plan mode. `/plan <text>` then sends the text. OpenCode plans with its Plan agent instead (`/agents`). |
+| `/usage`, `/context` | Plan usage and context meter. In OpenCode `/usage` shows the context meter. |
+| `/rename`, `/export`, `/copy`, `/diff`, `/status` | Renames (`/rename New title`), exports as Markdown, copies, shows the changes, shows the session's status. |
+| `/rewind` | The [rewind](timeline#rewind) list. |
+| `/fork` (also `/branch`) | A new session from a message. Claude forks the whole conversation. |
+| `/config`, `/memory` | [Engine settings and instruction files](config-dialogs#claude-settings). |
+| `/theme` (OpenCode: `/themes`), `/timeline`, `/thinking`, `/timestamps` | Appearance settings, the timeline, showing thinking and times. |
+
+- A new session's box runs `/model`, `/effort`, `/permissions`, `/plan`, `/usage`, `/config`, `/memory`, `/theme` and `/sessions`. The others need a session.
+- A command that cannot run now is greyed out; <kbd>Enter</kbd> shows the reason and keeps your text.
+- A built-in that works only in a terminal or manages the login (for example `/vim`, `/logout`) is not sent. The reason shows and your text stays.
+- A custom command or skill with the name of a command above (as the session's engine writes it) is **shadowed**: typed alone, the app's UI opens. For `/model`, `/effort`, `/permissions`, `/plan` and `/rename` this is also so with arguments. Rename your command to run it. Your command wins over another engine's name (an OpenCode command `/branch` runs; `/fork` still opens the app's UI). A custom command named like an unsupported built-in (your own `/vim`) still runs.
 
 ## Files and images
 

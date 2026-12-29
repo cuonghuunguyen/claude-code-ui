@@ -1,4 +1,5 @@
 // The OpenCode Engine catalogue (docs/spec.md "OpenCode engine"): OpenCode's server, its stored sessions and its provider state, moved out of server.ts.
+import { openCodeMemory } from "./memory-files.ts";
 import { sharedDecisionLog } from "./auto-mode-log.ts";
 import { autoOptionsOf } from "./opencode-auto-mode.ts";
 import { API_KEY_CACHE_MS, SUBSCRIPTION_CACHE_MS } from "./cold-cache.ts";
@@ -451,6 +452,7 @@ export function createOpenCodeCatalogue(ctx: CatalogueContext, o: OpenCodeCatalo
 
   return {
     engine: openCodeEngine,
+    memoryFiles: async (cwd) => openCodeMemory(cwd),
     config: {
       mcp: createOpenCodeMcpConfig({ server: openCode, repair: (cwd) => openCodeEngine.repairFolder(cwd), reload: (cwd) => reloads.request(cwd, ["mcp"]), reloadGlobal: (cwd) => globalReloads.request(cwd, ["mcp"]), signingIn: mcpAuth, hidden: (name) => openCodeEngine.attached.has(name), waitMs: o.server?.mcpWaitMs, portUsable: o.server?.portUsable }),
       skills: createOpenCodeSkillsConfig({ server: openCode, repair: (cwd) => openCodeEngine.repairFolder(cwd), reload: (cwd) => reloads.request(cwd, ["skills"]), waitMs: o.server?.mcpWaitMs }),

@@ -34,6 +34,20 @@ Liệt kê mọi lệnh và skill. Mỗi skill có một **trạng thái**:
 - Tab **Plugin**: các plugin đã cài và có sẵn. Cài đặt, bật hoặc tắt, **Cập nhật plugin**, **Gỡ cài đặt**.
 - Tab **Chợ plugin**: thêm hoặc gỡ danh mục plugin, hoặc làm mới một danh mục.
 
+## Cài đặt Claude Code và tệp chỉ dẫn {#claude-settings}
+
+`/config` mở **Cài đặt > Engine** tại engine của phiên. Với Claude, mục **Cài đặt Claude Code** gồm: model mặc định, kiểu đầu ra, ngôn ngữ trả lời, suy nghĩ, tự động compact, workflow (cùng mức gợi ý kích thước và khởi động bằng từ khóa), và gốc của worktree mới. Cài đặt mà Claude CLI không cung cấp thì không hiện.
+
+- Chúng được lưu trong cài đặt riêng của Claude Code, nên CLI `claude` trong terminal cũng dùng. **Phiên mới** dùng chúng.
+- **Kiểu trả lời (dự án này)** được lưu theo từng dự án và chỉ hiện khi đang mở một dự án.
+- Khi Claude Code từ chối một giá trị, thông báo của nó hiện dưới ô nhập và giá trị cũ được giữ.
+
+`/memory` liệt kê các tệp chỉ dẫn đang có hiệu lực cho thư mục (`CLAUDE.md`, `AGENTS.md`), trên mọi engine. Bấm vào một tệp để mở.
+
+- Tệp nằm trong các thư mục được phép mở ra để sửa.
+- Tệp nằm ngoài (ví dụ trong thư mục người dùng) sẽ hỏi trước rồi mở ở chế độ **chỉ đọc**. Chỉ dùng được trên trình duyệt ở máy chạy daemon.
+- Trên [môi trường](wsl-docker) (side), danh sách vẫn hiện nhưng không mở được tệp.
+
 ## Phiên Codex {#codex-sessions}
 
 Trong phiên [Codex](codex) (thử nghiệm), `/mcp`, `/skills` và `/plugins` mở cùng các hộp thoại đó cho Codex.

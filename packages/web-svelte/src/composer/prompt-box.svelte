@@ -3,7 +3,8 @@
   // The prompt box: text with / commands and @ mentions, images, attach and the toolbar. Session view and new-session tab.
   import { untrack, type Snippet } from "svelte";
   import { isPromptImage, MAX_UPLOAD_BYTES, type SlashCommand, type ModelInfo, type Effort, type PermissionMode, type EngineCapabilities, type AgentInfo, type ContextUsage, type TodoItem, type PromptResult } from "@claude-ui/protocol";
-  import { activeCommand, asideOf, choose, isQuickCompact, dialogArg, insertSlash, matchCommands, rowOf, withDialogCommands, type CommandRow, type DialogName } from "@web/commands.ts";
+  import { activeCommand, asideOf, choose, isQuickCompact, dialogArg, insertSlash, matchCommands, matchValue, rowOf, unsupportedOf, unsupportedText, withDialogCommands, type CommandRow, type DialogName } from "@web/commands.ts";
+  import { effortOptions } from "@web/toolbar-options.ts";
   import { activeMention, insertAtCaret, matchAgents, insertCommand, insertMention, mentionPath } from "@web/mentions.ts";
   import { addonCommandOf, commandRows, enabledAddons } from "@web/addons.ts";
   import { backspaceToken, collapsePasted, dedupePasteTokens, deleteToken, expandPastes, healDeletion, isLargePaste, nextPasteId, normalizePaste, type Pastes, pasteRefs, pasteTagId, pasteToken, prunePastes } from "@web/pasted-text.ts";
@@ -34,7 +35,7 @@
   import PasteChips from "./pasted-text-paste-chips.svelte";
   import PromptToolbar from "./toolbar.svelte";
   import { formatShortcut } from "./prompt-box-format.ts";
-  import type { ModelFooterProps, SendState } from "./toolbar.types.ts";
+  import type { ModelFooterProps, PickerRequest, SendState } from "./toolbar.types.ts";
 
   interface Props {
     /** Changing it clears the send error. */
@@ -58,7 +59,8 @@
     caps?: EngineCapabilities;
     /** The model picker's footer (OpenCode). */
     modelFooter?: ModelFooterProps;
-    onMode: (mode: PermissionMode) => void;
+    /** May return a promise of false: the change failed. */
+    onMode: (mode: PermissionMode) => unknown;
     /** Engines with agents (OpenCode): the agent, the primary agents, the choice; Shift+Tab cycles them instead of the permission mode. */
     agent?: string;
     agentList?: AgentInfo[];
@@ -371,33 +373,79 @@
       onQuickCompact().catch((e: Error) => (sendError = tr("app.prompt.quickCompactFailed", { message: e.message })));
       return void ((pastes = {}), edit(""));
     }
+    const refused = unsupportedOf(body, commands, caps?.appCommands);
+    if (refused) return void (sendError = unsupportedText(/^\/(\S+)/.exec(body.trim())![1]!, refused));
     const row = onDialog && rowOf(body, commands, extraCommands);
-    if (row?.unavailable && !images.length) return void ((sendError = row.unavailable), (pastes = {}), edit(""));
+    if (row?.unavailable && !images.length) return void (sendError = row.unavailable);
     const dialog = row?.dialog;
-    if (onDialog && dialog && (!images.length || dialog === "resume")) {
-      const arg = dialog === "resume" || row.args ? dialogArg(body) : undefined;
-      if (dialog === "models" || dialog === "variants" || dialog === "agents") return void (openPicker(dialog), (pastes = {}), edit(""));
-      return void (arg ? onDialog(dialog, arg) : onDialog(dialog), (pastes = {}), edit(""));
-    }
+    const arg = dialog === "resume" || row?.args ? dialogArg(body) : undefined;
+    // `/plan <text>` sends the text, so it goes on with attached images too.
+    if (onDialog && dialog && (!images.length || dialog === "resume" || (dialog === "plan" && arg && !row?.unavailable))) return runDialog(dialog, arg, body, how);
     const addonCmd = sessionKey && addonCommandOf(body, addonRows);
     if (addonCmd && sessionKey) return void (runAddon(sessionKey, addonCmd), (pastes = {}), edit(""));
+    deliver(body, images, how, () => {
+      dropDraft();
+      edit("");
+      pastes = {};
+      images = [];
+    });
+  };
+  const clearText = () => ((pastes = {}), edit(""));
+  /** A command the web app runs itself. A refusal keeps the text in the box. */
+  const runDialog = (dialog: DialogName, arg: string | undefined, body: string, how: "send" | "queue") => {
+    sendError = undefined;
+    const setting = dialog === "model" || dialog === "effort" || dialog === "permissions" || dialog === "plan" || dialog === "agents";
+    if (setting && settingsDisabled) return void (sendError = blocked ?? tr("engine.unsupported"));
+    if (dialog === "plan") return plan(arg, body, how);
+    if (dialog === "agents") return void (openPicker("agents"), clearText());
+    if (dialog === "model" || dialog === "effort" || dialog === "permissions") {
+      const value = arg && matchValue(dialog, arg, { models, efforts: effortOptions(models, model, caps), modes });
+      if (!value) openPicker(dialog === "model" ? "models" : dialog === "effort" ? "variants" : "permissions");
+      else if (dialog === "model") onModel(value);
+      else if (dialog === "effort") onEffort(value as Effort);
+      else onMode(value as PermissionMode);
+      return void clearText();
+    }
+    // An Engine without plan limits (OpenCode): `/usage` is its context meter.
+    if (dialog === "context" || (dialog === "usage" && caps && !caps.planMeter)) {
+      if (!usage) return void (sendError = tr("app.slash.noContext"));
+      return void (openPicker("context"), clearText());
+    }
+    arg ? onDialog!(dialog, arg) : onDialog!(dialog);
+    clearText();
+  };
+  /** `/plan [text]`: plan mode first, then the text, so the prompt does not overtake the mode. */
+  const plan = (rest: string | undefined, body: string, how: "send" | "queue") => {
+    if (rest && blocked && !queueing && !(how === "queue" && onQueue)) return;
+    const changed = mode === "plan" ? undefined : onMode("plan");
+    if (!rest) return void clearText();
+    const sent = images;
+    dropDraft();
+    clearText();
+    images = [];
+    const back = () => {
+      restore(body);
+      images = [...sent, ...images];
+    };
+    // The box may be blocked by now (a terminal turn, a compact): then nothing was sent and the prompt goes back.
+    void Promise.resolve(changed).then((ok) => {
+      if (ok === false || !deliver(rest, sent, how, () => {})) back();
+    }, back);
+  };
+  /** Sends or queues a prompt; `clear` empties the box of it. False: nothing was sent, the box is blocked. */
+  const deliver = (body: string, sent: string[], how: "send" | "queue", clear: () => void) => {
     if (how === "queue" && onQueue) {
       // The queue waits for the idle session, also behind a terminal CLI turn or a running /clear.
-      const sent = images;
       sendError = undefined;
       onQueue(body, sent).catch((e: Error) => {
         restore(body);
         images = [...sent, ...images];
         sendError = tr("app.prompt.notQueued", { message: e.message });
       });
-      dropDraft();
-      edit("");
-      pastes = {};
-      images = [];
-      return;
+      clear();
+      return true;
     }
-    if (blocked && !queueing) return;
-    const sent = images;
+    if (blocked && !queueing) return false;
     sendError = undefined;
     launchFlight(body, input?.getBoundingClientRect());
     const cold = coldPick;
@@ -414,16 +462,14 @@
         coldOffer = offer;
       })
       .catch((e: Error) => {
-      cancelFlight(body);
-      // Back into the prompt box, before anything typed since.
-      restore(body);
-      images = [...sent, ...images];
-      if (!(e as ShownError).shown) sendError = tr("app.main.promptNotSent", { message: e.message });
-    });
-    dropDraft();
-    edit("");
-    pastes = {};
-    images = [];
+        cancelFlight(body);
+        // Back into the prompt box, before anything typed since.
+        restore(body);
+        images = [...sent, ...images];
+        if (!(e as ShownError).shown) sendError = tr("app.main.promptNotSent", { message: e.message });
+      });
+    clear();
+    return true;
   };
   /** The daemon asked whether to compact first (`PromptResult.cold`); the prompt is back in the box. */
   let coldOffer = $state<{ tokens: number; cap: number }>();
@@ -440,8 +486,8 @@
     if (sendState !== "idle") coldOffer = undefined;
   });
   // A slash command asks a toolbar chooser to open (GH-1310): a new `seq` each time, so the same chooser opens again.
-  let pickerRequest = $state<{ which: "models" | "variants" | "agents"; seq: number }>();
-  const openPicker = (which: "models" | "variants" | "agents") => (pickerRequest = { which, seq: (pickerRequest?.seq ?? 0) + 1 });
+  let pickerRequest = $state<PickerRequest>();
+  const openPicker = (which: PickerRequest["which"]) => (pickerRequest = { which, seq: (pickerRequest?.seq ?? 0) + 1 });
   const pick = (i: number) => {
     if (!matches?.length) {
       const r = insertMention(text, mention!, i < agentRows.length ? agentRows[i]!.name : paths[i - agentRows.length]!);
@@ -742,6 +788,7 @@
     <PromptToolbar
       {settingsDisabled}
       openPicker={pickerRequest}
+      returnFocus={() => input}
       {models}
       {modelFooter}
       {caps}

@@ -13,9 +13,11 @@
     disabled?: boolean;
     /** `/variants` (GH-1310): each new number opens the chooser. */
     openSeq?: number;
+    /** Where the focus goes when a popup a slash command opened closes (default: its trigger). */
+    returnFocus?: () => HTMLElement | null;
   }
 
-  let { efforts, effort, onEffort, class: className = "shrink-0", disabled, openSeq }: Props = $props();
+  let { efforts, effort, onEffort, class: className = "shrink-0", disabled, openSeq, returnFocus }: Props = $props();
 </script>
 
-<Chooser label={t("app.toolbar.thinkingEffort")} testId="effort-select" value={effort} onChange={onEffort} icon={BrainIcon} items={efforts.map((e) => ({ value: e, label: t(EFFORT_LABEL[e]) }))} class={className} {disabled} {openSeq} />
+<Chooser label={t("app.toolbar.thinkingEffort")} testId="effort-select" value={effort} onChange={onEffort} icon={BrainIcon} items={efforts.map((e) => ({ value: e, label: t(EFFORT_LABEL[e]) }))} class={className} {disabled} {openSeq} {returnFocus} />

@@ -35,3 +35,7 @@ Each feature of the table has one proof, listed in `packages/daemon/test/conform
 - "flag only", with the reason the feature has no behaviour of an Engine session to run (`aside`, `planMeter`, `account`, `providers`, `slashCommands`, `quickCompact`, `forkAt`: the daemon or the catalogue does it, not a Session; `idleStop`: only the web app reads it).
 
 The suite fails when a `supported` feature's scenario or check fails, and when a proof names no scenario or check (a meta test). A `gap` skips the scenario and states the reason in the test name; the method of a gap throws the table's reason (`gap()`), so no `EngineSession` method is optional and none is a silent no-op. A new Engine adapter fills a table and passes the suite; a feature added to the table needs an entry for every adapter and a proof.
+
+## Amendment: command names and unsupported built-ins are Engine data
+
+The slash commands that the web app runs itself (App commands, CONTEXT.md) are the same UI on every Engine; only their names and the built-ins that cannot run differ. Each adapter states both as data, `EngineCapabilities.appCommands` (`{names, unsupported, reserved?}`, `packages/daemon/src/app-command-tables.ts`), next to its support table. The web app has no branch on the Engine's name for them. A daemon without the field keeps the rows of before. `forkSession`, `review` and `goal` are table features with flags; `review` and `goal` are checked by the conformance suite (the session lists the command), `forkSession` is flag only (a catalogue call).
