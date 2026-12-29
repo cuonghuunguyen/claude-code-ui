@@ -128,7 +128,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     if (worker) {
       const id = s.id;
       try {
-        saveSettings(() => settings.set(id, { coordinatorId: worker.coordinatorId, name: worker.name, cwd, remote: true, ...(worker.agent && { agent: worker.agent }), ...(worker.keepOpen && { keepOpen: true as const }), ...(worker.depth !== undefined && { depth: worker.depth }) }));
+        saveSettings(() => settings.set(id, { coordinatorId: worker.coordinatorId, name: worker.name, cwd, remote: true, ...(worker.agent && { agent: worker.agent }), ...(worker.keepOpen && { keepOpen: true as const }), ...(worker.depth !== undefined && { depth: worker.depth }), ...(worker.fromScheduled && { fromScheduled: true as const }) }));
       } catch (e) {
         // No worker without its link: the Hub gets the error and creates nothing.
         void deleteSessionById(id);

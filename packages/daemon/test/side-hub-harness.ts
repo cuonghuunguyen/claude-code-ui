@@ -7,6 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { expect, vi } from "vitest";
+import type { Options } from "@anthropic-ai/claude-agent-sdk";
+import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import WebSocket from "ws";
 import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type PushPayload, type ServerMessage } from "@claude-ui/protocol";
 import { createProjects } from "../src/projects.ts";
@@ -118,4 +121,26 @@ export async function ok(client: Client, msg: object): Promise<any> {
   const r = await client.request(msg);
   expect(r.type, r.message).toBe("reply");
   return r.result;
+}
+
+/** What a session's CLI got from the daemon: its claude-ui tools (called as the CLI calls them) and whether the scheduled-tasks plugin came with them. */
+export async function claudeUi(o: Options) {
+  const server = (o.mcpServers?.["claude-ui"] as { instance?: { connect(t: never): Promise<void> } } | undefined)?.instance;
+  const use = async <T>(fn: (c: McpClient) => Promise<T>): Promise<T | undefined> => {
+    if (!server) return undefined;
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a as never);
+    const c = new McpClient({ name: "t", version: "1" });
+    await c.connect(b);
+    try {
+      return await fn(c);
+    } finally {
+      await c.close();
+    }
+  };
+  return {
+    scheduleTools: ((await use(async (c) => (await c.listTools()).tools.map((t) => t.name))) ?? []).filter((n) => n.startsWith("schedule")),
+    plugin: !!o.plugins?.some((p) => p.path.endsWith("scheduled-tasks")),
+    call: async (name: string, args: Record<string, unknown>) => ((await use((c) => c.callTool({ name, arguments: args })))!.content as { text: string }[])[0]!.text,
+  };
 }

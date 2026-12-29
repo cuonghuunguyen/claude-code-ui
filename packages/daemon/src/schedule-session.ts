@@ -15,14 +15,13 @@ import { createScheduleTools, localHost, type ScheduleScope, type ScheduleToolDe
 const INSTRUCTIONS = `Scheduled tasks (schedules_list, schedule_read, schedule_create, schedule_update, schedule_pause, schedule_run, schedule_delete): saved prompts that claude-ui runs in a new session at their times, also after this session ends.
 When the user wants work to repeat or to start later ("every weekday at 9 ..."), use schedule_create, not CronCreate (gone with this session) and not the cloud /schedule skill (only when the user asks for the cloud). CronCreate and /loop are for work that belongs to this conversation only.
 Load the scheduled-tasks skill before you create or change a task.`;
-const ON_A_SIDE = "Scheduled tasks on a Side are not supported. Tell the user to create the task in a project on the computer that runs claude-ui.";
 const BARRED = "A session that a schedule started cannot change scheduled tasks. Tell the user in your last message what you wanted to change.";
 const IN_TURN = "This turn was started by a schedule: scheduled tasks cannot be changed in it. Tell the user in your last message what you wanted to change.";
 const OTHER_PROJECT = "Only this project: its main checkout or the path of one of its worktrees.";
 
 export type SessionScheduleDeps = ScheduleToolDeps & Pick<AssistantDeps, "projects" | "real" | "allowed">;
 
-export function createSessionScheduleGroups(deps: SessionScheduleDeps, o: { lineage: Pick<ScheduleLineage, "barred" | "inTurn">; onSide(id: string): boolean; isAssistant(id: string): boolean; pluginDir: string | undefined }): DaemonToolGroup[] {
+export function createSessionScheduleGroups(deps: SessionScheduleDeps, o: { lineage: Pick<ScheduleLineage, "barred" | "inTurn">; isAssistant(id: string): boolean; pluginDir: string | undefined }): DaemonToolGroup[] {
   const canon = (p: string) => (deps.real(p) ?? p).replace(/(?<=.)[\\/]+$/, "");
   /** The main checkout of the nearest added Project of `cwd`; its linked worktrees have the same. */
   const rootOf = (cwd: string) => canon(projectFolderOf(addedProjectOf(cwd, deps.projects.list([]), canon)));
@@ -64,20 +63,19 @@ export function createSessionScheduleGroups(deps: SessionScheduleDeps, o: { line
         dir = isAbsolute(project) ? canon(project) : "";
         if (!dir || (dir !== root && canon(projectFolderOf(dir)) !== root)) throw new ToolError(OTHER_PROJECT);
       }
-      if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw new ToolError(`Not a folder on this computer: ${dir}`);
+      if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw new ToolError(`Not a folder on the computer of this session: ${dir}`);
       if (!deps.allowed(dir)) throw new ToolError(`${dir} is outside the folders this daemon may use. \`project\` may be the path of a worktree of this project that is inside them.`);
       return { cwd: dir, project: basename(root), host };
     },
     engine: ({ sessionId }) => (info(sessionId)?.engine ?? "claude") as Engine,
     refuse({ sessionId }: Pick<DaemonToolCtx, "sessionId">, changing) {
-      if (o.onSide(sessionId)) return ON_A_SIDE;
       if (!changing) return undefined;
       if (o.lineage.barred(sessionId)) return BARRED;
       return o.lineage.inTurn(sessionId) ? IN_TURN : undefined;
     },
     words: {
       list: "The Scheduled tasks of this project, with the present time and time zone. Read one task with schedule_read.",
-      createWhere: "this project (`project`: path of a worktree of this project; absent = the main checkout; this computer only)",
+      createWhere: "this project (`project`: path of a worktree of this project; absent = the main checkout; the computer of this session)",
       mode: "absent = this session's mode; a higher one is lowered; never bypass",
       engine: "claude, opencode or codex (absent = this session's)",
     },

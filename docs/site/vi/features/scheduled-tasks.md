@@ -21,7 +21,7 @@ Nói trong phiên bất kỳ, ví dụ "Mỗi ngày trong tuần lúc 9 giờ ph
 - Chỉ tác vụ của chính dự án của phiên.
 - Chế độ quyền của tác vụ không bao giờ cao hơn của phiên.
 - Phiên do lịch mở không đổi được tác vụ.
-- Không hỗ trợ trên Side (WSL, Docker, SSH).
+- Trong phiên trên Side (WSL, Docker, SSH), tác vụ thuộc về máy đó và chạy ở đó.
 - Khác `/loop` (dừng cùng cuộc trò chuyện) và `/schedule` (chạy trên đám mây).
 
 ## Tiếp tục một phiên có sẵn {#continue-an-existing-session}

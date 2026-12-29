@@ -434,8 +434,6 @@ export function createDaemon(opts: {
   };
   // `scheduler` and `assistant` are made further down: read at each call.
   const lineage = createScheduleLineage({ link: (id) => settings.get(id), runsIn: (id) => scheduler.runsIn(id) });
-  /** Scheduled tasks of a Side are on the Side, and its page does not show them: the daemon was started by an attach, a Hub is attached, or the session is a Hub's worker. */
-  const onSide = (id: string) => !!opts.attached || virtual.size > 0 || !!settings.get(id)?.remote;
   const turnMarks = createTurnMarks({ settings, save: saveSettings, live: opts.turnLive });
   const sessionOpts = (initial: Partial<SessionSettings>) => ({
     ...initial,
@@ -447,7 +445,7 @@ export function createDaemon(opts: {
     claudeEnv: (cwd: string) => claudeEnvFor(cwd),
     visualizePlugin: () => (appSettings.get().chat.visualize ? visualizePluginDir() : undefined),
     markdownStylePlugin: () => markdownStylePluginDir(),
-    schedulePlugin: (id: string) => (assistant.isAssistant(id) || lineage.barred(id) || onSide(id) ? undefined : pluginDir("scheduled-tasks")),
+    schedulePlugin: (id: string) => (assistant.isAssistant(id) || lineage.barred(id) ? undefined : pluginDir("scheduled-tasks")),
     alwaysAsks: (tool: string, mcpServer?: { name: string; source: string }) => daemonMcp.alwaysAsks(tool, mcpServer),
     // `resetsAt`: the event's, else the plan fallback of the Session's own account (claude-engine.ts).
     onLimitStop: (id: string, at: number | undefined, relative?: boolean) => {
@@ -1714,7 +1712,7 @@ export function createDaemon(opts: {
           real: (p) => real(p),
           allowed: (p) => allowed(p),
         },
-        { lineage, onSide, isAssistant: (id) => assistant.isAssistant(id), pluginDir: pluginDir("scheduled-tasks") },
+        { lineage, isAssistant: (id) => assistant.isAssistant(id), pluginDir: pluginDir("scheduled-tasks") },
       ),
     ],
   });

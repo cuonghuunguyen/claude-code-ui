@@ -4,11 +4,13 @@ description: Create, list, change, pause, resume, run or delete a claude-ui sche
 ---
 # Scheduled tasks
 
-A scheduled task is a saved prompt, a folder of this project and a schedule. claude-ui starts a new session with the prompt at each due time, with no browser open, while this computer is on and awake.
+A scheduled task is a saved prompt, a folder of this project and a schedule. claude-ui starts a new session with the prompt at each due time, with no browser open, while the computer of this session is on and awake.
+
+On another computer than the user's (WSL, Docker, SSH) claude-ui may stop when idle. A time missed then runs after the next connection. Say so when the user expects an exact time there.
 
 ## Which scheduler
 
-- **claude-ui scheduled task** (`schedule_create`): the default for anything that repeats or starts later. It stays after this session ends and runs on this computer.
+- **claude-ui scheduled task** (`schedule_create`): the default for anything that repeats or starts later. It stays after this session ends and runs on the computer of this session.
 - **`CronCreate`, `/loop`**: only when the work belongs to this conversation and may stop with it ("check the build every 5 minutes until it is green").
 - **`/schedule`** (cloud routines): only when the user asks for the cloud.
 
@@ -30,4 +32,4 @@ Call `schedule_create` once. The user approves it on a card that shows everythin
 - `schedule_pause` with `paused: true` or `false`; `schedule_run` starts it now; `schedule_delete` removes it with its history. Prefer a pause when the user only wants it to stop.
 - A task that continues an existing session: only its name and times can change here. The rest is for the user on the Scheduled page.
 - A check command, the end time and the permission timeout are set by the user on the Scheduled page (**Advanced** for the timeout).
-- A refusal (a session on a Side, a turn that a schedule started) is final: tell the user why.
+- A refusal (a session or a turn that a schedule started) is final: tell the user why.

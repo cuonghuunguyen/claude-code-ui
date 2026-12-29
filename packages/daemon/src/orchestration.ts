@@ -44,13 +44,14 @@ export function workerMode(coordinator: PermissionMode, requested: PermissionMod
 }
 /** The `worker` of a Side's session.create (a Hub's worker_start): the message to refuse it with, or undefined. The mode rules of the tool hold here too: never bypassPermissions or dontAsk. */
 export function checkRemoteWorker(w: unknown, mode: PermissionMode | undefined): string | undefined {
-  const x = w as { coordinatorId?: unknown; name?: unknown; agent?: unknown; keepOpen?: unknown; depth?: unknown } | null;
+  const x = w as { coordinatorId?: unknown; name?: unknown; agent?: unknown; keepOpen?: unknown; depth?: unknown; fromScheduled?: unknown } | null;
   if (!x || typeof x !== "object") return "worker must be an object";
   if (typeof x.coordinatorId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(x.coordinatorId)) return "worker.coordinatorId must be a session ID";
   if (typeof x.name !== "string" || !NAME.test(x.name)) return "worker.name must be 1 to 40 characters: a-z, 0-9 and -";
   if (x.agent !== undefined && (typeof x.agent !== "string" || !AGENT.test(x.agent))) return "worker.agent must be an agent type name";
   if (x.keepOpen !== undefined && x.keepOpen !== true) return "worker.keepOpen must be true or absent";
   if (x.depth !== undefined && (typeof x.depth !== "number" || !Number.isInteger(x.depth) || x.depth < 1 || x.depth > 20)) return "worker.depth must be a whole number from 1 to 20";
+  if (x.fromScheduled !== undefined && x.fromScheduled !== true) return "worker.fromScheduled must be true or absent";
   if (mode !== undefined && (mode === "bypassPermissions" || mode === "dontAsk")) return `a worker does not run in ${mode}`;
   return undefined;
 }
@@ -1089,7 +1090,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
           engine,
           permissionMode: mode,
           ...(a.effort !== undefined && { effort: a.effort as SessionSettings["effort"] }),
-          worker: { coordinatorId: cur(), name: a.name, ...(agent && { agent }), ...(a.keepOpen && { keepOpen: true as const }), depth: depthOf(cur()) + 1 },
+          worker: { coordinatorId: cur(), name: a.name, ...(agent && { agent }), ...(a.keepOpen && { keepOpen: true as const }), depth: depthOf(cur()) + 1, ...deps.inherit?.(cur()) },
         }),
       );
       created = made.session.id;

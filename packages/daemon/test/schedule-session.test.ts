@@ -31,7 +31,7 @@ const ZONE = "Europe/Prague";
 const NOW = Date.parse("2026-12-28T09:00:00Z");
 beforeEach(() => void (vi.useFakeTimers({ toFake: ["Date"] }), vi.setSystemTime(NOW)));
 
-type O = { mode?: string; agent?: string; engine?: string; cwd?: string; onSide?: boolean; barred?: boolean; inTurn?: boolean };
+type O = { mode?: string; agent?: string; engine?: string; cwd?: string; barred?: boolean; inTurn?: boolean };
 function setup(o: O = {}) {
   const info = { permissionMode: o.mode ?? "default", agent: o.agent, engine: o.engine ?? "claude" };
   const scheduler = createScheduler({
@@ -71,7 +71,7 @@ function setup(o: O = {}) {
       real: (p: string) => p,
       allowed: (p: string) => p,
     } as never,
-    { lineage, onSide: () => !!o.onSide, isAssistant: () => false, pluginDir: undefined },
+    { lineage, isAssistant: () => false, pluginDir: undefined },
   );
   const tools = groups[0]!.tools;
   const tool = (name: string) => tools.find((t) => t.name === name)!;
@@ -166,11 +166,6 @@ describe("a normal session", () => {
     await call("schedule_update", { taskId: id, schedule: { kind: "cron", expr: "0 10 * * *" } });
     expect(tasks()[0]!.schedule).toEqual({ kind: "cron", expr: "0 10 * * *" });
     await expect(call("schedule_update", { taskId: id, prompt: "x" })).rejects.toThrow("Only the user");
-  });
-
-  it("refuses every tool on a Side", () => {
-    const { groups } = setup({ onSide: true });
-    for (const t of groups[0]!.tools) expect(t.refuse!({ sessionId: "s1", cwd: SHOP })).toMatch(/on a Side are not supported/);
   });
 
   it.each([

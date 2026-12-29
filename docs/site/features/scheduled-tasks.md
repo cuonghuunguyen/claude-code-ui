@@ -21,7 +21,7 @@ Say it in any session, for example "Every weekday at 9 triage new issues". The a
 - Only tasks of the session's own project.
 - The permission mode of the task is never above the session's.
 - A session that a schedule started cannot change tasks.
-- Not on a Side (WSL, Docker, SSH).
+- In a session on a Side (WSL, Docker, SSH), the task belongs to that computer and runs there.
 - This is not `/loop` (stops with the conversation) and not `/schedule` (runs in the cloud).
 
 ## Continue an existing session

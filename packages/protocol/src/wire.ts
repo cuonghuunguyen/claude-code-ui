@@ -5,7 +5,7 @@ import type { HistSummary } from "./histogram.ts";
 import type { ScheduledTaskInput, ScheduledTaskPatch } from "./schedule-types.ts";
 
 /** `session.create.worker`: the Hub coordinator's ID and the worker's name; `depth`: the worker's depth in the Hub's tree (a worker's own workers on this Side count from it). */
-export type CreateWorker = { coordinatorId: string; name: string; agent?: string; keepOpen?: true; depth?: number };
+export type CreateWorker = { coordinatorId: string; name: string; agent?: string; keepOpen?: true; depth?: number; fromScheduled?: true };
 /** A model an Engine offers (models.list). `value` goes to session.setModel; "default" = the Engine's default. */
 export type ModelInfo = {
   value: string;

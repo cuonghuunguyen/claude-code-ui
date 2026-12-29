@@ -3,14 +3,15 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { PassThrough } from "node:stream";
+import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ScheduledTaskRow, ScheduleListResult } from "@claude-ui/protocol";
 import { scheduleTools } from "../src/assistant/schedule.ts";
 import { createAttachServer } from "../src/side-daemon.ts";
 import type { SideProcess } from "../src/sides.ts";
-import { permissionQuery } from "./fake-query.ts";
-import { connect, LABEL, ok, SIDE, sideWorld, START, task, tmp, type Client } from "./side-hub-harness.ts";
+import { fakeQuery, permissionQuery } from "./fake-query.ts";
+import { claudeUi, connect, LABEL, ok, SIDE, sideWorld, START, task, tmp, type Client } from "./side-hub-harness.ts";
 
 vi.spyOn(console, "log").mockImplementation(() => {});
 vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -184,6 +185,33 @@ describe("scheduled tasks of a project on a Side", () => {
     await vi.waitFor(() => expect(direct.inbox.map((m) => m.type)).toContain("schedule.changed"), { timeout: 8000 });
     expect(virtual.join("")).toContain("daemon_hello");
     expect(virtual.join("")).not.toContain("schedule.changed");
+  });
+});
+
+describe("the scheduled task tools of a session on a Side", () => {
+  it("creates and manages a task of its own project, which the Side stores", async () => {
+    const clis: Options[] = [];
+    world = sideWorld({ side: { query: ((a: Parameters<typeof fakeQuery>[0]) => (clis.push(a.options!), fakeQuery(a))) as never } });
+    const h = await attached();
+    const other = join(world.root, "other");
+    mkdirSync(other);
+    const foreign: ScheduledTaskRow = (await ok(h.client, { type: "schedule.create", side: SIDE, task: task(other) })).task;
+    const id = (await ok(h.client, { type: "session.create", cwd: world.app })).session.id;
+    await ok(h.client, { type: "session.prompt", sessionId: id, text: "hi", images: [] });
+    const cli = await claudeUi(await vi.waitFor(() => clis.find((o) => o.sessionId === id) ?? Promise.reject(new Error("no CLI"))));
+    expect([cli.scheduleTools.length, cli.plugin]).toEqual([7, true]);
+    const made = JSON.parse(await cli.call("schedule_create", { name: "From the Side", prompt: "p", schedule: { kind: "manual" } }));
+    const taskId: string = made.taskId ?? made.task?.taskId ?? made.id;
+    expect(sideStore().map((t) => t.id)).toContain(taskId);
+    expect(stored(join(h.dir, "schedules"))).toEqual([]);
+    expect(await rowOf(h.client, taskId)).toMatchObject({ side: SIDE, cwd: world.app });
+    await cli.call("schedule_update", { taskId, name: "Renamed" });
+    await cli.call("schedule_pause", { taskId, paused: true });
+    expect(await rowOf(h.client, taskId)).toMatchObject({ name: "Renamed", enabled: false });
+    expect(await cli.call("schedule_read", { taskId: foreign.id })).not.toContain(foreign.name + '"');
+    expect(await cli.call("schedules_list", {})).not.toContain(foreign.id);
+    await cli.call("schedule_delete", { taskId });
+    expect(sideStore().map((t) => t.id)).toEqual([foreign.id]);
   });
 });
 

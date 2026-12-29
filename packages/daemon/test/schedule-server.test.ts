@@ -9,13 +9,12 @@ import type { AddressInfo } from "node:net";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { ScheduledRun, ScheduledTaskInput, ServerMessage } from "@claude-ui/protocol";
 import { scheduledPromptOf, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@claude-ui/protocol";
 import { createDaemon } from "../src/server.ts";
 import { createSettings } from "../src/settings.ts";
 import { calls, clearQuery, fakeQuery, inputs, limitQuery, limitState, permissionQuery, permissionResults } from "./fake-query.ts";
+import { claudeUi } from "./side-hub-harness.ts";
 import { FINISH_DELAY_MS } from "../src/push.ts";
 
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
@@ -108,27 +107,6 @@ function hanging(a: Parameters<typeof fakeQuery>[0]) {
   })();
   const controls = Object.entries(fakeQuery(a)).filter(([k]) => !["next", "return", "throw"].includes(k));
   return Object.assign(stream, Object.fromEntries(controls), { close });
-}
-/** What a session's CLI got from the daemon: its claude-ui tools (called as the CLI calls them) and whether the scheduled-tasks plugin came with them. */
-async function claudeUi(o: Options) {
-  const server = (o.mcpServers?.["claude-ui"] as { instance?: { connect(t: never): Promise<void> } } | undefined)?.instance;
-  const use = async <T>(fn: (c: Client) => Promise<T>): Promise<T | undefined> => {
-    if (!server) return undefined;
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    await server.connect(a as never);
-    const c = new Client({ name: "t", version: "1" });
-    await c.connect(b);
-    try {
-      return await fn(c);
-    } finally {
-      await c.close();
-    }
-  };
-  return {
-    scheduleTools: ((await use(async (c) => (await c.listTools()).tools.map((t) => t.name))) ?? []).filter((n) => n.startsWith("schedule")),
-    plugin: !!o.plugins?.some((p) => p.path.endsWith("scheduled-tasks")),
-    call: async (name: string, args: Record<string, unknown>) => ((await use((c) => c.callTool({ name, arguments: args })))!.content as { text: string }[])[0]!.text,
-  };
 }
 /** The options of the CLI that runs session `id`. */
 const cliOf = (id: string) => [...calls].reverse().find((o) => (o.sessionId === id || o.resume === id) && o.persistSession !== false)!;
@@ -232,7 +210,7 @@ describe("scheduled tasks in the daemon", { timeout: 30_000 }, () => {
   });
 
   it("does not move a task to a folder on a Side", async () => {
-    const h = await harness({ sides: new Proxy({ pathSide: () => "ubuntu", list: () => [{ id: "ubuntu", label: "Ubuntu" }], ready: () => [] } as Record<string, unknown>, { get: (o, k) => (k === "then" ? undefined : (o[k as string] ?? (() => undefined))) }) as never });
+    const h = await harness({ sides: new Proxy({ pathSide: () => "ubuntu", list: () => [{ id: "ubuntu", label: "Ubuntu" }], ready: () => [], refresh: async () => {} } as Record<string, unknown>, { get: (o, k) => (k === "then" ? undefined : (o[k as string] ?? (() => undefined))) }) as never });
     // `side: "local"`: a create without it goes to the Side that has the folder (side-schedules.test.ts).
     const r = await h.client.request({ type: "schedule.create", side: "local", task: h.task() });
     expect(r).toMatchObject({ code: "side_unsupported", message: expect.stringContaining("Ubuntu") });
