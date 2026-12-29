@@ -1,14 +1,9 @@
 // Inline visualizations (GH-690, docs/spec.md "Inline visualizations"): the visualize plugin's location and the GET /visualize shell page of the sandboxed frame.
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { VISUALIZE_KIT_CSS, VISUALIZE_KIT_JS } from "@claude-ui/protocol/visualize-kit";
+import { pluginDir, skillText } from "./builtin-plugins.ts";
 
-/** The visualize plugin folder: the bundled dist copy, else the source checkout; undefined when neither exists. */
-export function visualizePluginDir(base = import.meta.url): string | undefined {
-  for (const u of [new URL("./plugins/visualize", base), new URL("../../../plugins/visualize", base)]) if (existsSync(fileURLToPath(u))) return fileURLToPath(u);
-  return undefined;
-}
+/** The visualize plugin folder; undefined when there is none. */
+export const visualizePluginDir = (base = import.meta.url) => pluginDir("visualize", base);
 
 const OC_HOW = "How: put the self-contained HTML fragment (no <html> wrapper) directly in the fence. Do not write a file and do not look for an uploads folder.\n\n";
 let warned = false;
@@ -27,16 +22,9 @@ function forOpenCode(body: string): string {
 
 /** The skill as OpenCode's per-prompt `system` text and in the instructions of a Codex thread: its description (the "when") and body, no frontmatter; undefined when `dir` is none or has no readable skill. An `engine` without the uploads folder swaps the file-write step for the HTML in the fence. */
 export function visualizeSystem(dir: string | undefined, engine: "claude" | "opencode" | "codex" = "claude"): string | undefined {
-  if (!dir) return undefined;
-  try {
-    const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(readFileSync(join(dir, "skills/visualize/SKILL.md"), "utf8").replace(/\r\n/g, "\n"));
-    const desc = m && /^description:\s*(.+)$/m.exec(m[1]!)?.[1];
-    if (!desc) return undefined;
-    const body = m![2]!.trim();
-    return `${desc}\n\n${engine === "claude" ? body : forOpenCode(body)}`;
-  } catch {
-    return undefined;
-  }
+  const skill = skillText(dir, "visualize");
+  if (!skill) return undefined;
+  return `${skill.description}\n\n${engine === "claude" ? skill.body : forOpenCode(skill.body)}`;
 }
 
 /** The CSP of the shell page, one directive per entry with its reason; it stays in force after the shell's document.write. Relax here only (docs/spec.md "Security"). */

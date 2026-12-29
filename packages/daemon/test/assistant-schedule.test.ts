@@ -9,7 +9,7 @@ import { z } from "zod";
 import { ToolError } from "../src/daemon-mcp.ts";
 import type { AccessLevel } from "../src/assistant/access.ts";
 import type { AssistantDeps } from "../src/assistant/deps.ts";
-import { scheduleWords } from "../src/assistant/schedule-words.ts";
+import { scheduleWords } from "../src/schedule-words.ts";
 import { scheduleTools } from "../src/assistant/schedule.ts";
 import { showDaemonCard } from "../src/opencode-shared.ts";
 import { createScheduleStore } from "../src/schedule-store.ts";
