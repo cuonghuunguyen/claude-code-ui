@@ -26,6 +26,7 @@ type DaemonOptions = Parameters<typeof createDaemon>[0];
 
 export type Client = { request(msg: object): Promise<Reply>; inbox: ServerMessage[]; close(): void };
 export async function connect(http: { address(): unknown }): Promise<Client> {
+  await vi.waitFor(() => expect(http.address()).not.toBeNull());
   const port = (http.address() as AddressInfo).port;
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { origin: `http://127.0.0.1:${port}` });
   const inbox: ServerMessage[] = [];
@@ -54,7 +55,7 @@ export function sideWorld(o: { side?: Partial<DaemonOptions> } = {}) {
   mkdirSync(join(cfg, "side-schedules"));
   const closers: (() => unknown)[] = [];
   const makeSide = () => {
-    const d = createDaemon({ webRoot, token: "", roots: [root], appSettings: settings, query: fakeQuery as never, projects, settingsFile: join(cfg, "side-sessions.json"), history, listCache: false, modelListWaitMs: 0, claudeDir: join(cfg, "claude"), scheduler: { dir: join(cfg, "side-schedules"), everyMs: 50, now: () => clock.now }, push: { publicKey: "", subscribe: () => false, send: async (p: PushPayload) => world.sidePush(p) }, ...o.side });
+    const d = createDaemon({ webRoot, token, roots: [root], appSettings: settings, query: fakeQuery as never, projects, settingsFile: join(cfg, "side-sessions.json"), history, listCache: false, modelListWaitMs: 0, claudeDir: join(cfg, "claude"), scheduler: { dir: join(cfg, "side-schedules"), everyMs: 50, now: () => clock.now }, push: { publicKey: "", subscribe: () => false, send: async (p: PushPayload) => world.sidePush(p) }, ...o.side });
     d.listen(0, "127.0.0.1");
     closers.push(() => d.close());
     return d;

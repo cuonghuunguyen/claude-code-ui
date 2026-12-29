@@ -9,7 +9,7 @@ import type { ScheduledTaskRow, ScheduleListResult } from "@claude-ui/protocol";
 import { createAttachServer } from "../src/side-daemon.ts";
 import type { SideProcess } from "../src/sides.ts";
 import { permissionQuery } from "./fake-query.ts";
-import { connect, LABEL, ok, SIDE, sideWorld, START, task, type Client } from "./side-hub-harness.ts";
+import { connect, LABEL, ok, SIDE, sideWorld, START, task, tmp, type Client } from "./side-hub-harness.ts";
 
 vi.spyOn(console, "log").mockImplementation(() => {});
 vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -183,6 +183,131 @@ describe("scheduled tasks of a project on a Side", () => {
     await vi.waitFor(() => expect(direct.inbox.map((m) => m.type)).toContain("schedule.changed"), { timeout: 8000 });
     expect(virtual.join("")).toContain("daemon_hello");
     expect(virtual.join("")).not.toContain("schedule.changed");
+  });
+});
+
+describe("what the Hub keeps of a Side that is away", () => {
+  /** A Side that the Hub cannot reach again after `gone()`. */
+  async function reachable() {
+    let up = true;
+    const dir = tmp("ss-hub-");
+    const copy = join(dir, "side-schedules.json");
+    const store = { read: () => (existsSync(copy) ? JSON.parse(readFileSync(copy, "utf8")) : undefined), write: (d: object) => writeFileSync(copy, JSON.stringify(d)) };
+    const hubWith = async (start = true) => {
+      const pipes: SideProcess[] = [];
+      const h = await world.hub({ dir, start: false, options: { sideSchedulesStore: store }, spawn: async () => (up ? world.pipe(pipes) : Promise.reject(new Error("unreachable"))) });
+      if (start) await h.sides.start(SIDE);
+      return { ...h, pipes };
+    };
+    return { dir, copy, hubWith, drop: (h: { pipes: SideProcess[] }) => ((up = false), h.pipes.at(-1)!.stdin.end()), back: () => (up = true) };
+  }
+  const offline = async (c: Client) => vi.waitFor(async () => expect((await list(c)).sides).toEqual([expect.objectContaining({ state: "offline", asOf: expect.any(Number) })]), { timeout: 8000 });
+  const ready = async (c: Client) => vi.waitFor(async () => expect((await list(c)).sides).toEqual([expect.objectContaining({ state: "ready" })]), { timeout: 8000 });
+
+  it("a disconnected Side keeps its last list, also after a Hub restart, and starts nothing on the Hub", async () => {
+    world = sideWorld();
+    const r = await reachable();
+    const h = await r.hubWith();
+    await ready(h.client);
+    const t = (await ok(h.client, { type: "schedule.create", side: SIDE, task: task(world.app, { schedule: { kind: "cron", expr: "0 * * * *" } }) })).task;
+    await ready(h.client);
+    r.drop(h);
+    await offline(h.client);
+    h.daemon.close();
+    const again = await r.hubWith(false);
+    world.clock.now = START + 31 * 60_000;
+    await new Promise((x) => setTimeout(x, 300));
+    await offline(again.client);
+    expect(await rowOf(again.client, t.id)).toMatchObject({ side: SIDE, name: t.name, nextRuns: [] });
+    expect(await again.client.request({ type: "schedule.update", taskId: t.id, patch: { enabled: false } })).toMatchObject({ code: "side_not_ready" });
+    expect(stored(join(r.dir, "schedules"))).toEqual([]);
+    expect(existsSync(join(r.dir, "schedules", "scheduled-runs.json"))).toBe(false);
+  });
+
+  it("a Side that is gone from the Hub drops the copy; its tasks stay there", async () => {
+    world = sideWorld();
+    const r = await reachable();
+    writeFileSync(r.copy, JSON.stringify({ v: 1, sides: { "ssh:removed": { label: "SSH: removed", asOf: 1, features: [], tasks: [] } } }));
+    const h = await r.hubWith();
+    await ready(h.client);
+    await ok(h.client, { type: "schedule.create", side: SIDE, task: task(world.app) });
+    await vi.waitFor(() => expect(Object.keys(JSON.parse(readFileSync(r.copy, "utf8")).sides)).toEqual([SIDE]));
+    expect(sideStore()).toHaveLength(1);
+  });
+
+  it("after a reconnect: finished runs send nothing, a failed run one, a second reconnect none", async () => {
+    world = sideWorld();
+    const r = await reachable();
+    const h = await r.hubWith();
+    await ready(h.client);
+    const make = async (o: object) => (await ok(h.client, { type: "schedule.create", side: SIDE, task: task(world.app, { schedule: { kind: "cron", expr: "0 * * * *" }, ...o }) })).task;
+    await make({ name: "fine" });
+    await make({ name: "broken", checkCommand: "no_such_command_xyz" });
+    await ready(h.client);
+    r.drop(h);
+    await offline(h.client);
+    h.pushes.length = 0;
+    const runsOfSide = () => Object.values(JSON.parse(readFileSync(join(world.cfg, "side-schedules", "scheduled-runs.json"), "utf8")).tasks as Record<string, { runs: { endedAt?: number }[] }>).flatMap((x) => x.runs).filter((x) => x.endedAt);
+    for (const [hour, n] of [[1, 2], [2, 4]] as const) {
+      world.clock.now = START + hour * 3_600_000;
+      await vi.waitFor(() => expect(runsOfSide()).toHaveLength(n), { timeout: 8000 });
+    }
+    r.back();
+    await h.sides.start(SIDE);
+    await vi.waitFor(() => expect(h.pushes).toEqual([expect.objectContaining({ title: "broken", body: expect.stringContaining("2 runs failed · ") })]), { timeout: 8000 });
+    r.drop(h);
+    await offline(h.client);
+    r.back();
+    await h.sides.start(SIDE);
+    await ready(h.client);
+    h.daemon.close();
+    const again = await r.hubWith();
+    await ready(again.client);
+    await new Promise((x) => setTimeout(x, 500));
+    expect(h.pushes).toHaveLength(1);
+    expect(again.pushes).toEqual([]);
+  });
+
+  it("after a reconnect: a daemon-paused task and a waiting session send one each; a request pushed before the drop sends none", async () => {
+    world = sideWorld({ side: { query: permissionQuery as never } });
+    world.clock.now = Date.now();
+    const r = await reachable();
+    const h = await r.hubWith();
+    await ready(h.client);
+    const make = async (o: object) => (await ok(h.client, { type: "schedule.create", side: SIDE, task: task(world.app, { mode: "default", permissionTimeoutMinutes: 0, ...o }) })).task;
+    const seen = await make({ name: "seen" });
+    await ok(h.client, { type: "schedule.run", taskId: seen.id });
+    await vi.waitFor(async () => expect((await rowOf(h.client, seen.id))?.waiting).toBeDefined(), { timeout: 8000 });
+    const later = await make({ name: "later" });
+    const paused = await make({ name: "paused", checkCommand: "no_such_command_xyz", schedule: { kind: "cron", expr: "0 * * * *" } });
+    await ready(h.client);
+    r.drop(h);
+    await offline(h.client);
+    h.pushes.length = 0;
+    const direct = await connect(world.side);
+    await ok(direct, { type: "schedule.run", taskId: later.id });
+    for (let i = 1; i <= 3; i++) {
+      await ok(direct, { type: "schedule.run", taskId: paused.id });
+      await ended(direct, paused.id, i);
+    }
+    await vi.waitFor(async () => expect((await rowOf(direct, later.id))?.waiting).toBeDefined(), { timeout: 8000 });
+    r.back();
+    await h.sides.start(SIDE);
+    await vi.waitFor(() => expect(h.pushes.map((p) => `${p.title}: ${p.body.split(" · ")[0]}`).sort()).toEqual(["later: Needs input", "paused: Paused"]), { timeout: 8000 });
+  });
+
+  it("the first connection sends nothing", async () => {
+    world = sideWorld();
+    const r = await reachable();
+    const first = await r.hubWith();
+    await ready(first.client);
+    const t = (await ok(first.client, { type: "schedule.create", side: SIDE, task: task(world.app, { checkCommand: "no_such_command_xyz" }) })).task;
+    await ok(first.client, { type: "schedule.run", taskId: t.id });
+    await ended(first.client, t.id);
+    const second = await world.hub();
+    await ready(second.client);
+    await new Promise((x) => setTimeout(x, 500));
+    expect(second.pushes.filter((p) => p.title === t.name)).toEqual([]);
   });
 });
 

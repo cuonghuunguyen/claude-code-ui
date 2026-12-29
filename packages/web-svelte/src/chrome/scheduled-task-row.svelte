@@ -5,7 +5,7 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import ScheduledStateBadge from "./scheduled-state-badge.svelte";
 
-  let { row, state, now, selected, onOpen }: { row: ScheduledTaskRow; state: TaskStateName; now: number; selected: boolean; onOpen: () => void } = $props();
+  let { row, state, now, selected, onOpen, sideName, offline = false }: { row: ScheduledTaskRow; state: TaskStateName; now: number; selected: boolean; onOpen: () => void; sideName?: string; offline?: boolean } = $props();
 </script>
 
 <button
@@ -17,11 +17,12 @@
   data-state={state}
   data-task-id={row.id}
 >
-  <span class="flex w-full items-center gap-2">
+  <span class="flex w-full items-center gap-2 {offline ? 'opacity-60' : ''}">
     <span class="min-w-0 flex-1 truncate font-medium" title={row.name}>{row.name}</span>
     <ScheduledStateBadge {state} />
   </span>
-  <span class="w-full truncate text-muted-foreground text-xs">{projectName(row.cwd)} · {scheduleText(row.schedule)}</span>
+  <span class="w-full truncate text-muted-foreground text-xs" title={sideName} data-testid="scheduled-row-where">{[projectName(row.cwd), sideName, scheduleText(row.schedule)].filter(Boolean).join(" · ")}</span>
+  {#if offline}<span class="w-full truncate text-muted-foreground text-xs" data-testid="scheduled-row-offline">{t("schedule.side.disconnected")}</span>{/if}
   {#if row.nextRuns[0] !== undefined}
     <span class="w-full truncate text-muted-foreground text-xs" data-testid="scheduled-row-next">{t("schedule.row.next", { time: timeText(row.nextRuns[0], row.timeZone, now) })}</span>
   {/if}

@@ -191,7 +191,8 @@ export function createSideWorkers(deps: SideWorkersDeps) {
       c.logEpoch = m.logEpoch;
       c.caps = m.caps;
       c.gotHello();
-      deps.onSide?.up(side, m.caps);
+      // After `attach` returned: the hello can arrive while it still opens the connection, which a call needs.
+      queueMicrotask(() => conns.get(side) === c && deps.onSide?.up(side, m.caps));
       return;
     }
     if (m.type === "reply" || m.type === "error") {

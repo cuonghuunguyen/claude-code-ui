@@ -40,6 +40,8 @@
     sideCwd?: string;
     /** The session is on this computer, so a Scheduled task can run in it. */
     local?: boolean;
+    /** On a Side that is connected: it can run a Scheduled task. */
+    sideReady?: boolean;
     /** A worker under its coordinator: the row shows its name, place and state as text. */
     workerName?: string;
     place?: string;
@@ -58,7 +60,7 @@
     onRenamed: (id: string, title: string | undefined) => void;
   }
 
-  let { s, ago, st, compactGate, loading, unread, active, renaming, menuRename, depth, classic, branch, sideCwd, local, workerName, place, tab, coordinator, finished, closedN, cleanable, lang, onOpen, onAction, onRenamed }: Props = $props();
+  let { s, ago, st, compactGate, loading, unread, active, renaming, menuRename, depth, classic, branch, sideCwd, local, sideReady, workerName, place, tab, coordinator, finished, closedN, cleanable, lang, onOpen, onAction, onRenamed }: Props = $props();
   const sideBadge = SideLabel.get();
   const sideName = $derived(sideCwd ? sideBadge(sideCwd)?.label : undefined);
   const label = $derived.by(() => (void lang, stateLabel(st)));
@@ -74,7 +76,7 @@
     tab,
     watched: !!s.watchedBy,
     scheduled: !!s.scheduledTaskId,
-    schedulable: !!local && s.transcript && !s.archived && !s.assistant && !workerName,
+    schedulable: (!!local || !!sideReady) && s.transcript && !s.archived && !s.assistant && !workerName,
     worker: workerName ? { closed: st === "closed" } : undefined,
     coordinator: coordinator ? { finished, closed: closedN, cleanUp: cleanable } : undefined,
   });

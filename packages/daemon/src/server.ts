@@ -70,7 +70,7 @@ import type { KeepAwake } from "./keep-awake.ts";
 import { EDITORS, type Launcher, type OpenCommand } from "./open-external.ts";
 import { createRouter, SIDE_GRACE_MINUTES, type Sides } from "./sides.ts";
 import { CALLBACK_PATH, createMcpCallbacks, redirectBase } from "./mcp-callback.ts";
-import { createSideSchedules, SCHEDULES_CAP, type SideSchedules } from "./side-schedules.ts";
+import { createSideSchedules, SCHEDULES_CAP, type SideSchedules, type SideSchedulesStore } from "./side-schedules.ts";
 import { createSideWorkers } from "./side-workers.ts";
 import { createListVersions } from "./list-versions.ts";
 import { createSessionSettings } from "./session-settings.ts";
@@ -338,6 +338,8 @@ export function createDaemon(opts: {
   sideCallTimeoutMs?: number;
   /** WSL distros and Docker containers this daemon routes to (sides.ts). */
   sides?: Sides;
+  /** Where the last list of each Side's Scheduled tasks is kept (main.ts: side-schedules.json); absent = in memory. */
+  sideSchedulesStore?: SideSchedulesStore;
   /** GH-523: the sleep inhibitor (keep-awake.ts); none: no keep awake (a side, tests). */
   keepAwake?: KeepAwake;
   /** GH-612: fs.openExternal. `run` starts the OS command, `editors` lists the installed editors; none (a side, tests without it): the request and the editor list are absent. */
@@ -1744,7 +1746,15 @@ export function createDaemon(opts: {
         onSide: { up: (id, caps) => sideSchedules?.up(id, caps), down: (id) => sideSchedules?.down(id), message: (id) => sideSchedules?.changed(id) },
       })
     : undefined;
-  if (opts.sides && sideWorkers) sideSchedules = createSideSchedules({ sides: opts.sides, call: sideWorkers.call, local: () => scheduler.list(), changed: () => toBrowsers({ type: "schedule.changed" }) });
+  if (opts.sides && sideWorkers)
+    sideSchedules = createSideSchedules({
+      sides: opts.sides,
+      call: sideWorkers.call,
+      local: () => scheduler.list(),
+      changed: () => toBrowsers({ type: "schedule.changed" }),
+      store: opts.sideSchedulesStore,
+      push: (p) => void opts.push?.send(p).catch((e) => console.error("scheduled run of a side: push failed:", (e as Error).message)),
+    });
   const orchestration = createOrchestration({
     links: settings,
     inherit: (id) => lineage.inherit(id),
@@ -3202,7 +3212,7 @@ export function createDaemon(opts: {
       .catch((e) => console.error("uploads: sweep failed:", e));
   const firstSweep = sweepMs > 0 ? setTimeout(() => void sweepUploads(), opts.uploadSweepFirstMs ?? 60_000).unref() : undefined;
   const sweeper = sweepMs > 0 ? setInterval(() => void sweepUploads(), sweepMs).unref() : undefined;
-  http.on("close", () => (clearInterval(sleepTimer), scheduler.stop(), addons?.close(), backReminders?.stop(), opts.keepAwake?.close(), orchestration.shutdown(), sideWorkers?.close(), assistant.shutdown(), [...mcpRoutes.keys()].forEach(dropMcp), void Promise.all(catalogues.all.map((c) => c.close())), clearInterval(reaper), clearInterval(asideSweeper), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), warmCommit.stop(), logBuffer.release()));
+  http.on("close", () => (clearInterval(sleepTimer), scheduler.stop(), addons?.close(), backReminders?.stop(), opts.keepAwake?.close(), orchestration.shutdown(), sideWorkers?.close(), sideSchedules?.close(), assistant.shutdown(), [...mcpRoutes.keys()].forEach(dropMcp), void Promise.all(catalogues.all.map((c) => c.close())), clearInterval(reaper), clearInterval(asideSweeper), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), warmCommit.stop(), logBuffer.release()));
   // transcriptCaches: sessions whose parsed transcript the daemon holds (tests). orchestration, assistant: their tools (tests).
   return Object.assign(http, {
     accept,

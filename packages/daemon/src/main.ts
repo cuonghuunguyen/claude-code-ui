@@ -1,5 +1,5 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect as netConnect, createServer as netServer, type AddressInfo } from "node:net";
 import { homedir, networkInterfaces, userInfo } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
@@ -132,6 +132,7 @@ const daemonId = loadDaemonId();
 const sidesFile = join(configDir(), "sides.json");
 const listsFile = join(configDir(), "side-lists.json");
 const attachedFile = join(configDir(), "side-attached.json");
+const sideSchedulesFile = join(configDir(), "side-schedules.json");
 // A Hub started by an attach is headless: it shows no desktop notification; its pushes go to the attached Hubs (and its own subscribers).
 const hubPush = createPush({ desktop: () => state.appSettings.get().notifications.desktop, ...((osNotify === false || startedBy) && { notify: false as const }) });
 let attachPush: (p: Parameters<Push["send"]>[0]) => void = () => {};
@@ -258,7 +259,11 @@ const wslInterop = () => {
   }
 };
 const openExternal = { ...(isWsl && wslInterop() && { winPath: async (p: string) => (await exec("wslpath", ["-w", p])).stdout.trim() }), run: process.env.CLAUDE_UI_OPEN_LOG ? logOpen(process.env.CLAUDE_UI_OPEN_LOG) : spawnOpen, editors: () => detectEditors({ platform: process.platform, env: process.env, exists: existsSync, home: homedir() }) };
-const server = createDaemon({ codex: { switch: process.env.CLAUDE_UI_EXPERIMENTAL_CODEX !== "1" }, assistantDir: join(configDir(), "assistant"), daemonId, openExternal, shortcut, addonsDir: configDir(), webRoot, token, roots, push, keepAwake, onRunning: (on) => attachRunning(on), watchSleep: {}, allowBypass, scheduler: { dir: configDir() }, idleCloseMs: idleCloseMinutes * 60_000, holder, ...state, hostnames, sides, update, buildInfo, desktopForcedOff: osNotify === false, attached: !!startedBy, warmUp: true });
+const server = createDaemon({ codex: { switch: process.env.CLAUDE_UI_EXPERIMENTAL_CODEX !== "1" }, assistantDir: join(configDir(), "assistant"), daemonId, openExternal, shortcut, addonsDir: configDir(), webRoot, token, roots, push, keepAwake, onRunning: (on) => attachRunning(on), watchSleep: {}, allowBypass, scheduler: { dir: configDir() }, sideSchedulesStore: {
+  read: () => readJson(sideSchedulesFile),
+  // Prompts: only for the user. A cut file would lose what the user was already told: temp file and rename.
+  write: (data) => (writeFileSync(`${sideSchedulesFile}.tmp`, JSON.stringify(data), { mode: 0o600 }), chmodSync(`${sideSchedulesFile}.tmp`, 0o600), renameSync(`${sideSchedulesFile}.tmp`, sideSchedulesFile)),
+}, idleCloseMs: idleCloseMinutes * 60_000, holder, ...state, hostnames, sides, update, buildInfo, desktopForcedOff: osNotify === false, attached: !!startedBy, warmUp: true });
 // The attach server (ADR 0009): every POSIX Hub accepts attaching Hubs on a Unix socket (mode 0600, same user). A Hub started by an attach also
 // records its install folder in `.live` (the install sweep keeps it) and ends after its Grace period.
 const attachSock = process.platform === "win32" ? undefined : attachSocketPath(process.env, configDir());

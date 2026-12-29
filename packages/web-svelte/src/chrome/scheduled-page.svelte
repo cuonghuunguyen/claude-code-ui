@@ -1,6 +1,6 @@
 <script lang="ts">
   // The Scheduled page (docs/spec.md "Scheduled page"): the tasks on the left; the selected one, or the form, on the right.
-  import type { ScheduledRun, ScheduledTaskRow, ScheduleFeature, ScheduleHistoryResult, ScheduleListResult, ScheduleTaskResult, SessionState } from "@claude-ui/protocol";
+  import { LOCAL_SIDE, type ScheduledRun, type ScheduledTaskRow, type ScheduleFeature, type ScheduleHistoryResult, type ScheduleListResult, type ScheduleSide, type ScheduleTaskResult, type SessionState, type SideInfo } from "@claude-ui/protocol";
   import type { SettingsView } from "@web/settings-projection.ts";
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import CalendarClock from "@lucide/svelte/icons/calendar-clock";
@@ -37,14 +37,22 @@
     onOpenProject: () => void;
     toast: (text: string) => void;
     run: ScheduleRunOptions;
+    /** The Side of a project folder. */
+    sideOf?: (cwd: string) => string;
+    /** The Side as the Hub lists it now. */
+    sideInfo?: (id: string) => SideInfo | undefined;
+    /** The user's name of a Side. */
+    sideName?: (id: string) => string | undefined;
+    connect?: (id: string) => void;
   };
-  let { active, rev, connected, request, asked, sessions, sessionTitle, projects, defaultProject, sessionState, onOpenSession, awake, onAwakeSettings, onOpenProject, toast, run }: Props = $props();
+  let { active, rev, connected, request, asked, sessions, sessionTitle, projects, defaultProject, sessionState, onOpenSession, awake, onAwakeSettings, onOpenProject, toast, run, sideOf = () => LOCAL_SIDE, sideInfo = () => undefined, sideName = () => undefined, connect = () => {} }: Props = $props();
 
   const clock = ticker(15_000);
   const now = $derived(clock.current);
 
   let tasks = $state.raw<ScheduledTaskRow[]>();
   let features = $state.raw<ScheduleFeature[]>([]);
+  let sides = $state.raw<ScheduleSide[]>([]);
   let loadError = $state<string>();
   let actionError = $state.raw<{ id: string; message: string }>();
   let pending = $state(false);
@@ -69,6 +77,9 @@
   };
   const sorted = $derived(sortTasks(tasks ?? [], stateOf));
   const selected = $derived(tasks?.find((x) => x.id === selectedId));
+  const sideOfRow = (row: ScheduledTaskRow | undefined) => (row?.side ? sides.find((s) => s.side === row.side) : undefined);
+  const nameOf = (id: string) => sideName(id) ?? sides.find((s) => s.side === id)?.label ?? id;
+  const offline = (row: ScheduledTaskRow | undefined) => sideOfRow(row)?.state === "offline";
   const gone = $derived(!!tasks && fromAsk && !!selectedId && !selected);
 
   let listSeq = 0;
@@ -80,6 +91,7 @@
       if (n !== listSeq) return;
       tasks = r.tasks;
       features = r.features;
+      sides = r.sides ?? [];
       loadError = undefined;
       if (!fromAsk && !r.tasks.some((x) => x.id === selectedId)) selectedId = sortTasks(r.tasks, stateOf)[0]?.id;
       await loadHistory();
@@ -90,7 +102,10 @@
   async function loadHistory() {
     const id = selectedId;
     const n = ++historySeq;
-    if (!id || !tasks?.some((x) => x.id === id)) return;
+    const row = tasks?.find((x) => x.id === id);
+    if (!id || !row) return;
+    // Its computer is away: the last run of the stored list is all there is.
+    if (offline(row)) return void (history = { id, runs: row.last ? [row.last] : [] });
     try {
       const r = (await request({ type: "schedule.history", taskId: id })) as ScheduleHistoryResult;
       if (n === historySeq) history = { id, runs: r.runs };
@@ -246,7 +261,7 @@
       {:else}
         <ul class="flex flex-col gap-1">
           {#each sorted as row (row.id)}
-            <li><ScheduledTaskRowButton {row} {now} state={stateOf(row)} selected={row.id === selectedId} onOpen={() => guard(() => void select(row.id))} /></li>
+            <li><ScheduledTaskRowButton {row} {now} sideName={row.side ? nameOf(row.side) : undefined} offline={offline(row)} state={stateOf(row)} selected={row.id === selectedId} onOpen={() => guard(() => void select(row.id))} /></li>
           {/each}
         </ul>
       {/if}
@@ -257,12 +272,17 @@
       {/if}
       {#if editing}
         {#key editing.n}
-          <ScheduledForm task={editing.task} session={editing.session} {sessions} current={tasks?.find((x) => x.id === editing?.task?.id)} {features} {projects} {defaultProject} {request} {run} {now} bind:dirty onSaved={saved} onCancel={() => guard(() => void cancel())} {onOpenProject} />
+          <ScheduledForm task={editing.task} session={editing.session} {sessions} current={tasks?.find((x) => x.id === editing?.task?.id)} {features} {sides} {sideOf} sideName={nameOf} {projects} {defaultProject} {request} {run} {now} bind:dirty onSaved={saved} onCancel={() => guard(() => void cancel())} {onOpenProject} />
         {/key}
       {:else if gone}
         <p class="text-muted-foreground text-sm" data-testid="scheduled-gone">{t("schedule.gone")}</p>
       {:else if selected}
+        {@const side = sideOfRow(selected)}
         <ScheduledDetail
+          sideName={selected.side ? nameOf(selected.side) : undefined}
+          offline={side?.state === "offline" ? { asOf: side.asOf ?? 0, info: sideInfo(side.side) } : undefined}
+          attachStarted={side?.attachStarted}
+          onConnect={() => connect(selected.side!)}
           {sessionTitle}
           row={selected}
           state={stateOf(selected)}

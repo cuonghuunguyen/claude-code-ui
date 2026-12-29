@@ -120,10 +120,12 @@
     onNewAssistant?: () => void;
     /** The folder is on this computer. */
     isLocal?: (cwd: string) => boolean;
+    /** The folder is on a Side that is connected. */
+    isSideReady?: (cwd: string) => boolean;
   }
 
 
-  let { list, projects, worktrees, origins, sideOrder, engines, state: stateOf, compactGate, titleLoading, unread, activeId, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onWarmWorktree, removing, onCleanUp, onEditProject, onProjectSettings, onOpenProject, renaming, renamingFromMenu, onAction, onRenamed, search, reveal: revealSeq, openTabs, onWorkers, onCopy, onArchiveIdle, assistantCwd, onNewAssistant, inWorkspace, onEditWorkspace, onShowAll, isLocal }: Props = $props();
+  let { list, projects, worktrees, origins, sideOrder, engines, state: stateOf, compactGate, titleLoading, unread, activeId, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onWarmWorktree, removing, onCleanUp, onEditProject, onProjectSettings, onOpenProject, renaming, renamingFromMenu, onAction, onRenamed, search, reveal: revealSeq, openTabs, onWorkers, onCopy, onArchiveIdle, assistantCwd, onNewAssistant, inWorkspace, onEditWorkspace, onShowAll, isLocal, isSideReady }: Props = $props();
 
   const emptyId = $props.id();
   const loc = locale();
@@ -539,6 +541,7 @@
     branch={arranged.branches.get(x.id)}
     sideCwd={arranged.rowSides.get(x.id)}
     local={!!isLocal?.(x.cwd)}
+    sideReady={!!isSideReady?.(x.cwd)}
     tab={!!openTabs?.has(x.id)}
     coordinator={!worker && !!counts}
     finished={!worker && counts ? counts.finished.length : 0}

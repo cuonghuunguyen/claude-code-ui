@@ -16,6 +16,7 @@ A task for a project of a Side (WSL, Docker, SSH) is stored and run by the Daemo
 - A Side is a full Hub (ADR 0009) with the folder, git, engines, settings and scheduler of its machine, so its tasks also run while the Hub is away.
 - A Side says with the capability `schedules` that it takes tasks from a Hub. A schema change instead would cut off every other function of an older Side.
 - A Side's change message reaches the Hub's browsers only, not Hubs that are attached to the Hub: two machines attached to each other would pass it on in a loop.
+- The Hub keeps a copy of each Side's list in a file of its own, to show it while the Side is away and to tell the user what happened meanwhile. The scheduler does not read that file: a copy cannot start a run.
 - Rejected: the Hub keeps the schedule and starts sessions on the Side, as for workers (ADR 0020). One list, but every run would need the connection, and the Hub would have to follow runs across a drop.
 - Accepted limit: a Daemon that an attach started still ends after its grace period, also with enabled tasks, and nothing starts it again after a reboot. Missed times are caught up after the next attach. A Hub the user started on that machine keeps the times.
 

@@ -2,7 +2,7 @@
   // A choice of the Scheduled form. With `unset`, the first option is "not set" (value undefined).
   import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-  type Option = { value: string; label: string; detail?: string };
+  type Option = { value: string; label: string; detail?: string; disabled?: boolean };
   type Props = { id: string; labelId: string; describedBy?: string; invalid?: boolean; value: string | undefined; options: Option[]; unset?: string; onChange: (v: string | undefined) => void };
   let { id, labelId, describedBy, invalid, value, options, unset, onChange }: Props = $props();
 
@@ -20,7 +20,7 @@
   </SelectTrigger>
   <SelectContent class="max-w-[calc(100vw-2rem)]">
     {#each items as x (x.value)}
-      <SelectItem value={x.value} label={x.label} class="max-md:min-h-11" data-testid="{id}-{x.value}">
+      <SelectItem value={x.value} label={x.label} disabled={x.disabled} class="max-md:min-h-11" data-testid="{id}-{x.value}">
         <span class="flex min-w-0 flex-col">
           <span class="truncate">{x.label}</span>
           {#if x.detail}<span class="truncate text-muted-foreground text-xs">{x.detail}</span>{/if}

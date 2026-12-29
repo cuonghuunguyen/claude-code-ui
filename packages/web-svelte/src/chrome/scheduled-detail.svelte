@@ -1,13 +1,15 @@
 <script lang="ts">
   // One Scheduled task: what it does, its actions and its history.
-  import type { ScheduledRun, ScheduledTaskRow } from "@claude-ui/protocol";
+  import type { ScheduledRun, ScheduledTaskRow, SideInfo } from "@claude-ui/protocol";
   import Pause from "@lucide/svelte/icons/pause";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import Pencil from "@lucide/svelte/icons/pencil";
   import Play from "@lucide/svelte/icons/play";
+  import Plug from "@lucide/svelte/icons/plug";
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import { ENGINE_NAME } from "@web/engine-name.ts";
   import { dateText, reasonText, scheduleText, timeText, type TaskStateName } from "@web/schedule-form.ts";
+  import { sideStatus } from "@web/side-info.ts";
   import { projectName } from "@web/tabs.ts";
   import { EFFORT_LABEL, MODE_KEYS } from "@web/toolbar-options.ts";
   import { Button } from "@/components/ui/button";
@@ -30,8 +32,18 @@
     onOpenSession: (id: string) => void;
     /** Of the task's session; undefined: not in the list. */
     sessionTitle: (id: string) => string | undefined;
+    /** Of a task of a Side. */
+    sideName?: string;
+    /** The Side is not connected: the row is the last known one, and nothing changes it. */
+    offline?: { asOf: number; info: SideInfo | undefined };
+    /** The daemon there was started by this computer: it stops when idle. */
+    attachStarted?: true;
+    onConnect?: () => void;
   };
-  let { row, state, now, runs, pending, error, heading = $bindable(null), onRun, onToggle, onEdit, onDelete, onOpenSession, sessionTitle }: Props = $props();
+  let { row, state, now, runs, pending, error, heading = $bindable(null), onRun, onToggle, onEdit, onDelete, onOpenSession, sessionTitle, sideName, offline, attachStarted, onConnect }: Props = $props();
+
+  const connecting = $derived(offline?.info?.state === "starting" || offline?.info?.state === "reconnecting");
+  const status = $derived(offline && sideStatus(offline.info)?.text);
 
   // `aria-disabled`, not `disabled`: a disabled button drops the keyboard focus to the page.
   const SIZE = "max-md:h-11 pointer-coarse:h-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
@@ -62,6 +74,15 @@
       <CircleAlert class="mt-0.5 size-4 shrink-0" aria-hidden="true" />{t("schedule.detail.pausedBecause", { reason: reason ?? "" })}
     </p>
   {/if}
+  {#if offline}
+    <div class="flex flex-wrap items-center gap-2">
+      <p role="status" class="min-w-0 flex-1 text-sm [overflow-wrap:anywhere]" data-testid="scheduled-offline">
+        {t("schedule.side.offline", { time: timeText(offline.asOf, row.timeZone, now) })}
+        {#if status}<span class="block text-muted-foreground">{status}</span>{/if}
+      </p>
+      <Button type="button" variant="outline" class={SIZE} aria-disabled={connecting || undefined} onclick={() => !connecting && onConnect?.()} data-testid="scheduled-connect"><Plug />{t("schedule.side.connect")}</Button>
+    </div>
+  {:else}
   <div class="flex flex-wrap gap-2">
     <Button type="button" variant="outline" class={SIZE} aria-disabled={busy || undefined} title={row.active ? t("schedule.runActive") : undefined} onclick={() => !busy && onRun()} data-testid="scheduled-run"><Play />{t("schedule.run")}</Button>
     {#if toggle}
@@ -73,9 +94,17 @@
     <Button type="button" variant="outline" class={SIZE} aria-disabled={pending || undefined} onclick={() => !pending && onEdit()} data-testid="scheduled-edit"><Pencil />{t("schedule.edit")}</Button>
     <Button type="button" variant="destructive" class="ml-auto {SIZE}" aria-disabled={pending || undefined} onclick={() => !pending && onDelete()} data-testid="scheduled-delete"><Trash2 />{t("schedule.delete")}</Button>
   </div>
-  {#if row.active}<p class="text-muted-foreground text-xs">{t("schedule.runActive")}</p>{/if}
+  {/if}
+  {#if row.active && !offline}<p class="text-muted-foreground text-xs">{t("schedule.runActive")}</p>{/if}
   {#if error}<p role="alert" class="text-destructive text-sm [overflow-wrap:anywhere]" data-testid="scheduled-action-error">{error}</p>{/if}
-  <dl class="flex flex-col text-sm">
+  <dl class="flex flex-col text-sm {offline ? 'text-muted-foreground' : ''}">
+    {#if sideName}
+      {@render term(t("schedule.detail.side"))}
+      <dd class="[overflow-wrap:anywhere]" data-testid="scheduled-side">
+        {sideName}
+        {#if attachStarted}<span class="block text-muted-foreground text-xs">{t("schedule.side.idle", { side: sideName })}</span>{/if}
+      </dd>
+    {/if}
     {@render term(t("schedule.detail.project"))}
     <dd class="[overflow-wrap:anywhere]" title={row.cwd}>{projectName(row.cwd)}</dd>
     {@render term(t("schedule.detail.schedule"))}

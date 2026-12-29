@@ -32,6 +32,14 @@ Chọn **Phiên có sẵn**, hoặc dùng **Lên lịch trong phiên này** tron
 
 Mỗi tác vụ có lịch sử: thời điểm, cách kích hoạt, kết quả và, với lần bị bỏ qua, thất bại hoặc chạy bù, lý do. Lần chạy có phiên thì mở được phiên đó. **Chạy ngay** chạy tức thì; **Tạm dừng** ngừng lịch đến khi **Tiếp tục**. Lần chạy cần xin quyền làm tác vụ hiện **Cần bạn**. Không có trả lời thì yêu cầu bị từ chối sau thời hạn chờ quyền (**Nâng cao**; mặc định 30 phút, 0 là chờ không giới hạn).
 
+## Trên máy khác (WSL, Docker, SSH) {#on-another-computer}
+
+Chọn một dự án của Side. Claude UI trên máy đó lưu và chạy tác vụ, nên tác vụ vẫn chạy khi máy này tắt, miễn là Claude UI bên đó đang chạy. Trang Lịch chạy liệt kê chung mọi tác vụ và ghi máy của từng tác vụ.
+
+- Claude UI được khởi động từ máy này sẽ dừng khi rảnh và không có máy nào kết nối. Lần bị lỡ chạy một lần sau khi kết nối lại (trễ tối đa 7 ngày). Để chạy đúng giờ, hãy tự khởi động Claude UI trên máy đó.
+- Khi Side chưa kết nối, tác vụ của nó chỉ đọc và có ghi thời điểm; **Kết nối** để thao tác được. Sau khi kết nối lại, bạn nhận thông báo cho lần chạy thất bại, tác vụ bị tạm dừng hoặc phiên đang chờ bạn.
+- Side dùng Claude UI cũ không nhận được tác vụ: hãy cập nhật.
+
 ## Máy phải thức {#the-computer-must-be-awake}
 
-Tác vụ chỉ chạy khi máy này đang bật và thức. Lần bị lỡ sẽ chạy một lần sau khi máy thức (trễ tối đa 7 ngày). **Giữ máy thức** chỉ giữ máy thức trong lúc có phiên đang chạy.
+Tác vụ chỉ chạy khi máy của nó đang bật và thức. Lần bị lỡ sẽ chạy một lần sau khi máy thức (trễ tối đa 7 ngày). **Giữ máy thức** chỉ giữ máy thức trong lúc có phiên đang chạy.

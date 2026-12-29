@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import type { ScheduledRun, ScheduledTaskRow, ScheduleFeature, SessionState } from "@claude-ui/protocol";
+import type { ScheduledRun, ScheduledTaskRow, ScheduleFeature, ScheduleSide, SessionState } from "@claude-ui/protocol";
 import { nextRuns } from "@claude-ui/protocol/schedule";
 import { browserZone, timeText } from "@web/schedule-form.ts";
 import { flushSync, mount, unmount } from "svelte";
@@ -25,7 +25,7 @@ const run = (id: string, over: Partial<ScheduledRun>): ScheduledRun => ({ id, du
 
 type Msg = { type: string; taskId?: string; task?: Partial<ScheduledTaskRow>; patch?: Partial<ScheduledTaskRow> };
 /** The daemon: an in-memory task list; `replies` overrides one message type. */
-function daemon(tasks: ScheduledTaskRow[], o: { runs?: ScheduledRun[]; features?: ScheduleFeature[] } = {}) {
+function daemon(tasks: ScheduledTaskRow[], o: { runs?: ScheduledRun[]; features?: ScheduleFeature[]; sides?: ScheduleSide[] } = {}) {
   const d = {
     tasks,
     sent: [] as Msg[],
@@ -34,7 +34,7 @@ function daemon(tasks: ScheduledTaskRow[], o: { runs?: ScheduledRun[]; features?
       const msg = m as Msg;
       d.sent.push(msg);
       if (d.replies[msg.type]) return d.replies[msg.type]!(msg);
-      if (msg.type === "schedule.list") return { tasks: [...d.tasks], features: o.features ?? [] };
+      if (msg.type === "schedule.list") return { tasks: [...d.tasks], features: o.features ?? [], ...(o.sides && { sides: o.sides }) };
       if (msg.type === "schedule.history") return { runs: o.runs ?? [] };
       if (msg.type === "git.status") return { status: {} };
       if (msg.type === "schedule.create") {
@@ -302,5 +302,47 @@ describe("Scheduled page", () => {
   ])("links to Keep computer awake for %j: %s", async (awake, shown) => {
     await render(daemon([]), { awake });
     expect(!!q("scheduled-awake")).toBe(shown);
+  });
+
+  const side = (o: Partial<ScheduleSide> = {}): ScheduleSide => ({ side: "ssh:dev", label: "SSH: dev", state: "ready", features: [], ...o });
+  const onSides = { projects: ["/w/shop", "/s/app", "/o/app"], sideOf: (cwd: string) => (cwd.startsWith("/s/") ? "ssh:dev" : cwd.startsWith("/o/") ? "ssh:old" : "local") };
+
+  it("a Side's task shows its computer and its actions", async () => {
+    await render(daemon([task("a", { side: "ssh:dev", cwd: "/s/app" })], { sides: [side()] }), onSides);
+    expect(q("scheduled-row-where")!.textContent).toContain("SSH: dev");
+    expect(q("scheduled-side")!.textContent).toContain("SSH: dev");
+    expect(q("scheduled-run")).not.toBeNull();
+  });
+
+  it("a task of a disconnected Side is dated and read-only, Connect asks for the connection", async () => {
+    const connect = vi.fn();
+    const d = daemon([task("a", { side: "ssh:dev", cwd: "/s/app", last: run("r", { at: 1 }) })], { sides: [side({ state: "offline", asOf: Date.now() })] });
+    await render(d, { ...onSides, connect });
+    expect(q("scheduled-offline")!.textContent).toContain("Not connected · as of");
+    expect(["scheduled-run", "scheduled-toggle", "scheduled-edit", "scheduled-delete"].map(q)).toEqual([null, null, null, null]);
+    expect(d.sent.map((m) => m.type)).not.toContain("schedule.history");
+    await click("scheduled-connect");
+    expect(connect).toHaveBeenCalledWith("ssh:dev");
+  });
+
+  it("the form creates on the Side of the project and names its idle limit; a too old Side cannot be saved", async () => {
+    const d = daemon([], { sides: [side({ attachStarted: true }), side({ side: "ssh:old", label: "SSH: old", state: "old" })] });
+    await render(d, { ...onSides, defaultProject: "/s/app" });
+    await click("scheduled-new");
+    expect(document.querySelector("form")!.textContent).toContain("Claude UI on SSH: dev stops when it is idle");
+    await type("schedule-name", "n");
+    await type("schedule-prompt", "p");
+    await click("scheduled-save");
+    expect(changes(d)).toMatchObject([{ type: "schedule.create", side: "ssh:dev", task: { cwd: "/s/app" } }]);
+    unmount(app!);
+    document.body.innerHTML = "";
+    const old = daemon([], { sides: [side({ side: "ssh:old", label: "SSH: old", state: "old" })] });
+    await render(old, { ...onSides, defaultProject: "/o/app" });
+    await click("scheduled-new");
+    expect(document.querySelector("form")!.textContent).toContain("Update Claude UI there");
+    await type("schedule-name", "n");
+    await type("schedule-prompt", "p");
+    await click("scheduled-save");
+    expect(changes(old)).toEqual([]);
   });
 });

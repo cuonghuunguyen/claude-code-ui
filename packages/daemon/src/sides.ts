@@ -762,9 +762,12 @@ export function createSides(opts: {
   const records = new Map<string, { marks: Settings["back"]["marks"]; byOwner: Settings["discussion"]["byOwner"]; json: string }>();
   /** A Side that left the list (no row, not saved) loses its slice at once; the listeners rebroadcast the settings. */
   const dropRecords = (id: string) => {
-    if (!sides.has(id) && !saved.has(id) && records.delete(id)) recordListeners.forEach((l) => l());
+    if (sides.has(id) || saved.has(id)) return;
+    goneListeners.forEach((l) => l(id));
+    if (records.delete(id)) recordListeners.forEach((l) => l());
   };
   const recordListeners = new Set<() => void>();
+  const goneListeners = new Set<(id: string) => void>();
   /** Session ID -> side, terminal ID -> side, project/session cwd -> side (not local ones). */
   const sessionSide = new Map<string, string>();
   const terminalSide = new Map<string, string>();
@@ -1399,6 +1402,11 @@ export function createSides(opts: {
     },
     /** The record slices of the Sides this Hub lists (a Side that is gone from the list drops out). */
     records: () => [...records].filter(([id]) => sides.has(id) || saved.has(id)).map(([id, r]) => [id, r] as const),
+    /** A Side left the list: no row and not saved. */
+    onGone(l: (id: string) => void) {
+      goneListeners.add(l);
+      return () => void goneListeners.delete(l);
+    },
     onRecords(l: () => void) {
       recordListeners.add(l);
       return () => void recordListeners.delete(l);

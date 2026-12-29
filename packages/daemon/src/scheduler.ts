@@ -93,7 +93,7 @@ const sessionIdOf = (target: unknown): string | undefined => {
   const t = target as { kind?: unknown; sessionId?: unknown } | undefined;
   return t?.kind === "session" && typeof t.sessionId === "string" && t.sessionId.length > 0 && t.sessionId.length <= 100 ? t.sessionId : undefined;
 };
-const PAUSED_NOTE = `The task was paused after ${FAILURES_MAX} failed runs in a row`;
+export const PAUSED_NOTE = `The task was paused after ${FAILURES_MAX} failed runs in a row`;
 
 export function createScheduler(deps: SchedulerDeps) {
   const { store, now = Date.now, pid = process.pid, live = claimLive } = deps;
@@ -423,6 +423,8 @@ export function createScheduler(deps: SchedulerDeps) {
     const t = tracked.get(s.id);
     if (!t) return;
     const p = e.part;
+    // The row says whether a request is open: a Hub keeps that for the time it is away. After the part is stored.
+    if (p.type === "permission_request" || p.type === "question") queueMicrotask(changed);
     if (t.waiting) {
       if (p.type !== "user_text" || p.parentId || !scheduledPromptOf(p.text)) return;
       delete t.waiting;
@@ -480,12 +482,14 @@ export function createScheduler(deps: SchedulerDeps) {
     const state = stateOf(task.id);
     const last = state?.runs.at(-1);
     const active = state && [...state.runs].reverse().find(isActive);
+    const request = active?.sessionId && tracked.get(active.sessionId)?.runId === active.id ? deps.requests(active.sessionId)[0] : undefined;
     return {
       ...task,
       nextRuns: task.enabled ? nextRuns(task.schedule, task.timeZone, now(), 3, task.schedule?.kind === "cron" ? task.endAt : undefined) : [],
       ...(state?.lastRun && { lastRun: state.lastRun }),
       ...(last && { last: wire(last) }),
       ...(active && { active: wire(active) }),
+      ...(request && { waiting: { requestId: request.id, what: request.what } }),
     };
   }
 

@@ -81,6 +81,7 @@
       worktrees={app.conn.worktrees}
       origins={app.conn.origins}
       isLocal={(cwd) => sideOfCwd(app.conn.cwdSides, cwd) === LOCAL_SIDE}
+      isSideReady={(cwd) => app.conn.sideState.of(cwd)?.state === "ready"}
       {sideOrder}
       engines={app.conn.enginesOf().map((e) => e.engine)}
       state={(s) => app.actions.rowStateOf(s)}
