@@ -15,6 +15,7 @@ import type { PlanTracker } from "../plan-usage.ts";
 import type { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import type { LogBuffer } from "../log-buffer.ts";
 import type { Scheduler } from "../scheduler.ts";
+import type { SideSchedules } from "../side-schedules.ts";
 
 export type AssistantDeps = {
   /** `<config dir>/assistant`: the cwd of every Assistant session. */
@@ -75,6 +76,8 @@ export type AssistantDeps = {
   plugins: ReturnType<typeof createPlugins>;
   config: ReturnType<typeof createConfig>;
   sides?: Sides;
+  /** The Scheduled tasks of the connected Sides (side-schedules.ts); built after the Assistant, so read at each call. */
+  sideSchedules?: () => Pick<SideSchedules, "list" | "refuse" | "ownerOf"> | undefined;
   /** The plan usage tracker of the account a session in `cwd` runs on. */
   plans: (cwd: string) => Pick<PlanTracker, "refresh" | "rateLimit" | "current">;
   buildInfo?: { version?: string; stale(): string | undefined };

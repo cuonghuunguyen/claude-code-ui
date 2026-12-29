@@ -10,7 +10,7 @@ import { stricterOf } from "./codex-modes.ts";
 import { ToolError, type DaemonToolCtx, type DaemonToolGroup } from "./daemon-mcp.ts";
 import { addedProjectOf, projectFolderOf } from "./project-overrides.ts";
 import type { ScheduleLineage } from "./schedule-lineage.ts";
-import { createScheduleTools, type ScheduleScope, type ScheduleToolDeps } from "./schedule-tools.ts";
+import { createScheduleTools, localHost, type ScheduleScope, type ScheduleToolDeps } from "./schedule-tools.ts";
 
 const INSTRUCTIONS = `Scheduled tasks (schedules_list, schedule_read, schedule_create, schedule_update, schedule_pause, schedule_run, schedule_delete): saved prompts that claude-ui runs in a new session at their times, also after this session ends.
 When the user wants work to repeat or to start later ("every weekday at 9 ..."), use schedule_create, not CronCreate (gone with this session) and not the cloud /schedule skill (only when the user asks for the cloud). CronCreate and /loop are for work that belongs to this conversation only.
@@ -33,6 +33,15 @@ export function createSessionScheduleGroups(deps: SessionScheduleDeps, o: { line
   };
   const base = runSettings(deps, ownMode);
 
+  const host = localHost(deps, (from, a) => {
+    const own = ownMode(from);
+    // A tie keeps the asked mode.
+    const mode = a.mode === undefined ? undefined : stricterOf(a.mode, own);
+    // "own" goes on as unset: then the rules of a worker hold (bypass runs as auto, OpenCode's config stays OpenCode's).
+    const r = base.resolve(from, { ...a, mode: mode === own ? undefined : mode });
+    return mode === a.mode ? r : { ...r, note: `${a.mode} is above this session's own mode: the task runs in ${r.mode}` };
+  });
+
   const scope: ScheduleScope = {
     ownProject: true,
     alwaysAsk: true,
@@ -45,7 +54,7 @@ export function createSessionScheduleGroups(deps: SessionScheduleDeps, o: { line
           // A stored folder that is now a link does not take the place of what it points at.
           const real = deps.real(task.cwd);
           if ((real !== undefined && real !== task.cwd) || rootOf(task.cwd) !== root) return [];
-          return [{ task, project: basename(root), dirs: [task.cwd] }];
+          return [{ task, project: basename(root), dirs: [task.cwd], host: async () => host }];
         });
     },
     async folder({ cwd }, project) {
@@ -57,15 +66,7 @@ export function createSessionScheduleGroups(deps: SessionScheduleDeps, o: { line
       }
       if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw new ToolError(`Not a folder on this computer: ${dir}`);
       if (!deps.allowed(dir)) throw new ToolError(`${dir} is outside the folders this daemon may use. \`project\` may be the path of a worktree of this project that is inside them.`);
-      return { cwd: dir, project: basename(root) };
-    },
-    resolve(from, a) {
-      const own = ownMode(from);
-      // A tie keeps the asked mode.
-      const mode = a.mode === undefined ? undefined : stricterOf(a.mode, own);
-      // "own" goes on as unset: then the rules of a worker hold (bypass runs as auto, OpenCode's config stays OpenCode's).
-      const r = base.resolve(from, { ...a, mode: mode === own ? undefined : mode });
-      return mode === a.mode ? r : { ...r, note: `${a.mode} is above this session's own mode: the task runs in ${r.mode}` };
+      return { cwd: dir, project: basename(root), host };
     },
     engine: ({ sessionId }) => (info(sessionId)?.engine ?? "claude") as Engine,
     refuse({ sessionId }: Pick<DaemonToolCtx, "sessionId">, changing) {

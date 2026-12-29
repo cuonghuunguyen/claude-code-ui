@@ -6,6 +6,7 @@ import { PassThrough } from "node:stream";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ScheduledTaskRow, ScheduleListResult } from "@claude-ui/protocol";
+import { scheduleTools } from "../src/assistant/schedule.ts";
 import { createAttachServer } from "../src/side-daemon.ts";
 import type { SideProcess } from "../src/sides.ts";
 import { permissionQuery } from "./fake-query.ts";
@@ -183,6 +184,29 @@ describe("scheduled tasks of a project on a Side", () => {
     await vi.waitFor(() => expect(direct.inbox.map((m) => m.type)).toContain("schedule.changed"), { timeout: 8000 });
     expect(virtual.join("")).toContain("daemon_hello");
     expect(virtual.join("")).not.toContain("schedule.changed");
+  });
+});
+
+describe("the Assistant's scheduled task tools", () => {
+  it("create a task on a real Side", async () => {
+    world = sideWorld();
+    const h = await attached();
+    const deps = {
+      sides: h.sides,
+      sideSchedules: () => ({ list: () => list(h.client), refuse: () => undefined, ownerOf: () => undefined }),
+      list: async () => ({ projects: [], worktrees: {} }),
+      sessions: new Map([["a", { info: () => ({ permissionMode: "default" }) }]]),
+      real: (p: string) => p,
+      sideOf: () => undefined,
+      models: () => [],
+      catalogues: { byName: () => ({}) },
+      appSettings: { get: () => ({ sessions: {}, projects: { overrides: {} } }) },
+      scheduler: () => ({ list: () => ({ tasks: [], features: [] }) }),
+    };
+    const access = { sideLevelOf: () => "full", grantedOn: () => [world.app], levelOf: () => "none", need: () => {}, storedHasAccess: () => false };
+    const tool = scheduleTools(deps as never, access as never).find((t) => t.name === "schedule_create")!;
+    await tool.run({ sessionId: "a", cwd: h.root } as never, { name: "From the Assistant", prompt: "p", project: "app", schedule: { kind: "manual" } } as never);
+    expect(sideStore()).toEqual([expect.objectContaining({ name: "From the Assistant", cwd: world.app })]);
   });
 });
 

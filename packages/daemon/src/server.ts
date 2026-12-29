@@ -1966,6 +1966,7 @@ export function createDaemon(opts: {
     createIn,
     removeIn,
     scheduler: () => scheduler,
+    sideSchedules: () => sideSchedules,
     settingsWrite: (patch) => {
       const r = writeSettings(ctx, { sameHost: false, fromHub: false }, patch, () => appSettings.set(patch));
       return "code" in r ? r : undefined;

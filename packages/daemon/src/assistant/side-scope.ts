@@ -6,6 +6,7 @@ import { LOCAL_SIDE, type ListResult, type SessionListItem } from "@claude-ui/pr
 import { ToolError } from "../daemon-mcp.ts";
 import { nameOf } from "../side-kinds.ts";
 import { LOOKUP_TIMEOUT_MS, sessionIdsOf } from "../sides.ts";
+import type { Access } from "./access.ts";
 import type { AssistantDeps } from "./deps.ts";
 
 export type SideRef = { sideId: string; /** The Side's label: "SSH: example-host". */ side: string };
@@ -16,7 +17,28 @@ export type SideLists = {
   sessions: (SessionListItem & SideRef)[];
   /** Labels of the ready Sides that did not answer. */
   unreachable: string[];
+  /** The Engines each Side has, when it says. */
+  engines: Record<string, string[] | undefined>;
 };
+export const sideNotRunning = (label: string) => `${label} is not running: connect it with side_connect, then retry.`;
+export const noAccessOn = (project: SideProject) => new ToolError(`No access to ${project.name} on ${project.side}: call request_access with side "${project.side}" and wait for the user's answer.`);
+
+/**
+ * The Project of a Side that holds `cwd`: the longest Project or worktree path of that Side (a nested Project keeps its own).
+ * At one length a Project's own folder wins over a worktree, and a worktree two Projects list goes to the one without access, whatever the list order.
+ */
+export function sideOwner(lists: SideLists, sideId: string, cwd: string, access: Pick<Access, "sideLevelOf">): { project: SideProject; worktree?: string; dir: string } | undefined {
+  const within = (dir: string, p: string) => p === dir || p.startsWith(`${dir}/`);
+  let best: { project: SideProject; worktree?: string; dir: string } | undefined;
+  const full = (p: SideProject) => access.sideLevelOf(sideId, p.path) === "full";
+  for (const q of lists.projects) {
+    if (q.sideId !== sideId) continue;
+    for (const w of q.worktrees) if (within(w.path, cwd) && (!best || w.path.length > best.dir.length || (w.path.length === best.dir.length && best.worktree !== undefined && full(best.project)))) best = { project: q, worktree: w.name, dir: w.path };
+    if (within(q.path, cwd) && (!best || q.path.length > best.dir.length || (q.path.length === best.dir.length && best.worktree !== undefined))) best = { project: q, dir: q.path };
+  }
+  return best;
+}
+
 /** A project argument resolved on this computer (`sideId` LOCAL_SIDE, no `side`) or on a Side. */
 export type ProjectRef = { sideId: string; side?: string; name: string; path: string };
 
@@ -31,7 +53,7 @@ export function createSideScope(deps: Pick<AssistantDeps, "sides" | "list" | "re
   let inflight: Promise<SideLists> | undefined;
 
   async function fetchLists(): Promise<SideLists> {
-    const out: SideLists = { projects: [], sessions: [], unreachable: [] };
+    const out: SideLists = { projects: [], sessions: [], unreachable: [], engines: {} };
     const sides = deps.sides;
     if (!sides) return out;
     const ready = sides.list().filter((s) => s.id !== LOCAL_SIDE && s.state === "ready");
@@ -43,6 +65,7 @@ export function createSideScope(deps: Pick<AssistantDeps, "sides" | "list" | "re
         continue;
       }
       const ref: SideRef = { sideId: s.id, side: s.label };
+      out.engines[s.id] = list.engines?.map((e) => e.engine);
       const nested = new Set(Object.keys(list.cwdSides ?? {}).map(trim));
       for (const path of list.projects) {
         if (nested.has(trim(path))) continue;
@@ -68,7 +91,7 @@ export function createSideScope(deps: Pick<AssistantDeps, "sides" | "list" | "re
     if (code === "side_timeout") throw new ToolError(`${ref.side} did not answer: try again`);
     throw new ToolError(r.type === "error" ? r.message : `${ref.side} gave no answer`);
   }
-  const notRunning = (label: string) => `${label} is not running: connect it with side_connect, then retry.`;
+  const notRunning = sideNotRunning;
 
   /** The error when nothing was found: the Side asked for is not running, or a Side did not answer. */
   function unknownOn(lists: SideLists, want?: SideRef | "local"): ToolError {
