@@ -30,6 +30,7 @@ export const SHORTCUTS: Shortcut[] = [
   // No default key: listed in Keyboard shortcuts as "Not set" so the user can bind them (the key promoter offers it).
   { id: "focus.open", title: "Open Focus", group: "General" },
   { id: "scheduled.open", title: "Open Scheduled", group: "General" },
+  { id: "scheduled.new", title: "New scheduled task", group: "General" },
   { id: "awake.toggle", title: "Toggle keep screen awake", group: "General" },
   { id: "guide.start", title: "Show guide", group: "General" },
   { id: "mcp.open", title: "MCP servers", group: "General" },
@@ -37,6 +38,9 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "shells.open", title: "Background tasks", group: "Session" },
   { id: "plugins.open", title: "Manage plugins", group: "General" },
   { id: "addons.open", title: "Manage addons", group: "General" },
+  // GH-1476: palette commands without a default key, bindable.
+  { id: "project.new", title: "New project", group: "General" },
+  { id: "project.clone", title: "Clone repository", group: "General" },
   { id: "session.new", title: "New session", group: "Tabs", key: "mod+shift+s", desktop: "mod+t" },
   // The browser keeps Ctrl+Tab and Ctrl+W (OpenCode's other tab keys) for its own tabs.
   { id: "tab.prev", title: "Previous tab", group: "Tabs", key: "mod+alt+arrowleft", desktop: "ctrl+shift+tab" },
@@ -97,6 +101,19 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "prompt.focus", title: "Focus prompt", group: "Session", key: "ctrl+l" },
   { id: "model.choose", title: "Change model", group: "Session", key: "mod+'" },
   { id: "shell.background", title: "Run in background", group: "Session", key: "mod+shift+b" },
+  // GH-1476: palette commands without a default key, bindable.
+  { id: "memory.open", title: "Instruction files", group: "Session" },
+  { id: "status.open", title: "Status", group: "Session" },
+  { id: "usage.open", title: "Usage", group: "Session" },
+  { id: "session.rename", title: "Rename session", group: "Session" },
+  { id: "session.quickCompact", title: "Quick compact", group: "Session" },
+  { id: "session.export", title: "Export transcript", group: "Session" },
+  { id: "session.popup", title: "Open session in popup window", group: "Session" },
+  { id: "session.fork", title: "Fork session", group: "Session" },
+  { id: "session.timeline", title: "Jump to message", group: "Session" },
+  { id: "aside.ask", title: "Ask aside", group: "Session" },
+  { id: "thinking.toggle", title: "Show or hide thinking", group: "Session" },
+  { id: "timestamps.toggle", title: "Show or hide timestamps", group: "Session" },
   // tmux's prefix key: the next key picks a command (leader.ts).
   { id: "leader", title: "Prefix key", group: "Prefix", key: "alt+a" },
 ];

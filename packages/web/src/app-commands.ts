@@ -156,6 +156,25 @@ export type CommandContext = {
   startGuide: () => void;
   /** Clears the key promoter's counters and turns tips on (GH-234). */
   resetKeyTips: () => void;
+  /** The Scheduled page with an empty form. */
+  newScheduled?: () => void;
+  /** The session menu's Quick compact; none while it would be refused. */
+  quickCompact?: () => void;
+  /** The inline name edit of the shown session. */
+  renameSession?: () => void;
+  /** `/export` of the shown session. */
+  exportTranscript?: () => void;
+  /** The active session tab in its own Popup window; none on a pane tab, a narrow screen and in a popup. */
+  popupSession?: () => void;
+  /** `/thinking`, `/timestamps`: `shown` is the current state, it picks the row's title. */
+  thinking?: { shown: boolean; toggle: () => void };
+  timestamps?: { shown: boolean; toggle: () => void };
+  /** `/memory`, `/status`, `/usage`. */
+  openMemory?: () => void;
+  openStatus?: () => void;
+  openUsage?: () => void;
+  /** `/fork` of an Engine without `forkAt`: the whole session. */
+  forkSession?: () => void;
   /** Ask aside (docs/spec.md "Aside"): puts `/btw ` in the shown session's prompt box; none without a session tab. */
   askAside?: () => void;
   /** Opens the MCP servers dialog of the shown project; none without a project. */
@@ -250,6 +269,7 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     cmd("shortcuts.open", t("app.cmd.shortcutsOpen"), c.openShortcuts),
     c.openFocus && cmd("focus.open", t("app.cmd.focusOpen"), c.openFocus),
     c.openScheduled && cmd("scheduled.open", t("app.cmd.scheduledOpen"), c.openScheduled),
+    c.newScheduled && cmd("scheduled.new", t("shortcut.scheduled.new"), c.newScheduled),
     c.nextWaiting && cmd("focus.next", t("app.cmd.focusNext"), c.nextWaiting),
     c.focusNotifications && cmd("notifications.focus", t("app.cmd.notificationsFocus"), c.focusNotifications),
     c.toggleAssistant && cmd("assistant.toggle", t("shortcut.assistant.toggle"), c.toggleAssistant),
@@ -349,6 +369,16 @@ export function appCommands(c: CommandContext): PaletteItem[] {
       c.forkAt &&
       s.prompts.length > 0 &&
       page("session.fork", t("app.cmd.fork"), t("app.cmd.forkWhich"), [...s.prompts].reverse().map((p) => ({ id: `fork:${p.id}`, ...grp("app.cmd.groupNewest"), title: firstLine(p.text), run: () => c.forkAt!(p.id) }))),
+    !c.forkAt && c.forkSession && cmd("session.fork", t("shortcut.session.fork"), c.forkSession),
+    c.renameSession && cmd("session.rename", t("shortcut.session.rename"), c.renameSession),
+    c.quickCompact && cmd("session.quickCompact", t("shortcut.session.quickCompact"), c.quickCompact),
+    c.exportTranscript && cmd("session.export", t("shortcut.session.export"), c.exportTranscript),
+    c.popupSession && cmd("session.popup", t("shortcut.session.popup"), c.popupSession),
+    c.thinking && cmd("thinking.toggle", t(c.thinking.shown ? "app.slash.thinkingHide" : "app.slash.thinkingShow"), c.thinking.toggle),
+    c.timestamps && cmd("timestamps.toggle", t(c.timestamps.shown ? "app.slash.timestampsHide" : "app.slash.timestampsShow"), c.timestamps.toggle),
+    c.openMemory && cmd("memory.open", t("shortcut.memory.open"), c.openMemory),
+    c.openStatus && cmd("status.open", t("shortcut.status.open"), c.openStatus),
+    c.openUsage && cmd("usage.open", t("shortcut.usage.open"), c.openUsage),
     s?.running && { ...cmd("session.stop", t("app.cmd.sessionStop"), c.stop), keys: "escape" },
     c.runInBackground && cmd("shell.background", t("app.cmd.shellBackground"), c.runInBackground),
     c.openShells && { id: "shells.open", ...grp("app.cmd.groupSession"), keys: specOf("shells.open"), title: t("app.cmd.shells"), description: t("app.cmd.shellsDesc"), run: c.openShells },
@@ -380,5 +410,5 @@ export function appCommands(c: CommandContext): PaletteItem[] {
 
 /** The command a key press runs: a page command opens the palette on its page. Esc and Shift+Tab stay with their own handlers. */
 export const shortcutFor = (items: PaletteItem[], e: KeyboardEvent) =>
-  items.find((i) => i.keys && shortcutById(i.id) && matchesKey(i.keys, e));
+  items.find((i) => i.keys && !i.disabled && shortcutById(i.id) && matchesKey(i.keys, e));
 

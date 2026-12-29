@@ -315,6 +315,7 @@ export function createAlerts(app: App): AlertsSlice {
       slept = true;
       if (app.conn.follows.connection() > 1) offerKeepAwake();
     },
+    openContextMeter,
     quickCompactFacts,
     showQuickCompact,
     nextWaitingId: () => (waiting.length ? nextWaiting(waiting, app.ws.activeId === FOCUS_TAB ? (focusSel ?? waiting[0]?.part.id) : undefined)?.part.id : undefined),

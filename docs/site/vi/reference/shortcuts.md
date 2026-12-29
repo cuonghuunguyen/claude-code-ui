@@ -84,6 +84,7 @@ Các lệnh này nằm trong [bảng lệnh](../features/palette) và hiện **C
 - Sửa không gian làm việc
 - Mở Focus
 - Mở Lịch chạy
+- Tác vụ theo lịch mới
 - Bật/tắt giữ màn hình sáng
 - Hiện hướng dẫn
 - Máy chủ MCP
@@ -91,6 +92,8 @@ Các lệnh này nằm trong [bảng lệnh](../features/palette) và hiện **C
 - Tác vụ nền
 - Quản lý plugin
 - Manage addons
+- Dự án mới
+- Sao chép kho mã
 - Đóng các tab khác
 - Đóng các tab bên phải
 - Đóng tất cả tab
@@ -120,6 +123,18 @@ Các lệnh này nằm trong [bảng lệnh](../features/palette) và hiện **C
 - Thêm vào prompt
 - Thêm phần chọn vào chat
 - Đổi tài khoản Claude
+- Tệp hướng dẫn
+- Trạng thái
+- Mức sử dụng
+- Đổi tên phiên
+- Nén nhanh
+- Xuất bản ghi phiên
+- Mở phiên trong cửa sổ nổi
+- Tách phiên
+- Nhảy tới tin nhắn
+- Hỏi bên lề
+- Hiện hoặc ẩn phần suy nghĩ
+- Hiện hoặc ẩn thời gian
 
 ## Phím tiền tố {#prefix-key}
 

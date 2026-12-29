@@ -19,6 +19,7 @@ export function createScheduled(app: App): ScheduledSlice {
       return asked;
     },
     show: (id) => ask({ id }),
+    create: () => ask({}),
     scheduleIn(sessionId) {
       const s = app.conn.list.find((x) => x.id === sessionId);
       if (s) ask({ session: { id: s.id, cwd: s.cwd } });

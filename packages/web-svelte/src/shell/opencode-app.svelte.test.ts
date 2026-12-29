@@ -430,6 +430,29 @@ it("Claude /fork forks the whole session into a new tab; /config opens Settings 
   expect(sent.find((m) => m.type === "session.fork")).toEqual({ type: "session.fork", sessionId: CLAUDE });
 });
 
+it("the palette lists a session's slash commands only while they can run, and Fork session forks it (GH-1476)", async () => {
+  const capabilities = { ...ALL_CAPABILITIES, appCommands: CLAUDE_APP_COMMANDS, forkSession: true, forkAt: false };
+  list = { ...list, sessions: [{ ...item(CLAUDE, "claude"), capabilities }] };
+  await mount(tabHash(CLAUDE));
+  const openPalette = async () => {
+    await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", ctrlKey: true, bubbles: true })));
+    await settle();
+  };
+  const row = (title: string) => [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.trim().startsWith(title));
+  await openPalette();
+  for (const t of ["Status", "Instruction files", "Show thinking", "Usage"]) expect.soft(!!row(t), t).toBe(t !== "Usage");
+  for (const t of ["Fork session", "Export transcript"]) expect.soft(row(t), t).toBeUndefined();
+  await act(async () => void document.querySelector('[data-testid="palette-input"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  await settle();
+  await act(async () => (opts as { onEvents?: (es: unknown[]) => void }).onEvents!([{ type: "event", sessionId: CLAUDE, seq: 1, part: { type: "user_text", id: "u1", text: "make it blue", images: [] } }]));
+  await settle();
+  await openPalette();
+  for (const t of ["Fork session", "Export transcript", "Status", "Instruction files", "Show thinking", "Rename session", "Quick compact"]) expect.soft(row(t), t).toBeDefined();
+  await act(async () => row("Fork session")!.click());
+  await settle();
+  expect(sent.find((m) => m.type === "session.fork")).toEqual({ type: "session.fork", sessionId: CLAUDE });
+});
+
 it("/memory of a session of another computer opens no file of this one and says so", async () => {
   const capabilities = { ...ALL_CAPABILITIES, appCommands: CLAUDE_APP_COMMANDS };
   list = { sessions: [{ ...item(CLAUDE, "claude"), cwd: "/p/side", capabilities }], projects: ["/p/side"], engines: [claude], sideEngines: { "ssh:box": [claude] }, cwdSides: { "/p/side": "ssh:box" }, sides: [{ id: "local", label: "Local", state: "ready" }, { id: "ssh:box", label: "Box", state: "ready" }] };

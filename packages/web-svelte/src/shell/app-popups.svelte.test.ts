@@ -66,6 +66,23 @@ describe("Popup window, main window side", () => {
     expect(opened[0]!.features).toMatch(/^popup,width=\d+,height=\d+,left=\d+,top=\d+$/);
   });
 
+  it("the palette opens the active session in a popup window; a narrow screen has no such row (GH-1476)", async () => {
+    const row = async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", ctrlKey: true, bubbles: true }));
+      await settle();
+      return [...document.querySelectorAll('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.trim().startsWith("Open session in popup window"));
+    };
+    await start();
+    await click((await row())!);
+    expect(opened.map((o) => o.url)).toEqual([`/popup?t=${encodeURIComponent(A)}&from=main`]);
+    page.unmount();
+    screen.width = 700;
+    localStorage.clear();
+    location.hash = `#${A}`;
+    await start();
+    expect(await row()).toBeUndefined();
+  });
+
   it("a dock pane's popup button opens its window once; the dock then shows a placeholder whose Focus window brings that window forward", async () => {
     await start();
     await click(q('[data-testid="panel-toggle"]'));
