@@ -10,10 +10,11 @@
   interface Props {
     usage: ContextUsage;
     side: "top" | "bottom";
+    finalFocus?: () => HTMLElement | null | undefined;
     stats?: Totals;
   }
 
-  let { usage, side, stats }: Props = $props();
+  let { usage, side, stats, finalFocus }: Props = $props();
   const tokens = $derived(t("app.context.total", { used: full.format(usage.totalTokens), max: full.format(usage.maxTokens), percent: usage.percentage }));
   const rows = $derived(
     stats
@@ -29,6 +30,7 @@
 
 <PopoverContent
   {side}
+  {finalFocus}
   align="end"
   sideOffset={6}
   positionerClass="z-50"

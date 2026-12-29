@@ -13,7 +13,7 @@ const FILE_NAMES = ["AGENTS.md", "CLAUDE.md"];
 const CONFIG_NAMES = ["opencode.jsonc", "opencode.json"];
 const GLOB = /[*?[\]{}!]/;
 
-function projectRoot(cwd: string): string {
+export function projectRoot(cwd: string): string {
   for (let dir = cwd; ; dir = dirname(dir)) {
     if (existsSync(join(dir, ".git"))) return dir;
     if (dirname(dir) === dir) return cwd;
@@ -97,6 +97,9 @@ function discoverInstructionFiles(cwd: string): { path: string; real: string }[]
   }
   return files;
 }
+
+/** The paths of those files (`memory.list`). */
+export const instructionFiles = (cwd: string) => discoverInstructionFiles(cwd).map((f) => f.path);
 
 /**
  * The classifier prompt's block of project instructions: one JSON record per file (`{"file": "<path relative to the project root>", "text": …, "truncated"?: true}`), so a

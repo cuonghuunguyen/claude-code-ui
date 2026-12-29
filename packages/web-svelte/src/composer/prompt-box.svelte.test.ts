@@ -3,8 +3,9 @@ import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelInfo } from "@claude-ui/protocol";
 import { clearDrafts } from "@web/drafts.ts";
-import { legacyRows } from "@web/commands.ts";
+import { appRows, legacyRows, type AppRowsCtx } from "@web/commands.ts";
 import { ALL_CAPABILITIES } from "@claude-ui/protocol";
+import { CLAUDE_APP_COMMANDS } from "../../../daemon/src/app-command-tables.ts";
 import PromptBox from "./prompt-box.svelte";
 
 Element.prototype.scrollIntoView ??= () => {};
@@ -189,7 +190,7 @@ describe("prompt box", () => {
     expect(byId("prompt-error")).not.toBeNull();
   });
 
-  it("/models in an OpenCode session opens the model chooser and sends nothing; /variants on a model without variants shows the reason and a dimmed row (GH-1310)", async () => {
+  it("/models of a daemon before App commands opens the model chooser and sends nothing; /variants without variants shows the reason, a dimmed row and keeps the text", async () => {
     const onPrompt = vi.fn(async () => {});
     const onDialog = vi.fn();
     const extraCommands = legacyRows({ ...ALL_CAPABILITIES, providers: true }, { variants: false, agents: false, share: false, prompts: 1, empty: false, thinking: true, timestamps: false });
@@ -206,7 +207,111 @@ describe("prompt box", () => {
     type(box, "/variants");
     key(box, { key: "Enter" });
     expect(byId("prompt-error")!.textContent).toContain("This model has no reasoning variants");
+    expect(box.value).toBe("/variants");
     expect(onPrompt).not.toHaveBeenCalled();
+  });
+
+  describe("App commands", () => {
+    const opus: ModelInfo = { value: "opus", displayName: "Opus", description: "", supportsEffort: true, supportedEffortLevels: ["low", "high"] };
+    const ctx: AppRowsCtx = { session: true, variants: true, agents: false, share: false, prompts: 1, empty: false, thinking: true, timestamps: false, planMode: true, canUsage: true, canContext: true, forkAt: true, forkSession: true, running: false };
+    const caps = { ...ALL_CAPABILITIES, appCommands: CLAUDE_APP_COMMANDS };
+    const app_ = (over: Record<string, unknown> = {}, rows: Partial<AppRowsCtx> = {}) => {
+      const fns = { onPrompt: vi.fn(async () => {}), onDialog: vi.fn(), onModel: vi.fn(), onEffort: vi.fn(), onMode: vi.fn() };
+      const r = render({ ...fns, caps, models: [...models, opus], model: "opus", extraCommands: appRows(CLAUDE_APP_COMMANDS, { ...ctx, ...rows }), ...over });
+      const send = (text: string) => (type(r.box, text), key(r.box, { key: "Enter" }));
+      return { ...r, ...fns, ...(over as typeof fns), send };
+    };
+
+    it("/model and /effort with a value apply it; a value nothing matches opens the picker", () => {
+      const x = app_();
+      x.send("/model opus");
+      expect(x.onModel).toHaveBeenCalledWith("opus");
+      x.send("/effort high");
+      expect(x.onEffort).toHaveBeenCalledWith("high");
+      expect(x.box.value).toBe("");
+      x.send("/model nonsense");
+      expect(x.byId("session-model")!.getAttribute("aria-expanded")).toBe("true");
+      expect(x.onPrompt).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["/effort", "effort-select"],
+      ["/permissions", "mode-select"],
+    ])("%s opens its picker and sends nothing; closing it gives the focus back to the box", async (command, id) => {
+      const x = app_();
+      x.box.focus();
+      x.send(command);
+      await tick();
+      expect(x.byId(id)!.getAttribute("aria-expanded")).toBe("true");
+      expect(x.onPrompt).not.toHaveBeenCalled();
+      key(document.activeElement as HTMLElement, { key: "Escape" });
+      await tick();
+      await tick();
+      expect(x.byId(id)!.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(x.box);
+    });
+
+    it("/context opens the context meter and gives the focus back; without usage it says so and keeps the text", async () => {
+      const usage = { totalTokens: 10, maxTokens: 100, percentage: 10, categories: [] };
+      const x = app_({ usage });
+      x.box.focus();
+      x.send("/context");
+      await tick();
+      expect(x.byId("context-meter")!.getAttribute("aria-expanded")).toBe("true");
+      key(document.activeElement as HTMLElement, { key: "Escape" });
+      await tick();
+      await tick();
+      expect(document.activeElement).toBe(x.box);
+      x.props.usage = undefined;
+      flushSync();
+      x.send("/context");
+      expect(x.box.value).toBe("/context");
+      expect(x.byId("prompt-error")!.textContent).toContain("/context has nothing to show");
+    });
+
+    it("/usage asks the app with a plan meter; other UIs go to the app with their argument", () => {
+      const x = app_();
+      x.send("/usage");
+      expect(x.onDialog).toHaveBeenLastCalledWith("usage");
+      x.send("/rename New title");
+      expect(x.onDialog).toHaveBeenLastCalledWith("rename", "New title");
+    });
+
+    it("an unsupported built-in keeps the text, shows the reason and sends nothing, also with no dialogs", () => {
+      const x = app_({ onDialog: undefined });
+      x.send("/vim");
+      expect(x.box.value).toBe("/vim");
+      expect(x.byId("prompt-error")!.textContent).toContain("/vim");
+      expect(x.onPrompt).not.toHaveBeenCalled();
+    });
+
+    it("while the settings cannot be changed, /model keeps the text with the reason", () => {
+      const x = app_({ settingsDisabled: true, blocked: "Codex is off" });
+      x.send("/model opus");
+      expect(x.box.value).toBe("/model opus");
+      expect(x.byId("prompt-error")!.textContent).toContain("Codex is off");
+      expect(x.onModel).not.toHaveBeenCalled();
+    });
+
+    it("/plan <text> sends the text only after the mode changed; a failed change gives the text back", async () => {
+      let done!: (ok: boolean) => void;
+      const onMode = vi.fn(() => new Promise<boolean>((r) => (done = r)));
+      const x = app_({ onMode });
+      x.send("/plan fix it");
+      expect(onMode).toHaveBeenCalledWith("plan");
+      expect(x.box.value).toBe("");
+      await tick();
+      expect(x.onPrompt).not.toHaveBeenCalled();
+      done(true);
+      await tick();
+      expect(x.onPrompt).toHaveBeenCalledWith("fix it", []);
+      x.send("/plan again");
+      done(false);
+      await tick();
+      flushSync();
+      expect(x.box.value).toBe("/plan again");
+      expect(x.onPrompt).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("an unsent prompt comes back after a remount and is gone once sent", () => {

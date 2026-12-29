@@ -60,6 +60,7 @@ import { CONTINUE_GAP_MS, CONTINUE_PROMPT, createAutoContinue } from "./auto-con
 import { createCompactArchive } from "./compact-archive.ts";
 import { listModels, queuedQuery, type QuestionStore, Session, type SessionSettings, type Transcript } from "./session.ts";
 import { createTerminals } from "./terminals.ts";
+import { createClaudeSettings } from "./claude-settings.ts";
 import { ConfigError, createConfig, runCli, timed, type CliRunner} from "./config.ts";
 import { createPlugins } from "./plugins.ts";
 import { addonAssetHeaders, addonHeaders, createAddons } from "./addons.ts";
@@ -740,6 +741,7 @@ export function createDaemon(opts: {
     opts.update && createUpdater({ ...opts.update, busy: () => ({ sessions: [...sessions.values()].filter((s) => s.restartWaits()).length, working: [...sessions.values()].filter((s) => s.working()).length, terminals: terminals.count() }), broadcast });
   updater?.start();
   const mcpCallbacks = createMcpCallbacks();
+  const claudeSettings = createClaudeSettings({ query: opts.query, envFor: claudeEnvFor });
   const config = createConfig({ envFor: claudeEnvFor, query: opts.query, cli: opts.cli, holdMs: opts.configHoldMs, pollMs: opts.configPollMs, onChanged: (kind, cwd) => (commandCache.clear(), broadcast({ type: "config.changed", kind, cwd })) });
   const plugins = createPlugins({
     cli: opts.cli ?? runCli,
@@ -1864,6 +1866,7 @@ export function createDaemon(opts: {
         modelList: (cwd) => modelList(cwd),
         uploadDir: uploadDirOf,
         claudeEnvFor: (cwd) => claudeEnvFor(cwd),
+        query: opts.query,
         supportsAuto,
         localFiles,
         commandsOf,
@@ -2986,6 +2989,7 @@ export function createDaemon(opts: {
     uploadOwnerOf,
     terminals,
     config,
+    claudeSettings,
     plugins,
     commandCache,
     engineRequests,

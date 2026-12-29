@@ -159,16 +159,29 @@ export const TURN = "00000000-0000-7000-8000-000000000002";
 export type Line = { method: string; params: object; /** A notification: no answer is waited for. */ notify?: true; /** The turn waits here until the daemon sends `method`. */ client?: true; /** Codex refuses that request. */ error?: string; /** A request whose answer is not waited for. */ open?: true };
 
 /** A script of the fake: a turn that sends `lines` and waits for the answer to each request (of any decision). Thread and turn ids are the recording's placeholders. `open`: the turn does not complete. `method`: the request that starts it. `failed`: it ends with this error. */
-export function script(lines: Line[], o: { open?: true; method?: "thread/compact/start" | "thread/shellCommand"; failed?: object } = {}): string {
+export function script(lines: Line[], o: { open?: true; method?: "thread/compact/start" | "thread/shellCommand" | "review/start"; failed?: object } = {}): string {
   let id = 0;
   const all = [
     { from: "client", msg: { id: 900, method: o.method ?? "turn/start", params: { threadId: THREAD, clientUserMessageId: "client-prompt" } } },
     { from: "server", msg: { id: 900, result: { turn: { id: TURN } } } },
-    { from: "server", msg: { method: "turn/started", params: { threadId: THREAD, turn: { id: TURN } } } },
+    // A review has no `turn/started` of its own id: the lines tell the one Codex sends.
+    ...(o.method === "review/start" ? [] : [{ from: "server", msg: { method: "turn/started", params: { threadId: THREAD, turn: { id: TURN } } } }]),
     ...lines.flatMap((l): object[] => (l.client ? [{ from: "client", msg: { id: 900 + ++id, method: l.method, params: l.params } }, ...(l.error ? [{ from: "server", msg: { id: 900 + id, result: undefined, error: { code: -32600, message: l.error } } }] : [])] : [{ from: "server", ...(l.open && { open: true }), msg: { ...(!l.notify && { id: id++ }), method: l.method, params: { threadId: THREAD, turnId: TURN, ...l.params } } }])),
     ...(o.open ? [] : [{ from: "server", msg: { method: "turn/completed", params: { threadId: THREAD, turn: { id: TURN, status: o.failed ? "failed" : "completed", items: [], error: o.failed ?? null, durationMs: 1 } } } }]),
   ];
   const file = join(mkdtempSync(join(tmpdir(), "cxs-")), "script.jsonl");
+  writeFileSync(file, all.map((l) => JSON.stringify(l)).join("\n"));
+  return file;
+}
+
+/** A script of the fake for a goal: the turns Codex starts itself after `thread/goal/set`, with their own ids. */
+export function goalScript(lines: { method: string; params: object; client?: true; notify?: true }[]): string {
+  let id = 0;
+  const all = [
+    { from: "client", msg: { id: 900, method: "thread/goal/set", params: { threadId: THREAD } } },
+    ...lines.map((l) => (l.client ? { from: "client", msg: { id: 900 + ++id, method: l.method, params: l.params } } : { from: "server", msg: { ...(!l.notify && { id: id++ }), method: l.method, params: { threadId: THREAD, ...l.params } } })),
+  ];
+  const file = join(mkdtempSync(join(tmpdir(), "cxg-")), "script.jsonl");
   writeFileSync(file, all.map((l) => JSON.stringify(l)).join("\n"));
   return file;
 }

@@ -47,8 +47,13 @@ export const CODEX_COMMANDS: SlashCommand[] = [
   { name: "review", description: "Review the uncommitted changes", argumentHint: "[instructions]" },
   { name: "goal", description: "Set a goal Codex works on until it is complete", argumentHint: "[<objective>|clear|pause|resume]" },
 ];
-/** The command that a prompt is; with an image it is a message. */
-const commandOf = (text: string, images: string[]) => (images.length ? undefined : /^\/(compact|clear|new|reset)$/.exec(text.trim())?.[1]);
+/** The command that a prompt is, and its argument; with an image it is a message. Only `/review` and `/goal` take one. */
+const commandOf = (text: string, images: string[]): { name: string; arg: string } | undefined => {
+  const [, name, arg = ""] = (images.length ? undefined : /^\/(compact|clear|new|reset|review|goal)(?:\s+([\s\S]*))?$/.exec(text.trim())) ?? [];
+  return name && (!arg || name === "review" || name === "goal") ? { name, arg: arg.trim() } : undefined;
+};
+/** The command starts a turn: it needs a login. */
+const startsTurn = ({ name, arg }: { name: string; arg: string }) => name === "compact" || name === "review" || (name === "goal" && !["", "clear", "pause"].includes(arg));
 const BUSY = "Stop the turn first";
 const STRICTER_NOTICE = "Permission mode changed: it applies from the next turn. A message you send now waits for that turn. Stop the turn to apply it now.";
 const WIDER_NOTICE = "Permission mode changed: it applies from the next turn. A message you send now joins the running turn, with its mode.";
@@ -61,6 +66,13 @@ const REPORT_NOTICE = `Codex started a turn for the result of a subagent, with a
 const REWIND_NOTICE = `Codex started a turn for the result of a subagent during the rewind. It was stopped. ${RESULT_LATER}`;
 const OFF_NOTICE = `Codex started a turn for the result of a subagent. It was stopped: ${CODEX_OFF} ${RESULT_LATER}`;
 const UNKNOWN_NOTICE = `Codex started a turn for the result of a subagent after this session let go of it, so its permission mode is not known. It was stopped. ${RESULT_LATER}`;
+const GOAL_STOPPED = "Goal paused until your next message; /goal clear removes it.";
+const GOAL_NARROWED = "The permission mode is now stricter than that of the running goal turn: it was stopped and the goal is paused. /goal resume continues it in this mode.";
+const GOAL_WIDE = "Codex started a turn for the goal with a wider permission mode than this session has now. It was stopped; the goal waits for your next message.";
+const GOAL_UNKNOWN = "Codex continued the goal before it had the permission mode of this session. That turn was stopped; the goal waits for your next message.";
+const GOAL_REWIND = "Codex started a turn for the goal during the rewind. It was stopped; the goal waits for your next message.";
+const GOAL_OFF = `Codex started a turn for the goal. It was stopped: ${CODEX_OFF}`;
+const NO_GOAL = "No goal is set. /goal <objective> sets one.";
 const JOINED_NOTICE = "Your prompt joined that turn. Send it again.";
 const JOINED_COMMAND_NOTICE = "Your command ran in that turn and ended with it. Check what it did before you run it again.";
 const AGAIN_NOTICE = `${OLD_TURN} Try again.`;
@@ -124,6 +136,10 @@ type Turn = {
   bash?: true;
   /** `/compact`. */
   compact?: true;
+  /** `/review`: Codex runs it in a turn of another id (`inner`), its items and its end have the id of the answer. */
+  review?: true;
+  /** Codex started it itself, for the goal. */
+  goal?: true;
   /** Codex started it itself, for the end of a background subagent: the turn that started that one. */
   root?: string;
   /** Codex ended it, but the answer to `next` can still say that its prompt joined it. */
@@ -329,6 +345,10 @@ class CodexSession implements EngineSession, ThreadHandler {
   private readonly past = new Map<string, Past>();
   /** The turn Codex runs, by its own messages. */
   private codexTurn?: string;
+  /** A review's turn → the id of the turn Codex runs it in: only that one stops it. */
+  private readonly inner = new Map<string, string>();
+  /** The goal of the thread, as Codex last told it. While it is active Codex starts turns by itself. */
+  private goal?: { objective: string; status: string };
   /** Sent while Codex started `turn` itself: it joined that one (the answer tells, or the item of a `!` command), or runs after it. */
   private next?: Turn;
   /** The modes whose rules a turn can have that Codex starts itself. More than one while Codex takes new ones; none: not known. */
@@ -419,7 +439,7 @@ class CodexSession implements EngineSession, ThreadHandler {
   }
 
   private emitAll(parts: Part[]) {
-    for (const p of parts) p.type === "notice" ? this.notice(p.id, p.text) : this.session.emit(p);
+    for (const p of parts) p.type === "notice" && p.level === "warning" ? this.notice(p.id, p.text) : this.session.emit(p);
   }
 
   private notice(id: string, text: string) {
@@ -481,16 +501,22 @@ class CodexSession implements EngineSession, ThreadHandler {
     return id;
   }
 
-  /** Runs `/compact`, `/clear`, `/new` and `/reset`; true when nothing goes to Codex as a prompt. */
+  /** Runs `/compact`, `/clear`, `/new`, `/reset`, `/review` and `/goal`; true when nothing goes to Codex as a prompt. */
   private command(text: string, images: string[]): boolean {
-    const name = commandOf(text, images);
-    if (this.clearing && (!name || name === "compact")) throw new Error("Starting a new session; send again in a moment");
+    const command = commandOf(text, images);
+    const name = command?.name;
+    if (this.clearing && (!command || startsTurn(command) || name === "goal")) throw new Error("Starting a new session; send again in a moment");
     if (!name) return false;
+    if (name === "goal") {
+      // Also while a turn runs: a goal waits for its end.
+      void this.goalCommand(command.arg).catch((err: Error) => this.notice(`goal:${randomUUID()}`, `/goal failed: ${err.message}`));
+      return true;
+    }
     const notice = (message: string) => this.notice(`local:${randomUUID()}`, message);
     this.localRun = undefined;
     const { createHeir } = this.engine;
     // The settings are read when the thread is there: they can change until then.
-    if (name !== "compact")
+    if (name !== "compact" && name !== "review")
       this.localRun = this.clearing ??= clearSession(this.session, this.opts, this.settings(), createHeir && ((cwd) => createHeir(cwd, this.settings)), notice, () => {
         // They belong to the old conversation; one that ended is told when that one goes on.
         this.tasks.stopSilently();
@@ -502,6 +528,7 @@ class CodexSession implements EngineSession, ThreadHandler {
         return undefined;
       });
     else if (this.turn || this.session.currentState() !== "idle" || this.session.pendingCount()) notice(BUSY);
+    else if (name === "review") this.review(command.arg);
     else if (!this.session.transcript().length) notice("Nothing to compact yet");
     else
       void this.run({ compact: true }, async (turn) => {
@@ -515,13 +542,103 @@ class CodexSession implements EngineSession, ThreadHandler {
     return true;
   }
 
+  private review(instructions: string) {
+    const target = instructions ? { type: "custom", instructions } : { type: "uncommittedChanges" };
+    void this.run({ review: true }, async (turn) => {
+      if (this.codexTurn) await this.stopOld(this.codexTurn, AGAIN_NOTICE);
+      if (this.turn !== turn || turn.stopped) return;
+      // `review/start` takes no policy.
+      await this.giveRulesNow();
+      if (this.turn !== turn || turn.stopped) return;
+      turn.sent = true;
+      const r = await this.server.request<{ turn: { id: string } }>("review/start", { threadId: this.id, target });
+      turn.id ??= r.turn.id;
+    });
+  }
+
+  /** `turn/started` of a review: a turn of its own id, whose root is the one of the answer. */
+  private reviewStarted(review: Turn, id: string, root: string) {
+    review.id ??= root;
+    this.inner.set(root, id);
+    // Codex stores a turn for it too, which is never shown.
+    this.mapper.shown.add(id);
+    if (review.stopped) void this.sendInterrupt(review);
+  }
+
+  /** `/goal`, `/goal clear|pause|resume`, `/goal <objective>`. */
+  private async goalCommand(arg: string) {
+    const notice = (text: string) => this.session.emit({ type: "notice", id: `local:${randomUUID()}`, level: "notice", text });
+    this.tools.begin();
+    await this.ensureLoaded();
+    if (this.closed) return;
+    // The turn that the resume started is stopped; its end comes first.
+    if (this.codexTurn && this.past.get(this.codexTurn)?.refused) await this.stopOld(this.codexTurn, AGAIN_NOTICE);
+    const threadId = this.id;
+    const current = async () => (await this.server.request<{ goal: Json | null }>("thread/goal/get", { threadId })).goal;
+    if (!arg) {
+      const goal = await current();
+      return notice(goal ? `Goal (${goal.status}): ${goal.objective}` : NO_GOAL);
+    }
+    if (arg === "clear") {
+      const { cleared } = await this.server.request<{ cleared: boolean }>("thread/goal/clear", { threadId });
+      this.goal = undefined;
+      return notice(cleared ? "Goal cleared." : NO_GOAL);
+    }
+    const set = (fields: Json) => this.server.request("thread/goal/set", { threadId, origin: "user", ...fields });
+    if (arg === "pause") {
+      if (!(await current())) return notice(NO_GOAL);
+      await set({ status: "paused" });
+      return notice("Goal paused. /goal resume continues it.");
+    }
+    const resume = arg === "resume";
+    if (!(await current())) {
+      if (resume) return notice(NO_GOAL);
+    } else if (!resume) await this.server.request("thread/goal/clear", { threadId });
+    // Before Codex can start the first turn: it takes the rules of the thread.
+    await this.giveRulesNow();
+    this.halted = false;
+    notice(`${resume ? "Goal resumed." : `Goal set: ${arg}`}${this.mode === "plan" ? " Codex works on no goal in Plan mode: choose another permission mode, then /goal resume." : ""}`);
+    await set(resume ? { status: "active" } : { objective: arg, status: "active" });
+    this.expectGoal();
+  }
+
+  /** The session works until the next turn of the goal starts. */
+  private expectGoal() {
+    if (this.turn) return;
+    const working = this.working();
+    this.expect();
+    this.refresh(working);
+  }
+
+  /** Codex can start the turn `id` itself, for the goal. A prompt on its way makes it its own only when Codex cannot have rules wider than the prompt's. */
+  private ofGoal(id: string) {
+    if (this.goal?.status !== "active" || this.past.has(id)) return false;
+    const own = this.next ?? this.turn;
+    if (!own) return true;
+    if (own.id) return own.id !== id;
+    return !own.sent || this.givenWider(own.mode);
+  }
+
+  private goalChanged(goal: Json | undefined) {
+    const was = this.goal?.status === "active";
+    this.goal = goal && { objective: goal.objective, status: goal.status };
+    const active = this.goal?.status === "active";
+    if (active && !was) this.share();
+    else if (!active && was && this.expecting) {
+      const working = this.working();
+      this.endExpecting();
+      this.refresh(working);
+      this.pump();
+    }
+  }
+
   private wait(...messages: Message[]) {
     this.waiting = [...this.waiting, ...messages].sort((a, b) => a.n - b.n);
   }
 
   /** A joined message runs with the rights of the turn: in a stricter mode it waits for a turn of that mode. Codex takes none during a compaction. */
   private joins(turn: Turn) {
-    return !turn.bash && !turn.compact && !turn.stopped && !turn.closed && !isStricter(this.mode, turn.mode);
+    return !turn.bash && !turn.compact && !turn.review && !turn.stopped && !turn.closed && !isStricter(this.mode, turn.mode);
   }
 
   /** Sends what waits: to the running turn when it takes messages, else the first one as the next turn, once no card of a subagent is open. The end of an inline task comes last and joins no turn. */
@@ -715,12 +832,17 @@ class CodexSession implements EngineSession, ThreadHandler {
 
   private remember(turn: Turn) {
     if (turn.id) this.past.set(turn.id, { ...this.past.get(turn.id), mode: turn.mode, stopped: turn.stopped, ...(turn.over && { over: turn.over }) });
+    const inner = turn.id && this.inner.get(turn.id);
+    if (inner) this.past.set(inner, this.past.get(turn.id!)!);
     // What it started and Codex reports only later does not run either.
     if (turn.root && turn.stopped) this.past.set(turn.root, { ...this.past.get(turn.root), stopped: true });
   }
 
-  /** Codex started the turn `id` itself: a background subagent of the turn `root`, or of one of its report turns, ended. It has the rules that Codex was given last. */
-  private reported(id: string, root: string) {
+  /**
+   * Codex started the turn `id` itself: for the goal (`goal`), or because a background subagent of the turn `root`, or of one of its report turns, ended.
+   * It has the rules that Codex was given last.
+   */
+  private reported(id: string, root: string, goal?: true) {
     // The one before is over; only the answer to `next` was missing, and that one waits for this turn now.
     if (this.turn?.over) this.complete(this.turn, this.turn.over);
     const working = this.working();
@@ -728,19 +850,20 @@ class CodexSession implements EngineSession, ThreadHandler {
     const modes = [...this.given];
     const mode = modes.reduce((a, b) => (isStricter(a, b) ? b : a), modes[0] ?? "bypassPermissions");
     const from = this.past.get(root);
-    this.past.set(root, { ...from, later: [...(from?.later ?? []), mode] });
+    if (!goal) this.past.set(root, { ...from, later: [...(from?.later ?? []), mode] });
     const own = this.turn;
     const wide = !modes.length || modes.some((m) => isStricter(this.mode, m));
     const off = this.server.off();
     if (this.halted || this.rewinding || wide || off) {
-      if (!this.halted) this.notice(`report:${id}`, off ? OFF_NOTICE : !modes.length ? UNKNOWN_NOTICE : wide ? REPORT_NOTICE : REWIND_NOTICE);
+      const why = goal ? [GOAL_OFF, GOAL_UNKNOWN, GOAL_WIDE, GOAL_REWIND] : [OFF_NOTICE, UNKNOWN_NOTICE, REPORT_NOTICE, REWIND_NOTICE];
+      if (!this.halted) this.notice(`report:${id}`, why[off ? 0 : !modes.length ? 1 : wide ? 2 : 3]!);
       this.past.set(id, { mode, stopped: true, refused: true });
       void this.server.request("turn/interrupt", { threadId: this.id, turnId: id }).catch((err: Error) => NOT_ACTIVE.test(err.message) || this.stopFailed(err));
       // The answer to its request came first: it joined.
       if (own?.id === id) void this.joinedOld(own, this.past.get(id));
       return this.refresh(working);
     }
-    this.turn = { id, root, mode, sent: true, at: Date.now(), usage: { ...NO_USAGE } };
+    this.turn = { id, ...(goal ? { goal } : { root }), mode, sent: true, at: Date.now(), usage: { ...NO_USAGE } };
     if (own?.id === id) this.turn.message = own.message;
     else if (own?.sent) this.next = own;
     // Not sent yet: a prompt joins it.
@@ -806,10 +929,22 @@ class CodexSession implements EngineSession, ThreadHandler {
   }
 
   private async shareNow() {
-    const idle = () => !this.turn && !this.closed && this.loaded && this.children.size > 0 && (this.rulesKey() !== this.rules || this.givenWider(this.mode));
-    if (!idle()) return;
+    // While a goal is active also during a turn: Codex takes it for the next one, which it starts itself right after.
+    const due = () => !this.closed && this.loaded && (this.goal?.status === "active" || (!this.turn && this.children.size > 0)) && (this.rulesKey() !== this.rules || this.givenWider(this.mode));
+    if (due()) await this.giveRules(due);
+  }
+
+  /** `giveRules` after what is on its way, for a turn that does not take the rules with its request. A failure is the caller's. */
+  private giveRulesNow() {
+    const due = () => !this.closed && (this.rulesKey() !== this.rules || this.givenWider(this.mode));
+    const given = this.sharing.then(() => (due() ? this.giveRules(() => !this.closed) : undefined));
+    this.sharing = given.catch(() => {});
+    return given;
+  }
+
+  private async giveRules(still: () => boolean) {
     const d = await defaults(this.server, this.session.cwd);
-    if (!idle()) return;
+    if (!still()) return;
     const { mode } = this;
     const key = this.rulesKey();
     const ruling = ++this.ruling;
@@ -835,7 +970,7 @@ class CodexSession implements EngineSession, ThreadHandler {
 
   private turnOf(turnId: string | undefined): Past | undefined {
     if (!turnId) return undefined;
-    return this.past.get(turnId) ?? [this.turn, this.next].find((t) => t?.id === turnId);
+    return this.past.get(turnId) ?? [this.turn, this.next].find((t) => !!t?.id && (t.id === turnId || this.inner.get(t.id) === turnId));
   }
 
   ran = (turnId: string) => !!this.turnOf(turnId) || !!this.runThreadOf(turnId);
@@ -846,7 +981,7 @@ class CodexSession implements EngineSession, ThreadHandler {
   }
 
   /** A turn of `send`, started on a loaded thread; a failure ends it with a notice. */
-  private async run(o: { bash?: true; compact?: true; message?: Message }, send: (turn: Turn) => Promise<void>) {
+  private async run(o: { bash?: true; compact?: true; review?: true; message?: Message }, send: (turn: Turn) => Promise<void>) {
     const turn: Turn = { ...o, mode: this.mode, at: Date.now(), usage: { ...NO_USAGE } };
     this.turn = turn;
     this.halted = false;
@@ -883,7 +1018,10 @@ class CodexSession implements EngineSession, ThreadHandler {
     if (this.loaded) return;
     await this.releasing;
     const ends = this.ends;
-    const resume = () => this.server.request<Json>("thread/resume", { threadId: this.id, cwd: this.session.cwd, excludeTurns: true, ...START_POLICY, config: THREAD_CONFIG }).then((r) => this.login?.learn(this.id, r?.modelProvider));
+    const resume = () => this.server.request<Json>("thread/resume", { threadId: this.id, cwd: this.session.cwd, excludeTurns: true, ...START_POLICY, config: THREAD_CONFIG }).then((r) => {
+      if (r?.instructionSources) this.server.instructions.set(this.id, r.instructionSources);
+      this.login?.learn(this.id, r?.modelProvider);
+    });
     try {
       await resume().catch(async (err: Error) => {
         if (!/is archived/i.test(err.message)) throw err;
@@ -992,7 +1130,13 @@ class CodexSession implements EngineSession, ThreadHandler {
     switch (method) {
       case "turn/started": {
         this.codexTurn = p.turn.id;
-        if (p.turn.rootTurnId && p.turn.rootTurnId !== p.turn.id) return this.reported(p.turn.id, p.turn.rootTurnId);
+        const root: string | undefined = p.turn.rootTurnId;
+        if (root && root !== p.turn.id) {
+          const review = turn?.review && turn.sent && (turn.id ? root === turn.id : !this.past.has(root));
+          if (!review) return this.reported(p.turn.id, root);
+          return this.reviewStarted(turn, p.turn.id, root);
+        }
+        if (this.ofGoal(p.turn.id)) return this.reported(p.turn.id, p.turn.id, true);
         const working = this.working();
         this.endExpecting();
         this.refresh(working);
@@ -1013,7 +1157,7 @@ class CodexSession implements EngineSession, ThreadHandler {
         return this.pump();
       }
       case "turn/completed": {
-        if (this.codexTurn === p.turn.id) this.codexTurn = undefined;
+        if (this.codexTurn === p.turn.id || this.codexTurn === this.inner.get(p.turn.id)) this.codexTurn = undefined;
         this.mapper.shown.add(p.turn.id);
         const old = this.past.get(p.turn.id);
         if (old) old.over = p.turn;
@@ -1033,6 +1177,10 @@ class CodexSession implements EngineSession, ThreadHandler {
       case "thread/tokenUsage/updated":
         this.readMail(method);
         return this.usage(p);
+      case "thread/goal/updated":
+        return this.goalChanged(p.goal);
+      case "thread/goal/cleared":
+        return this.goalChanged(undefined);
       case "thread/reverted":
         // The rewind itself waits for the answer.
         if (!this.rewinding) void this.settleLate();
@@ -1414,7 +1562,8 @@ class CodexSession implements EngineSession, ThreadHandler {
     if (turn.stopped && !turn.ended) this.session.emit({ type: "turn_interrupted", id: `interrupted:${key}` });
     else if (!turn.bash && !turn.ended) this.session.emit({ type: "turn_result", id: `turn:${key}`, durationMs: durationMs ?? Date.now() - turn.at, usage: turn.usage, isError: !!turn.failed });
     this.dropAsks(this.id);
-    if (this.mail || this.owed.size) this.expect();
+    // Codex starts the next turn of an active goal some ms later.
+    if (this.mail || this.owed.size || (this.goal?.status === "active" && !turn.stopped && !turn.failed)) this.expect();
     this.session.turnOver();
     void this.narrow();
     // After idle, like claude-engine: the queue hold of onLimitStop lands before the queue's deferred kick.
@@ -1606,12 +1755,13 @@ class CodexSession implements EngineSession, ThreadHandler {
   }
 
   private async sendInterrupt(turn: Turn) {
-    if (!turn.id || turn.interrupted || turn.over) return;
+    // A review is stopped by the id it runs in; told when Codex starts it.
+    if (!turn.id || turn.interrupted || turn.over || (turn.review && !this.inner.has(turn.id))) return;
     turn.interrupted = true;
     const commands = this.mapper.runningCommands();
     for (const c of commands) this.mapper.stop(c.itemId);
     try {
-      await this.server.request("turn/interrupt", { threadId: this.id, turnId: turn.id });
+      await this.server.request("turn/interrupt", { threadId: this.id, turnId: this.inner.get(turn.id) ?? turn.id });
       // An interrupt ends the turn, not its commands.
       if (commands.length) await this.server.request("thread/backgroundTerminals/clean", { threadId: this.id });
     } catch (err) {
@@ -1627,6 +1777,7 @@ class CodexSession implements EngineSession, ThreadHandler {
   async interrupt() {
     this.halted = true;
     const turn = this.turn;
+    if (this.goal?.status === "active" && !this.closed && !turn?.stopped && (turn || this.expecting)) this.session.emit({ type: "notice", id: `goal:${randomUUID()}`, level: "notice", text: GOAL_STOPPED });
     if (this.next) this.next.stopped = true;
     if (turn?.stopped) return this.stopChildren();
     if (turn) {
@@ -1671,6 +1822,8 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.codexTurn = undefined;
     if (this.next?.message?.task) this.untold.push(this.next.message);
     this.next = undefined;
+    // The resume tells it again.
+    this.goal = undefined;
     this.forgetRules();
     this.spawning.clear();
     // It is no failure of theirs: the next daemon says how they ended.
@@ -1725,12 +1878,25 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.mode = mode;
     this.session.emit({ type: "session_permission_mode", id: "session_permission_mode", mode });
     this.opts.onSettings?.(this.settings(), this.id, ["permissionMode"]);
-    if (this.turn && !this.turn.bash) this.notice(`mode:${randomUUID()}`, isStricter(mode, this.turn.mode) ? STRICTER_NOTICE : WIDER_NOTICE);
+    // Nobody sent a goal turn: it does not go on with more than the session allows now.
+    const goal = this.turn?.goal && !this.turn.stopped && isStricter(mode, this.turn.mode);
+    if (this.turn && !this.turn.bash && !goal) this.notice(`mode:${randomUUID()}`, isStricter(mode, this.turn.mode) ? STRICTER_NOTICE : WIDER_NOTICE);
     // Back in the mode of the turn: what waited joins it.
     this.pump();
     this.share();
+    if (goal) await this.pauseGoal(GOAL_NARROWED);
     await this.narrow();
   };
+
+  /** Stops the running goal turn and keeps Codex from starting another one. */
+  private async pauseGoal(why: string) {
+    const active = this.goal?.status === "active";
+    if (active) this.goal!.status = "paused";
+    this.notice(`goal:${randomUUID()}`, why);
+    // The thread keeps no wider rules for a turn that Codex could still start.
+    const rules = this.giveRulesNow().catch((err: Error) => console.error(`giving Codex the mode of ${this.id} failed:`, err.message));
+    await Promise.all([rules, this.interrupt(), active && this.server.request("thread/goal/set", { threadId: this.id, origin: "user", status: "paused" }).catch((err: Error) => this.stopFailed(err))]);
+  }
 
   setEffort = async (effort: Effort) => {
     if (effort !== "default" && !(await this.levels(this.model))?.includes(effort)) throw new Error(`Effort ${effort} is not available for this model`);
@@ -1982,9 +2148,9 @@ class CodexSession implements EngineSession, ThreadHandler {
   };
 
   ready = async (text: string, images: string[]) => {
-    // A new session needs no login; a compaction is a turn.
-    const name = commandOf(text, images);
-    if (!this.turn && (!name || name === "compact")) await this.login?.check(this.id, this.session.cwd);
+    // A new session needs no login; a compaction, a review and a goal are turns.
+    const command = commandOf(text, images);
+    if (!this.turn && (!command || startsTurn(command))) await this.login?.check(this.id, this.session.cwd);
   };
 
   close = async () => {
@@ -1998,7 +2164,10 @@ class CodexSession implements EngineSession, ThreadHandler {
     clearTimeout(this.later);
     this.endExpecting();
     this.tasks.stopSilently();
+    // Codex would go on with it where nobody sees it.
+    const paused = this.goal?.status === "active" && this.loaded && this.server.running() && this.server.request("thread/goal/set", { threadId: this.id, origin: "user", status: "paused" }).catch(() => {});
     await this.interrupt().catch(() => {});
+    await paused;
     clearTimeout(this.turn?.stopTimer);
     this.turn = undefined;
     // From now on nobody here hears of them.

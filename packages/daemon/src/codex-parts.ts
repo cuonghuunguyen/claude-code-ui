@@ -122,6 +122,10 @@ export class CodexMapper {
   private open?: string;
   /** The running turn is a `/compact` of the user. */
   manualCompact = false;
+  /** A review runs: its own `userMessage` is Codex's, not the user's. */
+  private reviewing = false;
+  /** The text of a review that no answer has repeated yet. */
+  private findings?: { id: string; text: string };
   private readonly text = new Map<string, { type: "assistant_text" | "thinking"; parts: string[] }>();
   private readonly calls = new Map<string, Call>();
   private readonly outputs = new Map<string, string>();
@@ -165,7 +169,10 @@ export class CodexMapper {
 
   /** The stored turns of a thread that are not shown yet, with the part ids of the live run. */
   history(turns: Json[]): Part[] {
+    const reviews = new Set(turns.filter((turn) => turn.items?.some((i: Json) => i.type === "enteredReviewMode")).map((turn) => turn.id));
     return turns.flatMap((turn, n): Part[] => {
+      // The turn a review runs in holds only the prompt that Codex made for it.
+      if (turn.rootTurnId !== turn.id && reviews.has(turn.rootTurnId)) this.shown.add(turn.id);
       if (this.shown.has(turn.id)) return [];
       // Codex stores no end of the last turn: another Codex still runs it, or was killed. Its parts come again with the next read.
       const open = n === turns.length - 1 && (turn.status === "inProgress" || (turn.status === "interrupted" && turn.completedAt === null));
@@ -173,8 +180,9 @@ export class CodexMapper {
       else this.shown.add(turn.id);
       // A compaction of Codex's own stands in the turn of a prompt.
       this.manualCompact = turn.items?.length === 1;
-      const parts = (turn.items ?? []).flatMap((item: Json) => this.item(item, true, true));
+      const parts = [...(turn.items ?? []).flatMap((item: Json) => this.item(item, true, true)), ...this.unrepeated()];
       this.manualCompact = false;
+      this.reviewing = false;
       if (turn.status === "failed") parts.push({ type: "notice", id: `error:${turn.id}`, level: "warning", text: turn.error?.message ?? "The turn failed." });
       if (turn.status === "interrupted" && !open) parts.push({ type: "turn_interrupted", id: `interrupted:${turn.id}` });
       return parts;
@@ -245,8 +253,9 @@ export class CodexMapper {
 
   /** The turn ended: open streams end; a command that still runs goes on in the background, anything else stopped. */
   endTurn(): Part[] {
-    const out: Part[] = [];
+    const out: Part[] = this.unrepeated();
     this.manualCompact = false;
+    this.reviewing = false;
     for (const [id, t] of this.text) {
       const text = t.parts.join("\n\n");
       if (text) out.push({ type: t.type, id, text, streaming: false });
@@ -277,6 +286,12 @@ export class CodexMapper {
     this.running.clear();
     this.background.clear();
     return [...out, ...stopped];
+  }
+
+  private unrepeated(): Part[] {
+    const found = this.findings;
+    this.findings = undefined;
+    return found ? [{ type: "assistant_text", id: found.id, text: found.text, streaming: false }] : [];
   }
 
   private again(id: string): Part[] {
@@ -351,7 +366,7 @@ export class CodexMapper {
     switch (item.type) {
       case "userMessage": {
         const key: string = item.clientId ?? id;
-        if (this.own.has(key)) return [];
+        if (this.own.has(key) || (this.reviewing && !item.clientId)) return [];
         const content: Json[] = item.content ?? [];
         const text = content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
         if (key.startsWith(INLINE_NOTICE)) {
@@ -366,6 +381,7 @@ export class CodexMapper {
       case "reasoning": {
         const type = item.type === "reasoning" ? "thinking" : "assistant_text";
         if (!completed) return [];
+        if (type === "assistant_text") this.findings = undefined;
         const streamed = this.text.get(id);
         this.text.delete(id);
         const text: string = (item.type === "reasoning" ? (item.summary ?? []).filter(Boolean).join("\n\n") : item.text) || streamed?.parts.join("\n\n") || "";
@@ -373,6 +389,13 @@ export class CodexMapper {
       }
       case "contextCompaction":
         return completed ? [{ type: "compaction", id, trigger: this.manualCompact ? "manual" : "auto" }] : [];
+      case "enteredReviewMode":
+        this.reviewing = true;
+        return completed ? [{ type: "notice", id, level: "notice", text: "Review started" }] : [];
+      case "exitedReviewMode":
+        this.reviewing = false;
+        if (completed && item.review) this.findings = { id, text: item.review };
+        return [];
       case "hookPrompt":
       case "sleep":
       case "functionCallOutput":

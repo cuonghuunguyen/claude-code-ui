@@ -63,6 +63,8 @@ export type ThreadHandler = {
 };
 
 export type CodexServer = {
+  /** The instruction files Codex told for a thread it loaded (`instructionSources`). */
+  readonly instructions: Map<string, string[]>;
   /** The messages of the thread and of its children go to `h`; the returned function ends that. */
   attach(threadId: string, h: ThreadHandler): () => void;
   /** Names the parent of a stored child thread: its messages go to the parent's session. */
@@ -451,6 +453,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
   }
 
   return {
+    instructions: new Map(),
     attach(threadId, h) {
       handlers.set(threadId, h);
       return () => void (handlers.get(threadId) === h && handlers.delete(threadId));

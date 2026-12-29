@@ -9,8 +9,8 @@
   import { markOf, turnReplies, foldBriefTurns } from "@web/back-marks.ts";
   import { clearing } from "@web/clear.ts";
   import type { RequestError } from "@web/client.ts";
-  import { legacyRows, type DialogName } from "@web/commands.ts";
-  import { effortOptions } from "@web/toolbar-options.ts";
+  import type { DialogName } from "@web/commands.ts";
+  import { slashRows } from "../composer/slash-rows.ts";
   import { bannerDiscussions, foldedTag, openDiscussion } from "@web/discussions.ts";
   import { engineName } from "@web/engine-name.ts";
   import { entryMention } from "@web/files.ts";
@@ -359,17 +359,18 @@
     });
   });
   const items = $derived(timeline(view, undefined, { thinking: thinkingShown.current }));
-  // Slash rows the web app runs itself (GH-1310): OpenCode's session commands, `/fork` for another Engine that forks from a prompt.
+  // Slash rows the web app runs itself (App commands).
   const extraCommands = $derived(
     onDialog
-      ? legacyRows(caps, {
-          variants: effortOptions(models, view.model ?? session.model, caps).length > 0,
-          agents: !!caps.agents,
-          share: !!caps.share,
+      ? slashRows({
+          caps,
+          models,
+          model: view.model ?? session.model,
+          modes: modesNow,
           prompts: items.filter((i) => i.kind === "part" && i.part.type === "user_text").length,
-          empty: view.order.length === 0 && !view.older,
           thinking: thinkingShown.current,
           timestamps: timestampsShown.current,
+          view,
         })
       : undefined,
   );

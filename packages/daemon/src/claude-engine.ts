@@ -177,8 +177,8 @@ export const THROWAWAY_TIMEOUT_MS = 30_000;
  * gets no prompt and is closed right after the answer or after THROWAWAY_TIMEOUT_MS. disableAllHooks: viewing a session
  * must not run the user's hooks (SessionStart fires on every CLI start, resume included; verified with SDK 0.3.285).
  */
-export async function withQuery<T>(fn: (q: Query) => Promise<T>, query: typeof sdkQuery = sdkQuery, options: Options = {}): Promise<T> {
-  const q = openQuery(query, options);
+export async function withQuery<T>(fn: (q: Query) => Promise<T>, query: typeof sdkQuery = sdkQuery, options: Options = {}, prompt?: AsyncIterable<SDKUserMessage>): Promise<T> {
+  const q = openQuery(query, options, prompt);
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(`no answer from the CLI within ${THROWAWAY_TIMEOUT_MS} ms`)), THROWAWAY_TIMEOUT_MS);
@@ -191,10 +191,10 @@ export async function withQuery<T>(fn: (q: Query) => Promise<T>, query: typeof s
   }
 }
 
-/** A query with no prompt, for control requests only (withQuery, config queries); the caller closes it. */
-export const openQuery = (query: typeof sdkQuery = sdkQuery, options: Options = {}): Query =>
+/** A query for control requests (withQuery, config queries), without a prompt unless `prompt` sends one (a local command); the caller closes it. */
+export const openQuery = (query: typeof sdkQuery = sdkQuery, options: Options = {}, prompt: AsyncIterable<SDKUserMessage> = new InputQueue()): Query =>
   query({
-    prompt: new InputQueue(),
+    prompt,
     options: {
       settingSources: SETTING_SOURCES,
       env: claudeEnv(),
@@ -205,7 +205,7 @@ export const openQuery = (query: typeof sdkQuery = sdkQuery, options: Options = 
   });
 
 /** withQuery() in the daemon-wide throwaway queue. */
-export const queuedQuery = <T,>(fn: (q: Query) => Promise<T>, query: typeof sdkQuery = sdkQuery, options: Options = {}): Promise<T> => queued(() => withQuery(fn, query, options));
+export const queuedQuery = <T,>(fn: (q: Query) => Promise<T>, query: typeof sdkQuery = sdkQuery, options: Options = {}, prompt?: AsyncIterable<SDKUserMessage>): Promise<T> => queued(() => withQuery(fn, query, options, prompt));
 
 /** The model list as the account of `env` sees it (absent: the daemon's account). */
 export const listModels = (query: typeof sdkQuery = sdkQuery, env?: NodeJS.ProcessEnv): Promise<ModelInfo[]> => withQuery((q) => q.supportedModels(), query, env ? { env } : {});

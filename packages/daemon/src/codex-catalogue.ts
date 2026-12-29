@@ -1,5 +1,7 @@
 // The Codex catalogue (docs/spec.md "Codex engine"): creates, lists, restores, renames, archives and deletes the threads of the daemon's app-server, also those of the Codex CLI.
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { ASSISTANT_ORIGIN, CODEX_ID, CODEX_OFF, EFFORTS, gapReason, type Effort, type PermissionMode } from "@claude-ui/protocol";
 import { EngineError, isModel, type CatalogueContext, type EngineCatalogue, type EngineRequest, type Settings } from "./engine-catalogue.ts";
 import { createCodexAccounts } from "./codex-account.ts";
@@ -11,6 +13,7 @@ import { createCodexUsage } from "./codex-usage.ts";
 import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
 import { CodexError, type CodexServer } from "./codex-server.ts";
 import { toolParams } from "./codex-tools.ts";
+import { codexMemoryOnDisk, once } from "./memory-files.ts";
 import { Session, type SessionOpts, type SessionSettings } from "./session.ts";
 
 export const isCodexId = (id: string) => CODEX_ID.test(id);
@@ -333,10 +336,11 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
   /** A session on a new thread, known here and saved; undefined when the folder is being removed. */
   async function make(cwd: string, settings: () => Parameters<EngineCatalogue["create"]>[1]): Promise<Session | undefined> {
     const tools = await toolParams(server, cwd, ctx.sessionOpts(settings())).catch((err) => Promise.reject(failure(err)));
-    const result = await call<{ thread?: { id?: unknown }; modelProvider?: unknown }>("thread/start", { cwd, ...START_POLICY, config: THREAD_CONFIG, ...tools });
+    const result = await call<{ thread?: { id?: unknown }; modelProvider?: unknown; instructionSources?: string[] }>("thread/start", { cwd, ...START_POLICY, config: THREAD_CONFIG, ...tools });
     const id = result?.thread?.id;
     if (typeof id !== "string" || !isCodexId(id)) throw new EngineError("codex_failed", "Codex started a thread without an id claude-ui knows");
     accounts.learn(id, result.modelProvider);
+    if (result.instructionSources) server.instructions.set(id, result.instructionSources);
     if (ctx.isRemoving(cwd) || !existsSync(cwd)) {
       await forget(id);
       return undefined;
@@ -454,6 +458,13 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     onServerUp: (cb) => server.onUp(cb),
     quickCompact: async () => ({ unavailable: gapReason(CODEX_SUPPORT.quickCompact)! }),
     commands: async () => CODEX_COMMANDS,
+    memoryFiles: async (cwd, s) => {
+      const home = server.env().CODEX_HOME || join(server.env().HOME || homedir(), ".codex");
+      // A loaded thread: what Codex read for it. Else the files it would read.
+      const told = s && server.instructions.get(s.id);
+      if (!told) return codexMemoryOnDisk(home, cwd);
+      return once(told.map((path) => ({ path, scope: dirname(path) === home ? ("user" as const) : ("project" as const) })));
+    },
     agents: async () => ({ agents: [] }),
     oneShot: async (r) => {
       oneShots++;

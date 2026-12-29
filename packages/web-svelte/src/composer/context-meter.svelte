@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import type { ContextUsage } from "@claude-ui/protocol";
   import type { Totals } from "@web/status-totals.ts";
   import { compact, costText, full } from "@web/context-meter-logic.ts";
@@ -11,9 +12,20 @@
   interface Props {
     usage: ContextUsage;
     stats?: Totals;
+    /** `/context`: each new number opens the popover. */
+    openSeq?: number;
+    /** Where the focus goes when a popup a slash command opened closes (default: its trigger). */
+    returnFocus?: () => HTMLElement | null;
   }
 
-  let { usage, stats }: Props = $props();
+  let { usage, stats, openSeq, returnFocus }: Props = $props();
+  let open = $state(false);
+  let byCommand = $state(false);
+  // Only a request that arrives after this mounted opens it.
+  let seen = untrack(() => openSeq);
+  $effect(() => {
+    if (openSeq !== undefined && openSeq !== seen) untrack(() => ((seen = openSeq), (byCommand = true), (open = true)));
+  });
   const tip = $props.id();
   const rows = $derived<[string, string][]>([
     [t("app.context.rowTokens"), `${full.format(usage.totalTokens)} / ${full.format(usage.maxTokens)}`],
@@ -22,7 +34,7 @@
   ]);
 </script>
 
-<Popover>
+<Popover bind:open>
   <!-- OpenCode context tooltip (rows name / value) on hover and keyboard focus, so used / max shows where the toolbar has room only for the percent. -->
   <span class="group relative flex shrink-0">
     <span
@@ -41,6 +53,7 @@
       aria-label={t("app.context.meterLabel", { used: full.format(usage.totalTokens), max: full.format(usage.maxTokens), percent: usage.percentage })}
       aria-describedby={tip}
       data-testid="context-meter"
+      onpointerdown={() => (byCommand = false)}
       data-part="context-meter"
       class="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground text-xs tabular-nums hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none data-popup-open:bg-accent data-popup-open:text-foreground pointer-coarse:h-11"
     >
@@ -50,5 +63,5 @@
       {`${usage.percentage}%`}
     </PopoverTrigger>
   </span>
-  <ContextPopup {usage} side="top" {stats} />
+  <ContextPopup {usage} side="top" {stats} finalFocus={byCommand ? () => returnFocus?.() : undefined} />
 </Popover>

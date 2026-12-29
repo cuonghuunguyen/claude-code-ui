@@ -252,6 +252,18 @@ const SCENARIOS: Record<string, (r: Run) => Promise<unknown>> = {
     await r.request("thread/compact/start", { threadId: thread.id });
     await r.until("the end of the compaction", (m) => m.method === "turn/completed" && m.params.turn.id !== t.id, t.from);
   },
+  // `/review`: the items and the end carry the id of the answer; `turn/started` names another one, with that id as its root.
+  review: async (r) => {
+    const thread = await r.start();
+    const { turn } = await r.request("review/start", { threadId: thread.id, target: { type: "custom", instructions: "mock: say No findings." } });
+    await r.until("the end of the review", (m) => m.method === "turn/completed" && m.params.turn.id === turn.id, 0);
+  },
+  // `/goal`: Codex starts the turns itself, the next one right after the end of the one before, until the model says that the goal is met.
+  goal: async (r) => {
+    const thread = await r.start();
+    await r.request("thread/goal/set", { threadId: thread.id, origin: "user", objective: 'mock: tool goals/update_goal {"status":"complete"}\nmock: say The goal is met.', status: "active" });
+    await r.until("the end of the goal turn", (m) => m.method === "turn/completed", 0);
+  },
   // Codex's own reviewer answers the approvals: one allowed, one denied.
   "auto-review": async (r) => r.turn((await r.start({ approvalsReviewer: "auto_review" })).id, "mock: shell! touch allowed.txt\nmock: shell! touch mock-deny.txt\nmock: say The reviewer decided."),
   // The turn parameters of the daemon's modes (codex-modes.ts).

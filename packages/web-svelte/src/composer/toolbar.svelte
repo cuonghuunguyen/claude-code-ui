@@ -9,7 +9,7 @@
   import { effortOptions } from "@web/toolbar-options.ts";
   import { t } from "@/lib/runes/i18n.svelte";
   import { phone as phoneRune } from "@/lib/runes/narrow.svelte";
-  import type { ChooserItem, ModelFooterProps, SendState } from "./toolbar.types.ts";
+  import type { ChooserItem, ModelFooterProps, PickerRequest, SendState } from "./toolbar.types.ts";
   import AgentPicker from "./toolbar-agent-picker.svelte";
   import ContextMeter from "./context-meter.svelte";
   import EffortPicker from "./toolbar-effort-picker.svelte";
@@ -34,7 +34,7 @@
     onEffort: (effort: Effort) => void;
     mode: PermissionMode;
     modes: PermissionMode[];
-    onMode: (mode: PermissionMode) => void;
+    onMode: (mode: PermissionMode) => unknown;
     /** OpenCode agents (Engine flag `agents`): the agent the session runs as, the primary agents to choose from, the choice. The chooser shows when the list is not empty. */
     agent?: string;
     agentList?: AgentInfo[];
@@ -63,11 +63,13 @@
     onStop: () => void;
     /** The focused send button became disabled (stopped or sent from the keyboard, disconnected): focus goes back to the prompt box. */
     onFocusLost: () => void;
-    /** A slash command asks a chooser to open (GH-1310); each new `seq` opens it. */
-    openPicker?: { which: "models" | "variants" | "agents"; seq: number };
+    /** A slash command asks a chooser or the context meter to open (GH-1310). */
+    openPicker?: PickerRequest;
+    /** Where the focus goes when what a slash command opened closes. */
+    returnFocus?: () => HTMLElement | null;
   }
 
-  let { settingsDisabled, models: modelList, modelFooter, caps, model, onModel, effort: effortProp, onEffort, mode, modes, onMode, agent, agentList, onAgent, agentsFailed, onRetryAgents, onAttach, agents, usage, stats, state: sendState, hasInput, onSend, onQueue, sendMode, shell, onStop, onFocusLost, openPicker }: Props = $props();
+  let { settingsDisabled, models: modelList, modelFooter, caps, model, onModel, effort: effortProp, onEffort, mode, modes, onMode, agent, agentList, onAgent, agentsFailed, onRetryAgents, onAttach, agents, usage, stats, state: sendState, hasInput, onSend, onQueue, sendMode, shell, onStop, onFocusLost, openPicker, returnFocus }: Props = $props();
 
   let file: HTMLInputElement | null = $state(null);
   const phone = phoneRune();
@@ -138,19 +140,20 @@
         {agentsFailed}
         {onRetryAgents}
         modelFooter={modelFooter ? footer : undefined}
-        openSeq={openPicker?.seq}
+        openSeq={openPicker && openPicker.which !== "context" ? openPicker.seq : undefined}
+        {returnFocus}
         disabled={settingsDisabled}
       />
     {:else}
-      {#if showAgents}<AgentPicker disabled={settingsDisabled} agent={agent ?? DEFAULT_AGENT} agents={agentList ?? []} onAgent={onAgent!} onRetry={agentsFailed ? onRetryAgents : undefined} openSeq={openPicker?.which === "agents" ? openPicker.seq : undefined} />{/if}
-      <ModePicker disabled={settingsDisabled} {mode} {modes} {onMode} cycles={!showAgents} />
-      <ModelChooser disabled={settingsDisabled} label={t("app.toolbar.model")} testId="session-model" value={model} onChange={onModel} items={modelItems} class="max-w-55" footer={modelFooter ? footer : undefined} openSeq={openPicker?.which === "models" ? openPicker.seq : undefined} />
-      {#if efforts.length > 0}<EffortPicker disabled={settingsDisabled} {efforts} {effort} {onEffort} openSeq={openPicker?.which === "variants" ? openPicker.seq : undefined} />{/if}
+      {#if showAgents}<AgentPicker disabled={settingsDisabled} agent={agent ?? DEFAULT_AGENT} agents={agentList ?? []} onAgent={onAgent!} onRetry={agentsFailed ? onRetryAgents : undefined} openSeq={openPicker?.which === "agents" ? openPicker.seq : undefined} {returnFocus} />{/if}
+      <ModePicker disabled={settingsDisabled} {mode} {modes} {onMode} cycles={!showAgents} openSeq={openPicker?.which === "permissions" ? openPicker.seq : undefined} {returnFocus} />
+      <ModelChooser disabled={settingsDisabled} label={t("app.toolbar.model")} testId="session-model" value={model} onChange={onModel} items={modelItems} class="max-w-55" footer={modelFooter ? footer : undefined} openSeq={openPicker?.which === "models" ? openPicker.seq : undefined} {returnFocus} />
+      {#if efforts.length > 0}<EffortPicker disabled={settingsDisabled} {efforts} {effort} {onEffort} openSeq={openPicker?.which === "variants" ? openPicker.seq : undefined} {returnFocus} />{/if}
     {/if}
     {@render agents?.()}
   </div>
   <div class="flex items-end gap-1 pointer-coarse:gap-2">
-    {#if usage}<ContextMeter {usage} {stats} />{/if}
+    {#if usage}<ContextMeter {usage} {stats} openSeq={openPicker?.which === "context" ? openPicker.seq : undefined} {returnFocus} />{/if}
     <SendButton steering={caps?.steering !== false} state={sendState} {hasInput} {onSend} {onQueue} {sendMode} {shell} {onStop} {onFocusLost} />
   </div>
 </div>

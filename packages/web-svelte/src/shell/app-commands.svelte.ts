@@ -1,9 +1,10 @@
 // Commands slice: the command list, palette, shortcuts, prefix key, quick open, find in files, config dialogs, plan meter (App.tsx App(): 368-395, 528, 640, 720-727, 1591-1599, 2037-2042, 2955-2990, 3379-3392, 3428-3430, 3482-3520, 3585-3776, 3805-3860).
 import { touchPrimaryNow } from "@/chrome/tabs-bar.ts";
-import { LOCAL_SIDE, capabilitiesOf, continuedOf, engineOf, quickCompactOf, type FsGrepResult, type FsReplaceResult, type McpListResult, type PermissionMode, type PlanUsage, type SessionForkResult, type SessionShareResult, type SlashCommand } from "@claude-ui/protocol";
+import { LOCAL_SIDE, capabilitiesOf, continuedOf, engineOf, quickCompactOf, type FsGrepResult, type Engine, type FsReplaceResult, type McpListResult, type PermissionMode, type PlanUsage, type SessionForkResult, type SessionShareResult, type SlashCommand } from "@claude-ui/protocol";
 import { appCommands, shortcutFor } from "@web/app-commands.ts";
 import { askCommitBox } from "@web/commit-ask.ts";
-import { choose, dialogArg, dialogOf, sessionCwd, withDialogCommands, type DialogName } from "@web/commands.ts";
+import { choose, dialogArg, dialogOf, sessionCwd, withDialogCommands, type CommandRow, type DialogName } from "@web/commands.ts";
+import { slashRows } from "@/composer/slash-rows.ts";
 import { foldedTag } from "@web/discussions.ts";
 import { fileMention } from "@web/files.ts";
 import { selectionQuery } from "@web/find-in-files.ts";
@@ -32,8 +33,8 @@ import { promptDraft, shownState, timeline } from "@web/store.ts";
 import { saveDraft, saveDraftImages } from "@web/drafts.ts";
 import { FOCUS_TAB, isAppPage, NEW_TAB, SCHEDULED_TAB, closeTargets, projectName } from "@web/tabs.ts";
 import { modesOf } from "@web/toolbar-logic.ts";
-import { toggleThinking } from "@web/thinking.ts";
-import { toggleTimestamps } from "@web/timestamps.ts";
+import { loadThinking, toggleThinking } from "@web/thinking.ts";
+import { loadTimestamps, toggleTimestamps } from "@web/timestamps.ts";
 import { downloadText } from "@web/download.ts";
 import { exportFileName, transcriptMarkdown } from "@web/transcript-export.ts";
 import { canSplit } from "@web/workspace-layout.ts";
@@ -66,6 +67,9 @@ export function createCmds(app: App): CmdsSlice {
   let statusDialog = $state.raw<CmdsSlice["statusDialog"]>();
   let plugins = $state.raw<CmdsSlice["plugins"]>();
   let settingsOpen = $state.raw(false);
+  let settingsEngine = $state.raw<Engine>();
+  let memoryDialog = $state.raw<CmdsSlice["memoryDialog"]>();
+  let usageSeq = $state.raw(0);
   let addonsOpen = $state.raw(false);
   let resumeSearch = $state.raw<{ text: string; seq: number }>();
   /** Last plan status per account key: a turn to `rejected` is offered once. */
@@ -141,7 +145,8 @@ export function createCmds(app: App): CmdsSlice {
   }
 
   /** Settings opened at one group (the Create worktree modal's "Open Settings > Jira"). */
-  function openSettingsGroup(id: string) {
+  function openSettingsGroup(id: string, engine?: Engine) {
+    settingsEngine = engine;
     saveSettingsGroup(id);
     settingsOpen = true;
   }
@@ -236,12 +241,12 @@ export function createCmds(app: App): CmdsSlice {
       setToast(t("app.share.failed", { message: (e as Error).message }));
     }
   }
-  /** `/fork`: a new session of the history before the prompt, opened with that prompt in its box. */
-  async function forkSession(sessionId: string, promptId: string) {
+  /** `/fork`: a new session of the history before the prompt, opened with that prompt in its box; without a prompt, of the whole conversation. */
+  async function forkSession(sessionId: string, promptId?: string) {
     const view = app.conn.views[sessionId];
-    const draft = view && promptDraft(view, promptId);
+    const draft = promptId && view ? promptDraft(view, promptId) : undefined;
     try {
-      const r = await client().request<SessionForkResult>({ type: "session.fork", sessionId, messageId: promptId });
+      const r = await client().request<SessionForkResult>({ type: "session.fork", sessionId, ...(promptId && { messageId: promptId }) });
       if (draft) (saveDraft(r.session.id, draft.text), saveDraftImages(r.session.id, draft.images));
       app.conn.infos = { ...app.conn.infos, [r.session.id]: r.session };
       await app.conn.refreshList();
@@ -257,7 +262,17 @@ export function createCmds(app: App): CmdsSlice {
   }
   /** `/diff`: the Changes panel when panels exist, else the Changes viewer (the palette's Changes rows). */
   const showChanges = () => (app.panels.panelHost ? (app.panels.inSight("changes") ? undefined : app.panels.reveal("changes")) : app.panels.openViewer({ kind: "changes" }));
-  /** The web app's own commands (OpenCode sessions, GH-1310); `/model`, `/effort` and `/agents` open the toolbar chooser in the prompt box and never get here. */
+  const sessionRow = (sid: string | undefined) => (sid ? (app.conn.list.find((x) => x.id === sid) ?? app.conn.infos[sid]) : undefined);
+  const engineFor = (sid: string | undefined) => {
+    const s = sessionRow(sid);
+    return s ? engineOf(s) : app.send.shownEngine;
+  };
+  /** `/usage`: the plan meter's popover; without a meter, why there is none. */
+  function showUsage() {
+    if (meterUsage && !app.popup && status() !== "unauthorized" && app.send.shownCaps.planMeter) usageSeq += 1;
+    else setToast(t("app.slash.noUsage"));
+  }
+  /** The web app's own commands; `/model`, `/effort`, `/permissions`, `/plan`, `/agents` and `/context` act in the prompt box and do not get here. */
   function openSessionCommand(d: DialogName, arg: string | undefined, sessionId: string | undefined) {
     const sid = sessionId ?? projectSession();
     switch (d) {
@@ -277,8 +292,21 @@ export function createCmds(app: App): CmdsSlice {
         return void (sid && shareSession(sid, d === "share"));
       case "timestamps":
         return setToast(t(toggleTimestamps() ? "app.slash.timestampsShown" : "app.slash.timestampsHidden"));
-      case "fork":
-        return openPalettePage("session.fork");
+      case "fork": {
+        const s = sessionRow(sid);
+        return s && !capabilitiesOf(s).forkAt ? void forkSession(s.id) : openPalettePage("session.fork");
+      }
+      case "rewind":
+        return openPalettePage("rewind");
+      case "usage":
+        return showUsage();
+      case "config":
+        return openSettingsGroup("engines", engineFor(sid));
+      case "memory": {
+        const cwd = (sid ? sessionCwd(sid, app.conn.list, app.conn.infos) : undefined) ?? project();
+        if (cwd) memoryDialog = { open: true, cwd, sessionId: sid, engine: engineFor(sid) };
+        return;
+      }
       case "theme":
         return openSettingsGroup("appearance");
       case "rename":
@@ -301,12 +329,34 @@ export function createCmds(app: App): CmdsSlice {
     d === "mcp" ? openMcp() : d === "plugins" ? openPlugins() : d === "addons" ? openAddons() : d === "resume" ? openResume(arg) : d === "shells" ? openShells() : d === "skills" ? openSkills() : openSessionCommand(d, arg, sessionId);
   // The dialog lists the commands of its session (none on the new-session tab), plus the ones the web app handles itself.
   const dialogSession = $derived(skillsDialog?.sessionId ? app.conn.views[skillsDialog.sessionId] : undefined);
-  const skillsCommands = $derived<SlashCommand[]>(dialogSession?.commands.length ? withDialogCommands(dialogSession.commands, [], app.asides.compactGateFor(skillsDialog!.sessionId!) !== "unsupported") : []);
+  /** The rows the web app runs itself in the skills dialog's session, as in its prompt box. */
+  const dialogRows = $derived.by((): CommandRow[] => {
+    const sid = skillsDialog?.sessionId;
+    const s = sessionRow(sid);
+    const view = dialogSession;
+    if (!s || !view) return [];
+    const caps = capabilitiesOf(s);
+    const model = view.model ?? s.model;
+    const models = app.conn.modelsOf(engineOf(s), s.cwd);
+    return slashRows({
+      caps,
+      models,
+      model,
+      modes: modesOf(s.permissionModes, model, models, caps),
+      prompts: timeline(view).filter((i) => i.kind === "part" && i.part.type === "user_text").length,
+      thinking: loadThinking() === "show",
+      timestamps: loadTimestamps(),
+      view,
+    });
+  });
+  const skillsCommands = $derived<SlashCommand[]>(dialogSession?.commands.length ? withDialogCommands(dialogSession.commands, dialogRows, app.asides.compactGateFor(skillsDialog!.sessionId!) !== "unsupported") : []);
   /** A command row was clicked: `/name ` goes into the prompt box, a command without arguments is sent (a dialog command opens its dialog). */
   function runCommand(r: ReturnType<typeof choose>) {
     if ("text" in r) return void (app.send.insert = r.text.trimEnd());
-    const dialog = dialogOf(r.send, dialogSession?.commands);
-    if (dialog) return openDialog(dialog, dialogArg(r.send));
+    const dialog = dialogOf(r.send, dialogSession?.commands, dialogRows);
+    // These act in the prompt box: the command goes there, Enter runs it.
+    if (dialog === "model" || dialog === "effort" || dialog === "permissions" || dialog === "plan" || dialog === "agents" || dialog === "context") return void (app.send.insert = r.send);
+    if (dialog) return openDialog(dialog, dialogArg(r.send), skillsDialog?.sessionId);
     if (!skillsDialog?.sessionId) return;
     client()
       .request({ type: "session.prompt", sessionId: skillsDialog.sessionId, text: r.send, images: [] })
@@ -535,7 +585,7 @@ export function createCmds(app: App): CmdsSlice {
       toggleKeepAwake: alerts.awake.supported ? () => alerts.toggleScreen() : undefined,
       toggleComputerAwake: conn.computerAwake?.supported ? () => void alerts.setComputer(!conn.computerAwake!.on) : undefined,
       toggleChrome: conn.chromeOn === undefined ? undefined : () => void client().request({ type: "settings.set", patch: { chrome: { enabled: !conn.chromeOn } } }).catch((e: Error) => setError(e.message)),
-      openSettings: () => (settingsOpen = true),
+      openSettings: () => ((settingsEngine = undefined), (settingsOpen = true)),
       checkUpdate: () => void conn.checkUpdate().then((r) => !r.latest && setToast(t("app.update.upToDate", { version: r.current })), (e) => setToast(checkError(e))),
       startGuide: () => app.guide.startGuide("palette"),
       resetKeyTips: () => (resetAllKeyTips(), setToast(t("app.main.tipsReset"))),
@@ -709,6 +759,21 @@ export function createCmds(app: App): CmdsSlice {
     },
     set settingsOpen(v) {
       settingsOpen = v;
+    },
+    get settingsEngine() {
+      return settingsEngine;
+    },
+    set settingsEngine(v) {
+      settingsEngine = v;
+    },
+    get memoryDialog() {
+      return memoryDialog;
+    },
+    set memoryDialog(v) {
+      memoryDialog = v;
+    },
+    get usageSeq() {
+      return usageSeq;
     },
     get addonsOpen() {
       return addonsOpen;

@@ -1,7 +1,10 @@
 // The fake `codex` binary of the daemon tests: `--version` and `app-server`, which answers with the results recorded in rec-plain.jsonl.
 // Env: FAKE_CODEX_VERSION, FAKE_CODEX_LOG (appends {pid, argv}, each message and {pid, done} for a finished `thread/delete`), FAKE_CODEX_EXIT_ON=<method> (a stderr line, exit 1),
 // FAKE_CODEX_HANG_ON=<method> (no answer), FAKE_CODEX_HOLD_PIPES (a child of the app-server keeps its pipes open for 2 s after it).
-// FAKE_CODEX_SCRIPT=<rec,rec>: each `turn/start`, `thread/shellCommand` or `thread/compact/start` plays the next recording (a name of this folder, or a path) from that request on, up to
+// `thread/goal/*` keep one goal per thread and tell it as the real one; a `thread/goal/set` that leaves the goal active plays the next recording when that one starts with a
+// `thread/goal/set` (the turns Codex starts itself). FAKE_CODEX_GOAL=<objective>: every thread has that active goal, and `thread/resume` tells it and starts a turn for it.
+// A review is stopped by the id of its `turn/started` only, as the real one.
+// FAKE_CODEX_SCRIPT=<rec,rec>: each `turn/start`, `thread/shellCommand`, `thread/compact/start` or `review/start` plays the next recording (a name of this folder, or a path) from that request on, up to
 // the next one. It holds at a recorded server request until the client answers it (another decision ends the process with a stderr line), and at a recorded client
 // request until the same method comes. A `turn/interrupt` the recording does not have ends the turn as interrupted.
 // FAKE_CODEX_RESUME_ERROR: `thread/resume` fails with this message. FAKE_CODEX_RESUME_MS: how long it takes. A `/work/proj` of a recording is the cwd of the thread.
@@ -26,7 +29,7 @@
 // FAKE_CODEX_STDERR: printed before the exit of FAKE_CODEX_EXIT_ON. FAKE_CODEX_VERSION_ERROR: `--version` prints it on stderr and fails.
 // MCP servers and skills: see fake-codex-config.mjs; plugins: fake-codex-plugins.mjs.
 // A server request of a script with `open: true` next to `msg` is not waited for: the lines after it come at once.
-import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
@@ -62,7 +65,7 @@ if (env.FAKE_CODEX_HOLD_PIPES) spawn(process.execPath, ["-e", "setTimeout(() => 
 const send = (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`);
 const load = (name) => readFileSync(name.includes("/") ? name : new URL(`./rec-${name}.jsonl`, import.meta.url), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.msg);
 const scripts = env.FAKE_CODEX_SCRIPT ? env.FAKE_CODEX_SCRIPT.split(",") : [];
-const isTurn = (m) => m.method === "turn/start" || m.method === "thread/shellCommand" || m.method === "thread/compact/start";
+const isTurn = (m) => m.method === "turn/start" || m.method === "thread/shellCommand" || m.method === "thread/compact/start" || m.method === "review/start" || m.method === "thread/goal/set";
 /** The recording being played: its remaining lines, what it waits for and the ids to put in. */
 let play;
 /** The last one of each thread: turns of two threads run at the same time. `base` keeps the ids of their requests apart. */
@@ -91,15 +94,17 @@ function start(method, id, params) {
   if (request.params.clientUserMessageId) ids.push([request.params.clientUserMessageId, params.clientUserMessageId]);
   // A `thread/shellCommand` recording names no turn in its result.
   const started = lines.find((l) => l.msg.method === "turn/started")?.msg.params.turn.id;
-  if (!answered?.turn && started) ids.push([started, turnId]);
+  if (!answered?.turn && started && method !== "thread/goal/set") ids.push([started, turnId]);
   turns++;
+  // Codex's own turns: the recording names them.
+  const own = method === "thread/goal/set";
   let t = db.find((x) => x.id === params.threadId);
   if (!t && cwds.has(params.threadId) && !ephemeral.has(params.threadId)) db.push((t = { id: params.threadId, cwd: cwds.get(params.threadId), preview: params.input?.[0]?.text ?? "", updatedAt: 1, turns: [], ...(env.FAKE_CODEX_PROVIDER && { modelProvider: env.FAKE_CODEX_PROVIDER }) }));
   // A turn without an end reads as interrupted.
-  t?.turns.push({ id: turnId, status: "interrupted", error: null, completedAt: null, items: params.input ? [{ type: "userMessage", id: v7(), clientId: params.clientUserMessageId, content: params.input }] : [] });
+  if (!own) t?.turns.push({ id: turnId, status: "interrupted", error: null, completedAt: null, items: params.input ? [{ type: "userMessage", id: v7(), clientId: params.clientUserMessageId, content: params.input }] : [] });
   writeDb();
   const base = [...plays.values()].some((p) => p.threadId !== params.threadId && !p.ended) ? turns * 1000 : 0;
-  play = { lines, ids, request: request.id, id, turnId, threadId: params.threadId, waits: undefined, base, cwd: cwds.get(params.threadId) ?? cwd };
+  play = { lines, ids, quiet: params.quiet, request: request.id, id, turnId, review: method === "review/start", threadId: params.threadId, waits: undefined, base, cwd: cwds.get(params.threadId) ?? cwd };
   plays.set(params.threadId, play);
   step();
 }
@@ -223,11 +228,16 @@ function step() {
       if (msg.method === "warning" && msg.params.message.startsWith("Under-development features")) continue;
       const out = put(msg);
       store(out);
+      if (out.method === "turn/started" && out.params.threadId === play.threadId) {
+        (play.started ??= []).push(out.params.turn.id);
+        if (play.review) play.inner = out.params.turn.id;
+      }
       // A client that let go of the thread hears nothing of it.
       if (!released.has(play.threadId)) send(out);
       if (msg.method === "turn/completed" && out.params.turn.id === play.turnId) play.ended = true;
       if (msg.id !== undefined && !open) play.waits = { answer: out.id };
     } else if (msg.id === play.request) {
+      if (play.quiet) continue;
       send({ ...put(msg), id: play.id });
       if (env.FAKE_CODEX_FORK_START_MS && (inlines.has(play.threadId) || db.find((t) => t.id === play.threadId)?.attachedToThreadId)) {
         const later = play;
@@ -293,7 +303,12 @@ function playedBy({ id, method, params, result }) {
     return true;
   }
   if (method === "turn/interrupt" && params.threadId === play.threadId) {
-    const { threadId, turnId } = play;
+    const { threadId } = play;
+    let { turnId } = play;
+    // A review runs in a turn of its own id; only that one is taken. Its items and its end have the id of the answer.
+    if (play.review && play.inner && params.turnId !== play.inner) return send({ id, error: { code: -32600, message: `expected active turn id ${params.turnId} but found ${play.inner}` } }), true;
+    // A turn of a goal has its own id.
+    if (!play.review && params.turnId !== turnId && play.started?.includes(params.turnId)) turnId = params.turnId;
     if (play.held) return send({ id, error: { code: -32600, message: "no active turn to interrupt" } }), true;
     plays.delete(threadId);
     send({ id, result: {} });
@@ -348,6 +363,28 @@ function accountRequest({ id, method, params }) {
   if (!plan.early) login = { loginId, timer: plan.hold ? undefined : setTimeout(complete, plan.ms ?? 50) };
   return true;
 }
+const goals = new Map();
+/** The turn a resume started for the goal. */
+let resumed;
+const goalOf = (threadId) => {
+  if (!goals.has(threadId) && env.FAKE_CODEX_GOAL) goals.set(threadId, { threadId, objective: env.FAKE_CODEX_GOAL, status: "active" });
+  return goals.get(threadId) ?? null;
+};
+function goalRequest(id, method, { threadId, objective, status }) {
+  const goal = goalOf(threadId);
+  if (method === "thread/goal/get") return send({ id, result: { goal } });
+  if (method === "thread/goal/clear") {
+    goals.set(threadId, null);
+    send({ id, result: { cleared: !!goal } });
+    return void (goal && send({ method: "thread/goal/cleared", params: { threadId } }));
+  }
+  if (!goal && !objective) return send({ id, error: { code: -32600, message: "no goal" } });
+  const next = { ...goal, threadId, objective: objective ?? goal.objective, status: status ?? goal?.status ?? "active" };
+  goals.set(threadId, next);
+  send({ id, result: { goal: next } });
+  send({ method: "thread/goal/updated", params: { threadId, turnId: null, goal: next } });
+  if (next.status === "active" && scripts.length && load(scripts[0]).some((l) => l.from === "client" && l.msg.method === "thread/goal/set")) start("thread/goal/set", id, { threadId, quiet: true });
+}
 const configRequest = createConfig({ env, send });
 let ready = false;
 let configs = 0;
@@ -363,6 +400,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   // The first `config/read` is the one of `thread/start`.
   if (method === "config/read" && env.FAKE_CODEX_CONFIG === "hang-turn" && ++configs > 1) return;
   if (method && method === env.FAKE_CODEX_FAIL_ON) return send({ id, error: { code: -32600, message: "failed" } });
+  if (ready && method === "turn/interrupt" && resumed && params.turnId === resumed.turnId) {
+    send({ id, result: {} });
+    send({ method: "turn/completed", params: { threadId: resumed.threadId, turn: { id: resumed.turnId, status: "interrupted", items: [], error: null, durationMs: 1 } } });
+    return void (resumed = undefined);
+  }
   if (ready && played(msg)) return;
   if (id === undefined || !method) return;
   if (method === "initialize") {
@@ -378,12 +420,21 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     cwds.set(threadId, cwd);
     if (params.ephemeral) ephemeral.add(threadId);
     if (params.baseInstructions) inlines.add(threadId);
-    const answer = { id, result: { ...result, cwd: params.cwd, thread: { ...result.thread, id: threadId, sessionId: threadId, cwd: params.cwd } } };
+    const rules = `${params.cwd}/AGENTS.md`;
+    const answer = { id, result: { ...result, instructionSources: existsSync(rules) ? [rules] : [], cwd: params.cwd, thread: { ...result.thread, id: threadId, sessionId: threadId, cwd: params.cwd } } };
     if (threads++ && env.FAKE_CODEX_START_MS) return void setTimeout(send, Number(env.FAKE_CODEX_START_MS), answer);
     return send(answer);
   }
+  if (method.startsWith("thread/goal/")) return goalRequest(id, method, params);
   readDb();
   const s = stored(method, params);
+  if (method === "thread/resume" && env.FAKE_CODEX_GOAL && !s?.error) {
+    send({ id, result: s?.result ?? resultOf("thread/start") });
+    send({ method: "thread/goal/updated", params: { threadId: params.threadId, turnId: null, goal: goalOf(params.threadId) } });
+    // As the real one: it goes on with the goal at once.
+    resumed = { threadId: params.threadId, turnId: v7() };
+    return send({ method: "turn/started", params: { threadId: params.threadId, turn: { id: resumed.turnId, rootTurnId: resumed.turnId } } });
+  }
   if (s) {
     if (s.error) return send({ id, error: { code: -32600, message: s.error } });
     if (s.notes) writeDb();

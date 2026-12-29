@@ -1,8 +1,11 @@
 <script lang="ts">
-  // `/status` (GH-1310): OpenCode's server, the session's MCP servers and the providers, one section each; a failed section shows its own error.
-  import { OPENCODE2_MIN, OPENCODE_MIN, type McpListResult, type OpenCodeProvidersResult, type OpenCodeStatus } from "@claude-ui/protocol";
+  // `/status`: the session and its MCP servers; OpenCode also its server and providers. A failed section shows its own error.
+  import { OPENCODE2_MIN, OPENCODE_MIN, type Engine, type EngineCapabilities, type PermissionMode, type McpListResult, type OpenCodeProvidersResult, type OpenCodeStatus } from "@claude-ui/protocol";
   import type { Request } from "@web/client.ts";
   import { paletteOrder, statusIcon, statusLabel } from "@web/mcp.ts";
+  import { engineName } from "@web/engine-name.ts";
+  import { MODE_KEYS } from "@web/toolbar-options.ts";
+  import { untrack } from "svelte";
   import ConfigDialog from "@/components/app/config-dialog.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
 
@@ -10,10 +13,21 @@
     open: boolean;
     cwd: string;
     sessionId: string;
+    caps: EngineCapabilities;
+    engine: Engine;
+    model: string;
+    mode: PermissionMode;
     request: <T>(m: Request) => Promise<T>;
     onClose: () => void;
   }
-  let { open, cwd, sessionId, request, onClose }: Props = $props();
+  let { open, cwd, sessionId, caps, engine, model, mode, request, onClose }: Props = $props();
+  const about = $derived<[string, string][]>([
+    [t("app.status.engine"), engineName(engine)],
+    [t("app.status.model"), model],
+    [t("app.status.mode"), t(MODE_KEYS[mode].label)],
+    [t("app.status.folder"), cwd],
+    [t("app.status.sessionId"), sessionId],
+  ]);
 
   type Load<T> = { state: "loading" } | { state: "ok"; value: T } | { state: "error"; message: string };
   let server = $state.raw<Load<OpenCodeStatus>>({ state: "loading" });
@@ -28,11 +42,20 @@
       (e: Error) => set({ state: "error", message: e.message }),
     );
   };
+  // The parent passes all properties as one object: the requests follow only these values.
+  const isOpen = $derived(open);
+  const openCode = $derived(!!caps.providers);
+  const at = $derived(JSON.stringify([cwd, sessionId, engine]));
   $effect(() => {
-    if (!open) return;
-    load(() => request<OpenCodeStatus>({ type: "opencode.status" }), (l) => (server = l));
-    load(() => request<McpListResult>({ type: "mcp.list", cwd, sessionId }), (l) => (mcp = l));
-    load(() => request<OpenCodeProvidersResult>({ type: "opencode.providers" }), (l) => (providers = l));
+    void at;
+    if (!isOpen) return;
+    const withOpenCode = openCode;
+    untrack(() => {
+      load(() => request<McpListResult>({ type: "mcp.list", cwd, sessionId, engine }), (l) => (mcp = l));
+      if (!withOpenCode) return;
+      load(() => request<OpenCodeStatus>({ type: "opencode.status" }), (l) => (server = l));
+      load(() => request<OpenCodeProvidersResult>({ type: "opencode.providers" }), (l) => (providers = l));
+    });
   });
 
   const serverText = (s: OpenCodeStatus) =>
@@ -95,7 +118,18 @@
   {#if r.providers.length > on.length}<p class="text-muted-foreground text-sm">{t("app.status.notConnected", { count: r.providers.length - on.length })}</p>{/if}
 {/snippet}
 <ConfigDialog title={t("app.status.title")} {open} {onClose} testId="status-dialog">
-  {@render section("opencode", t("app.status.opencode"), server, serverBody)}
+  <section aria-label={t("app.status.session")} class="flex flex-col gap-1" data-testid="status-session">
+    <h3 class={heading}>{t("app.status.session")}</h3>
+    <dl class="flex flex-col gap-1 text-sm">
+      {#each about as [name, value] (name)}
+        <div class="flex gap-3">
+          <dt class="w-32 shrink-0 text-muted-foreground">{name}</dt>
+          <dd class="min-w-0 flex-1 [overflow-wrap:anywhere]">{value}</dd>
+        </div>
+      {/each}
+    </dl>
+  </section>
+  {#if caps.providers}{@render section("opencode", t("app.status.opencode"), server, serverBody)}{/if}
   {@render section("mcp", t("app.status.mcp"), mcp, mcpBody)}
-  {@render section("providers", t("app.status.providers"), providers, providersBody)}
+  {#if caps.providers}{@render section("providers", t("app.status.providers"), providers, providersBody)}{/if}
 </ConfigDialog>

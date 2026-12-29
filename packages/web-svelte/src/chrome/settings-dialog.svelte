@@ -29,6 +29,7 @@
   import AboutSection from "./about-settings.svelte";
   import BrowserLogsSection from "./browser-logs-settings.svelte";
   import ClaudeAccountSection from "./claude-account-settings.svelte";
+  import ClaudeConfigSection from "./claude-config-section.svelte";
   import GuideSection from "./guide-settings.svelte";
   import InstructionSetting from "./instruction-setting.svelte";
   import JiraSection from "./jira-settings.svelte";
@@ -88,8 +89,10 @@
     onCheckUpdate?: () => Promise<UpdateCheckResult>;
     /** The project shown: its own commit message instruction gets a row in Settings › Files & Git. */
     project?: { cwd: string; name: string; /** Side id of the Project; absent = `local`. */ side?: string };
+    /** `/config`: on Engines, the section of this Engine is scrolled to and its heading focused. */
+    initialEngine?: Engine;
   };
-  let { open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onProvidersChanged, codexAccounts, sideEngines, onLogin, onRestartGuide, onProjectSettings, push, sides, docker: _docker, update, onCheckUpdate, project }: Props = $props();
+  let { open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onProvidersChanged, codexAccounts, sideEngines, onLogin, onRestartGuide, onProjectSettings, push, sides, docker: _docker, update, onCheckUpdate, project, initialEngine }: Props = $props();
 
   let settings = $state.raw<Settings>();
   let error = $state<string>();
@@ -159,7 +162,7 @@
     drilled = takeLandOnGroup();
   });
   const tabRefs = new Map<string, HTMLButtonElement>();
-
+  let panel = $state<HTMLDivElement>();
   const rk = (sec: string, key: string, part: "label" | "hint") => t(`settings.row.${sec}.${key}.${part}` as Key);
   /** The select option's text: its catalog key, or the value itself for a setting value of VS Code's Git extension (true, subFolders, openEditors). */
   const optionLabel = (o?: { value: string; label?: Key }) => o && (o.label ? t(o.label) : o.value);
@@ -186,6 +189,22 @@
     { id: "help", title: t("settings.group.help"), category: "System" },
   ]);
   const selected = $derived(groups.find((g) => g.id === pick) ?? groups[0]!);
+  const engineShown = $derived(isOpen && !!settings && selected.id === "engines" ? initialEngine : undefined);
+  $effect(() => {
+    const engine = engineShown;
+    if (!engine) return;
+    // After the sections rendered and the dialog placed its own initial focus.
+    const timer = setTimeout(() => {
+      // Claude: the heading of its own settings (`/config`), not the account's.
+      const section = panel?.querySelector(`[data-engine="${engine}"]`);
+      const heading = section?.querySelector<HTMLElement>('[data-testid="settings-claudeConfig"] h3') ?? section?.querySelector<HTMLElement>("h3");
+      if (!heading) return;
+      heading.tabIndex = -1;
+      heading.scrollIntoView?.({ block: "start" });
+      heading.focus({ preventScroll: true });
+    }, 0);
+    return () => clearTimeout(timer);
+  });
   const choose = (id: string, focus = false) => {
     pick = id;
     storeGroup(id);
@@ -390,7 +409,7 @@
         </button>
       {/each}
     </div>
-    <div role="tabpanel" id="settings-panel" aria-labelledby="settings-tab-{selected.id}" class="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto pr-3 pl-0.5 {drilled ? '' : 'max-md:hidden'}" data-testid="settings-panel">
+    <div bind:this={panel} role="tabpanel" id="settings-panel" aria-labelledby="settings-tab-{selected.id}" class="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto pr-3 pl-0.5 {drilled ? '' : 'max-md:hidden'}" data-testid="settings-panel">
       <button bind:this={backEl} type="button" onclick={back} class="flex h-11 items-center gap-1 self-start rounded-md pr-3 text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:hidden" data-testid="settings-back">
         <ChevronLeftIcon class="size-4" />
         {t("settings.title")}
@@ -420,14 +439,17 @@
       {:else if selected.id === "engines"}
         {#if settings}
           {#if project && overrides.account !== undefined && side === LOCAL_SIDE}<OverriddenMarker id="settings-account-overridden" onOpen={openProject} />{/if}
-          <ClaudeAccountSection active={settings.claude?.account ?? ""} accounts={claudeAccounts} envToken={!!daemon?.claudeEnvToken} {request} onResult={(r) => ((settings = r.settings), (claudeAccounts = r.claudeAccounts ?? []), (error = undefined))} onError={(m) => (error = m)} onLogin={onLogin ?? (() => {})} />
-          {@render daemonSection(SECTIONS.chrome)}
+          <div data-engine="claude" class="contents">
+            <ClaudeAccountSection active={settings.claude?.account ?? ""} accounts={claudeAccounts} envToken={!!daemon?.claudeEnvToken} {request} onResult={(r) => ((settings = r.settings), (claudeAccounts = r.claudeAccounts ?? []), (error = undefined))} onError={(m) => (error = m)} onLogin={onLogin ?? (() => {})} />
+            <ClaudeConfigSection {request} cwd={project?.cwd} />
+            {@render daemonSection(SECTIONS.chrome)}
+          </div>
           <!-- An older daemon has no `opencode` settings: no section. -->
-          {#if settings.opencode}<OpenCodeSection opencode={settings.opencode} {saving} {save} {request} onProviders={() => onProvidersChanged?.("opencode")} />{/if}
+          {#if settings.opencode}<div data-engine="opencode" class="contents"><OpenCodeSection opencode={settings.opencode} {saving} {save} {request} onProviders={() => onProvidersChanged?.("opencode")} /></div>{/if}
           <!-- An older daemon has no Auto mode options: no block. -->
           {#if settings.opencode?.autoUnsure !== undefined}{@render daemonSection(SECTIONS.openCodeAutoMode)}{/if}
           <!-- An older daemon has no switch for Codex: no section. -->
-          {#if settings.codex?.enabled !== undefined}<CodexSection codex={settings.codex} forced={!!daemon?.codexForced} accounts={codexAccounts} {sides} {sideEngines} sidesKnown={!!daemon?.codexSides} {side} {saving} {save} {request} />{/if}
+          {#if settings.codex?.enabled !== undefined}<div data-engine="codex" class="contents"><CodexSection codex={settings.codex} forced={!!daemon?.codexForced} accounts={codexAccounts} {sides} {sideEngines} sidesKnown={!!daemon?.codexSides} {side} {saving} {save} {request} /></div>{/if}
         {:else}
           {@render loading()}
         {/if}

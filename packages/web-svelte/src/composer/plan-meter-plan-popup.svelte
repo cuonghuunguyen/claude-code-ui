@@ -13,11 +13,12 @@
   interface Props {
     usage: PlanUsage;
     side: "top" | "bottom";
+    finalFocus?: () => HTMLElement | null | undefined;
     switcher?: PlanAccounts;
     project?: PlanProject;
   }
 
-  let { usage, side, switcher, project }: Props = $props();
+  let { usage, side, switcher, project, finalFocus }: Props = $props();
   const choices = $derived(
     switcher
       ? [
@@ -42,6 +43,7 @@
 
 <PopoverContent
   {side}
+  {finalFocus}
   align="end"
   sideOffset={6}
   positionerClass="z-50"

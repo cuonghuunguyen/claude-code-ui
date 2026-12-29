@@ -32,6 +32,30 @@ describe("Codex parts", () => {
     for (const p of stored) expect(shown.get(p.id)).toMatchObject(p.type === "tool_call" ? { tool: p.tool, input: p.input, status: p.status } : p.type === "user_text" ? { text: p.text } : p);
   });
 
+  it("a review reads the same from the history: its own turn and prompt are not shown, the answer once", () => {
+    const live = new CodexMapper((text) => text);
+    const shown: Part[] = [];
+    const items: { type: string }[] = [];
+    for (const { from, msg } of recording("review")) {
+      if (from !== "server" || !msg.method) continue;
+      if (msg.method === "turn/completed") shown.push(...live.endTurn());
+      else shown.push(...live.event(msg.method, msg.params));
+      if (msg.method === "item/completed" && msg.params.item.type !== "userMessage") items.push(msg.params.item);
+    }
+    // Codex stores a turn for the id it runs the review in, listed first, with the prompt it made.
+    const stored = new CodexMapper((text) => text).history([
+      { id: "inner", rootTurnId: "review", status: "interrupted", completedAt: null, items: [{ type: "userMessage", id: "u", content: [{ type: "text", text: "Review the current code changes" }] }] },
+      { id: "review", rootTurnId: "review", status: "completed", items },
+    ]);
+    expect(stored).toEqual(shown);
+    expect(stored.map((p) => [p.type, "text" in p && p.text])).toEqual([["notice", "Review started"], ["assistant_text", "No findings."]]);
+  });
+
+  it("a review whose answer Codex did not repeat still shows what it found", () => {
+    const parts = new CodexMapper((text) => text).history([{ id: "t", status: "completed", items: [{ type: "enteredReviewMode", id: "a", review: "x" }, { type: "exitedReviewMode", id: "b", review: "Two problems." }] }]);
+    expect(parts.at(-1)).toMatchObject({ type: "assistant_text", text: "Two problems." });
+  });
+
   it("unwraps the shell of a command and turns a diff into old and new text", () => {
     expect(commandText({ command: "/bin/zsh -lc 'echo '\\''a'\\'''" })).toBe("echo 'a'");
     expect(commandText({ command: `/bin/bash -lc "echo 'a' \\$x"` })).toBe("echo 'a' $x");

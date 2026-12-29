@@ -10,6 +10,7 @@
   import { nextPref } from "@web/theme.ts";
   import { quickOpenLabel } from "@web/quick-open-key.ts";
   import PlanMeter from "@/composer/plan-meter.svelte";
+  import { shownPrompt } from "@/components/app/config-dialog.svelte";
   import KeepAwakeButton from "@/composer/keep-awake-button.svelte";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -23,7 +24,7 @@
 </script>
 
 {#if app.cmds.meterUsage && app.conn.status !== "unauthorized" && app.send.shownCaps.planMeter}
-  <PlanMeter usage={app.cmds.meterUsage} project={app.cmds.planProject} switcher={app.cmds.meterSwitcher} />
+  <PlanMeter usage={app.cmds.meterUsage} project={app.cmds.planProject} switcher={app.cmds.meterSwitcher} openSeq={app.cmds.usageSeq} returnFocus={shownPrompt} />
 {/if}
 <!-- Below sm the tab switcher needs the width for the session name: search and theme live in the drawer. -->
 {#if app.cmds.canQuickOpen}
