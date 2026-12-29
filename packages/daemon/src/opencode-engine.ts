@@ -79,10 +79,11 @@ const ENDED_SUBAGENT = "The background subagent ended";
  * request running; it never passes a signal that fires.
  */
 export const brokenState = (err: unknown) => err instanceof OpenCodeHttpError && err.status === 499;
-/** A provider read still answered 499 after the folder's instance was disposed: OpenCode's provider state is broken server-wide (only a restart clears it). */
 /** How long a daemon tool's card waits for the call's input, in steps of 50 ms. */
 const INPUT_WAIT_STEPS = 100;
-
+/** What the model reads when that input never came for a tool that always asks. */
+const NO_INPUT = "claude-ui could not show this call to the user for approval, so it did not run. Call the tool again.";
+/** A provider read still answered 499 after the folder's instance was disposed: OpenCode's provider state is broken server-wide (only a restart clears it). */
 export class ProviderStateBroken extends Error {
   constructor() {
     super("OpenCode's provider state is broken for the whole server");
@@ -613,6 +614,7 @@ class OpenCodeSession implements EngineSession {
   /** Ask `id` was settled elsewhere or its turn stopped: a classifier run in flight for it is dropped. */
   private dropAuto(id: string) {
     if (this.hold.drop(id)) return (this.reqs.delete(id), true);
+    if (this.inputAwaited.has(id)) return this.reqs.delete(id);
     const run = this.autoRuns.get(id);
     if (!run) return false;
     const sessionId = this.reqs.get(id)?.sessionId;
@@ -1378,6 +1380,8 @@ class OpenCodeSession implements EngineSession {
     const ways = this.stops.stop();
     // Held blocks first: answering a card would release them (OpenCode already rejected them with that card).
     for (const id of [...this.hold.ids(), ...this.autoRuns.keys()]) this.dropAuto(id);
+    // Asks without a card yet: OpenCode still gets their reject.
+    for (const id of this.inputAwaited) if (this.reqs.has(id)) this.answerPermission(id, { kind: "interrupt" });
     this.session.interruptPending();
     if (!this.turnPosted) this.endStopped();
     // No caller timeout: a slow answer (a cold or loaded OpenCode) is no failed Stop; the reply does not wait for it. Only a real failure is shown.
@@ -1631,8 +1635,12 @@ class OpenCodeSession implements EngineSession {
     this.reqs.set(e.id, { kind: "permission", permission: e.permission, callId, sessionId: e.sessionID });
     void (async () => {
       for (let i = 0; i < INPUT_WAIT_STEPS && !has() && this.reqs.has(e.id); i++) await new Promise((r) => setTimeout(r, 50));
-      // Answered or stopped meanwhile.
-      if (this.reqs.delete(e.id)) this.askPermission(e);
+      // Gone: answered or stopped meanwhile (dropAuto, interrupt).
+      if (this.reqs.has(e.id)) {
+        // Never an empty card for a tool that always asks: the user would approve content they cannot see.
+        if (!has() && noAlways(this.opts, mapTool(e.permission, e.metadata).tool)) this.answerPermission(e.id, { kind: "expire", message: NO_INPUT });
+        else (this.reqs.delete(e.id), this.askPermission(e));
+      }
       this.inputAwaited.delete(e.id);
     })();
     return true;

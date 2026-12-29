@@ -2154,6 +2154,57 @@ describe("OpenCode claude-ui tools (GH-709)", { timeout: TEST_MS }, () => {
     expect(s.find("permission_request")).toMatchObject({ title: 'Create scheduled task "Triage"', input: { name: "Triage" }, details: expect.arrayContaining([{ label: "Prompt", value: "p" }]) });
   });
 
+  const early = (d: any, s: any, name: string) => d.fake("/__emit", { directory: d.project, events: [
+    { type: "message.part.updated", properties: { part: { id: "prt_sc", sessionID: s.id, messageID: "msg_sc", type: "tool", callID: "call_sc", tool: `${name}_schedule_create`, state: { status: "pending", input: {} } } } },
+    { type: "permission.asked", properties: { id: "per_sc", sessionID: s.id, permission: `${name}_schedule_create`, patterns: ["*"], always: ["*"], metadata: {}, tool: { messageID: "msg_sc", callID: "call_sc" } } },
+  ] });
+  const cards = (s: any) => s.parts().filter((p: any) => p.type === "permission_request" && p.requestId === "per_sc");
+
+  it("an ask settled in OpenCode while its card waits for the input gets no card", { tags: ["regression"] }, async () => {
+    const d = await boot({ script: ["text"] });
+    const s = await d.open();
+    const name = mcpName(s.id, "claude-ui");
+    await attached(d, s.id, "claude-ui");
+    await s.prompt("hi");
+    await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    await early(d, s, name);
+    await new Promise((r) => setTimeout(r, 200));
+    await d.fake("/__emit", { directory: d.project, events: [{ type: "permission.replied", properties: { sessionID: s.id, requestID: "per_sc", reply: "reject" } }] });
+    await new Promise((r) => setTimeout(r, 6000));
+    // None, or settled: never one that waits for an answer OpenCode no longer takes.
+    expect((cards(s).at(-1) as any)?.settled ?? true).toBe(true);
+  });
+
+  it("Stop while the card waits for the input rejects the ask and shows no card", { tags: ["regression"] }, async () => {
+    const d = await boot({ script: ["bash"] });
+    const s = await d.open();
+    const name = mcpName(s.id, "claude-ui");
+    await attached(d, s.id, "claude-ui");
+    await s.prompt("run ls");
+    await until(() => !!s.find("permission_request"));
+    await early(d, s, name);
+    await new Promise((r) => setTimeout(r, 200));
+    await d.ok({ type: "session.interrupt", sessionId: s.id });
+    await until(() => s.states().at(-1) === "idle");
+    await new Promise((r) => setTimeout(r, 6000));
+    expect(d.requests("POST", "/permission/per_sc/reply").map((r: any) => r.body.reply)).toEqual(["reject"]);
+    // None, or settled: never one that waits for an answer OpenCode no longer takes.
+    expect((cards(s).at(-1) as any)?.settled ?? true).toBe(true);
+  });
+
+  it("schedule_create whose input never comes is rejected, not shown as an empty card", { tags: ["regression"] }, async () => {
+    const d = await boot({ script: ["text"] });
+    const s = await d.open();
+    const name = mcpName(s.id, "claude-ui");
+    await attached(d, s.id, "claude-ui");
+    await s.prompt("hi");
+    await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    await early(d, s, name);
+    await new Promise((r) => setTimeout(r, 6000));
+    expect(cards(s)).toEqual([]);
+    expect(d.requests("POST", "/permission/per_sc/reply").map((r: any) => r.body.reply)).toEqual(["reject"]);
+  });
+
   it("writes the block again for a session whose stored block lacks a claude-ui tool", { tags: ["regression"] }, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "ocp-old-")));
     const project = join(root, "project");
