@@ -31,8 +31,10 @@ try {
   for (const name of names) {
     const scene = SCENES[name]!;
     for (const theme of scene.themes ?? ["light"]) {
-      const file = `${name}${theme === "dark" ? "-dark" : ""}.png`;
+      const file = `${name}${theme === "dark" ? "-dark" : scene.namesLight ? "-light" : ""}.png`;
       const context = await browser.newContext({ viewport: scene.viewport ?? { width: 1440, height: 900 }, deviceScaleFactor: scene.scale ?? 1, colorScheme: theme, reducedMotion: "reduce" });
+      // Key hints read the same on every machine: Ctrl, not the Mac signs.
+      await context.addInitScript('Object.defineProperty(navigator, "platform", { get: () => "Linux x86_64" })');
       const page = await context.newPage();
       const problems: string[] = [];
       page.on("response", (r) => { if (r.status() === 404 && process.env.SHOTS_DEBUG) console.log("  404 " + r.url()); });

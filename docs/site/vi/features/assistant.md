@@ -2,6 +2,8 @@
 
 **Assistant** là một phiên có sẵn, thao tác claude-ui thay bạn: xem các dự án và phiên của bạn, khởi động và điều khiển các phiên khác, theo dõi chúng và báo khi một phiên xong hoặc cần bạn, và đổi cài đặt. Nó không phải dự án và không phải [coordinator](orchestration). Nó **không có quyền truy cập dự án nào cho đến khi bạn duyệt**.
 
+![Assistant mở đè lên một phiên từ nút tròn, trả lời phiên nào đang làm việc](/screenshots/assistant.png)
+
 ## Cách dùng {#how-to-use}
 
 1. Bấm **+** ở nhóm **Trợ lý** (Assistant) được ghim trên thanh bên, dưới Focus. Hoặc bấm nút tròn Assistant ở góc dưới bên phải trang (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>, trên macOS <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>) để mở nó đè lên trang hiện tại. Trên điện thoại, dùng nút Assistant trong ngăn kéo.
