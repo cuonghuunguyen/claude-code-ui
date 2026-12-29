@@ -3,10 +3,9 @@
 // is one of its `assistantProviders` (default Claude); every other Project has none.
 // A Project of a Side (WSL, Docker, SSH) is stored on the Hub under that Side's id (`sideLevelOf`); never on the Side itself.
 import { AsyncLocalStorage } from "node:async_hooks";
-import { dirname } from "node:path";
 import { assistantProviderLabel, assistantProvidersOf, LOCAL_SIDE, type ProjectOverrides } from "@claude-ui/protocol";
 import { ToolError } from "../daemon-mcp.ts";
-import { projectFolderOf } from "../project-overrides.ts";
+import { addedProjectOf, projectFolderOf } from "../project-overrides.ts";
 import type { AssistantDeps } from "./deps.ts";
 
 export type AccessLevel = "full" | "none";
@@ -36,21 +35,7 @@ export function createAccess(deps: Pick<AssistantDeps, "allowed" | "sideOf" | "r
     return { o: {} };
   };
 
-  /** The Project a folder belongs to: walking up from it, the first folder that is an added Project or a linked worktree (then its main checkout); the folder itself when none is. A nested Project stops the walk, so it never takes its parent's access. */
-  const projectOf = (cwd: string): string => {
-    const listed = new Map(deps.projects.list([]).map((p) => [canon(p), p] as const));
-    let dir = canon(cwd);
-    for (let i = 0; i < 64; i++) {
-      const hit = listed.get(dir);
-      if (hit !== undefined) return hit;
-      const main = projectFolderOf(dir);
-      if (main !== dir) return listed.get(canon(main)) ?? main;
-      const up = dirname(dir);
-      if (up === dir) break;
-      dir = up;
-    }
-    return cwd;
-  };
+  const projectOf = (cwd: string): string => addedProjectOf(cwd, deps.projects.list([]), canon);
 
   /** The access key of Assistant `assistantId` (default: the one the running tool acts for): its engine and model's provider; undefined when unknown. */
   const providerOf = (assistantId?: string) => deps.providerKey(assistantId ?? current.getStore() ?? "");

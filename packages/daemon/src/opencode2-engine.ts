@@ -21,7 +21,7 @@ import { ascending } from "./opencode-id.ts";
 import { INLINE_SYSTEM, clip } from "./opencode-inline.ts";
 import { oneShot2 } from "./opencode2-oneshot.ts";
 import { CLEAR_ALIASES, clearSession, DONT_ASK, labelOf, LOCAL_COMMANDS, OPENCODE_CONFIG, OPENCODE_PERMISSION_MODES, splitLabels, withVisualize, type CreateHeir, type ForkLink, type InlineLink, type OpenCodeMcpRoute } from "./opencode-engine.ts";
-import { findCall, isDaemonCardTool, mcpKeys, mcpName, mcpTimeoutMs, showDaemonCard, WORKER_START, wild, type McpServerKey } from "./opencode-shared.ts";
+import { findCall, isDaemonCardTool, mcpKeys, mcpName, mcpTimeoutMs, noAlways, showDaemonCard, wild, type McpServerKey } from "./opencode-shared.ts";
 import { FORK_PREAMBLE } from "./opencode-fork.ts";
 import { FORK_META, forkCut } from "./opencode2-fork.ts";
 import { mapLimit } from "./session-scan.ts";
@@ -1461,8 +1461,8 @@ class OpenCode2Session implements EngineSession {
     const fallback = mapTool2(e.action, e.action === "shell" ? { command: resources[0] ?? "" } : isDaemonMcp(rule(e.action, "ask")) && e.metadata?.input && typeof e.metadata.input === "object" ? e.metadata.input : {});
     const tool = mapped?.tool ?? fallback.tool;
     const input: Record<string, unknown> = mapped && Object.keys(mapped.input as object).length ? (mapped.input as Record<string, unknown>) : { ...(!mapped && { patterns: resources }), ...fallback.input };
-    // OpenCode saves the "always" patterns itself (per project). worker_start: none, the card is the user's only gate on new workers (as for Claude).
-    const suggestions: PermissionUpdate[] = e.save?.length && tool !== WORKER_START ? [{ type: "addRules", rules: (e.save as string[]).map((ruleContent) => ({ toolName: tool, ruleContent })), behavior: "allow", destination: "session" }] : [];
+    // OpenCode saves the "always" patterns itself (per project). worker_start and the tools that always ask: none, the card is the user's only gate (as for Claude).
+    const suggestions: PermissionUpdate[] = e.save?.length && !noAlways(this.opts, tool) ? [{ type: "addRules", rules: (e.save as string[]).map((ruleContent) => ({ toolName: tool, ruleContent })), behavior: "allow", destination: "session" }] : [];
     this.reqs.set(e.id, { kind: "permission", callId, sessionID: e.sessionID, mapper, ...(parentId && { parentId }) });
     const part = { type: "permission_request" as const, id: e.id, requestId: e.id, toolUseId: callId ?? e.id, tool, input, ...(background !== undefined ? { title: `Background inline task "${background}" asks to use ${tool}` } : !mapped && { title: `OpenCode asks to use ${e.action}: ${resources.join(", ")}` }), noEdit: true as const, suggestions, settled: false, at: Date.now() };
     // Auto mode (GH-1195): a classifier model decides; worker_start and the claude-ui tools that ask keep their cards (the user's gate, their side effects).

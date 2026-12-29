@@ -181,6 +181,8 @@ export type DaemonContext = {
   /** The links of sessions (sessions.json). */
   settings: ReturnType<typeof createSessionSettings>;
   saveSettings(change: () => void): void;
+  /** The link fields that a session made from `parent` takes over (schedule-lineage.ts). */
+  inheritSchedule(parent: string): { fromScheduled?: true };
   orchestration: ReturnType<typeof createOrchestration>;
   assistant: Assistant;
   scheduler: Scheduler;

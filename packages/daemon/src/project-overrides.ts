@@ -8,6 +8,7 @@ const own = (settings: Settings): Record<string, ProjectOverrides> => {
   const m = settings.projects.overrides;
   return Object.hasOwn(m, LOCAL_SIDE) ? m[LOCAL_SIDE]! : {};
 };
+const DEPTH_MAX = 64;
 const at = (m: Record<string, ProjectOverrides>, cwd: string) => (Object.hasOwn(m, cwd) ? m[cwd] : undefined);
 
 /** The main checkout of `cwd` when it is a linked Worktree; undefined for the main checkout itself, a non-git or a bare repository. Never throws. */
@@ -24,6 +25,22 @@ function mainCheckoutOf(cwd: string): string | undefined {
 /** The folder that keys the Project of `cwd`: the main checkout when `cwd` is a linked Worktree, else `cwd`. */
 export const projectFolderOf = (cwd: string) => mainCheckoutOf(cwd) ?? cwd;
 
+/** The Project a folder belongs to: walking up from it, the first folder that is an added Project or a linked worktree (then its main checkout); the folder itself when none is. A nested Project stops the walk, so it never takes its parent's access. */
+export function addedProjectOf(cwd: string, added: string[], canon: (p: string) => string): string {
+  const listed = new Map(added.map((p) => [canon(p), p] as const));
+  let dir = canon(cwd);
+  for (let i = 0; i < DEPTH_MAX; i++) {
+    const hit = listed.get(dir);
+    if (hit !== undefined) return hit;
+    const main = projectFolderOf(dir);
+    if (main !== dir) return listed.get(canon(main)) ?? main;
+    const up = dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  return cwd;
+}
+
 /** The overrides of the Project at `cwd`: its own entry, else the one of its main checkout when `cwd` is a linked Worktree, else none. */
 export function projectOverrides(settings: Settings, cwd: string): ProjectOverrides {
   const m = own(settings);
@@ -34,7 +51,6 @@ export function projectOverrides(settings: Settings, cwd: string): ProjectOverri
   return (main && at(m, main)) || {};
 }
 
-const DEPTH_MAX = 64;
 /** The overrides of the Project a file belongs to: the nearest folder above it that has an override entry or is a Worktree of a folder that has one. */
 export function projectOverridesOfFile(settings: Settings, file: string): ProjectOverrides {
   if (!Object.keys(own(settings)).length) return {};

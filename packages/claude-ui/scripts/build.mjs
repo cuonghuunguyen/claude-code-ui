@@ -71,6 +71,8 @@ for (const f of ["cli.js", "launcher.js"]) chmodSync(at(`../dist/${f}`), 0o755);
 cpSync(at("../../web-svelte/dist"), at("../dist/web"), { recursive: true });
 // The visualize skill (GH-690): the daemon passes this folder to the CLI as a local plugin. A copy in dist/side/plugins too: the side bundles pack it next to the side JS (GH-693).
 for (const d of ["../dist/plugins/visualize", "../dist/side/plugins/visualize"]) cpSync(at("../../../plugins/visualize"), at(d), { recursive: true });
+// The scheduled-tasks skill (GH-1465): a local plugin of the CLI and the text the other Engines get.
+for (const d of ["../dist/plugins/scheduled-tasks", "../dist/side/plugins/scheduled-tasks"]) cpSync(at("../../../plugins/scheduled-tasks"), at(d), { recursive: true });
 // The markdown-style rule (GH-1052): always loaded, same two copies.
 for (const d of ["../dist/plugins/markdown-style", "../dist/side/plugins/markdown-style"]) cpSync(at("../../../plugins/markdown-style"), at(d), { recursive: true });
 // The built-in docs of the Assistant's help tools (GH-726): guide, features and reference pages as Markdown, no images, no translations.

@@ -89,6 +89,9 @@ import { cliLoggedIn } from "./assistant/help.ts";
 import { acquireLogBuffer } from "./log-buffer.ts";
 import { createAgentTerminals, terminalPort } from "./agent-terminals.ts";
 import { createForkGroups } from "./fork-guidance.ts";
+import { pluginDir } from "./builtin-plugins.ts";
+import { createScheduleLineage } from "./schedule-lineage.ts";
+import { createSessionScheduleGroups } from "./schedule-session.ts";
 import { createInlineTask } from "./inline-task.ts";
 import type { AddressInfo } from "node:net";
 import { serveAppIcon } from "./app-icon.ts";
@@ -425,6 +428,10 @@ export function createDaemon(opts: {
       return undefined;
     }
   };
+  // `scheduler` and `assistant` are made further down: read at each call.
+  const lineage = createScheduleLineage({ link: (id) => settings.get(id), runsIn: (id) => scheduler.runsIn(id) });
+  /** Scheduled tasks of a Side are on the Side, and its page does not show them: the daemon was started by an attach, a Hub is attached, or the session is a Hub's worker. */
+  const onSide = (id: string) => !!opts.attached || virtual.size > 0 || !!settings.get(id)?.remote;
   const turnMarks = createTurnMarks({ settings, save: saveSettings, live: opts.turnLive });
   const sessionOpts = (initial: Partial<SessionSettings>) => ({
     ...initial,
@@ -436,6 +443,8 @@ export function createDaemon(opts: {
     claudeEnv: (cwd: string) => claudeEnvFor(cwd),
     visualizePlugin: () => (appSettings.get().chat.visualize ? visualizePluginDir() : undefined),
     markdownStylePlugin: () => markdownStylePluginDir(),
+    schedulePlugin: (id: string) => (assistant.isAssistant(id) || lineage.barred(id) || onSide(id) ? undefined : pluginDir("scheduled-tasks")),
+    alwaysAsks: (tool: string, mcpServer?: { name: string; source: string }) => daemonMcp.alwaysAsks(tool, mcpServer),
     // `resetsAt`: the event's, else the plan fallback of the Session's own account (claude-engine.ts).
     onLimitStop: (id: string, at: number | undefined, relative?: boolean) => {
       sessions.get(id)?.setLimitStop(at);
@@ -475,8 +484,12 @@ export function createDaemon(opts: {
     // /clear: the new session is listed; tabs that show the old one follow its session_cleared part.
     onCleared: (heir: Session, from: Session) => {
       track(heir);
+      // Before anything reads the heir's links.
+      const inherited = lineage.inherit(from.id);
+      if (inherited.fromScheduled) saveSettings(() => settings.set(heir.id, inherited));
       // Workers, queued events and the server's binding follow the live query (orchestration "/clear").
       orchestration.handOver(from.id, heir.id);
+      daemonMcp.handOver(from.id, heir.id);
       // Watches (as the watched session and as the Assistant), queued events and notices follow the heir.
       assistant.handOver(from.id, heir.id);
       void scheduler.sessionMoved(from.id, heir.id).catch((e) => console.error(`session ${from.id}: moving its scheduled tasks failed:`, e));
@@ -510,7 +523,7 @@ export function createDaemon(opts: {
     toolPolicy: (tool: string, mcpServer?: { name: string; source: string }) => assistant.toolPolicy(tool, mcpServer) ?? orchestration.toolPolicy(tool, mcpServer) ?? daemonMcp.toolPolicy(tool, mcpServer),
     settingSources: (id: string) => (assistant.isAssistant(id) ? (["user"] as ("user" | "project" | "local")[]) : undefined),
     promptContext: (id: string) => (assistant.isAssistant(id) ? () => assistant.notesContext(id) : undefined),
-    preflight: (id: string, tool: string, input: Record<string, unknown>, mcp?: { name: string; source: string }) => orchestration.preflight(id, tool, input, mcp),
+    preflight: (id: string, tool: string, input: Record<string, unknown>, mcp?: { name: string; source: string }) => orchestration.preflight(id, tool, input, mcp) ?? daemonMcp.preflight(id, tool, mcp),
     permissionCard: (id: string, tool: string, input: Record<string, unknown>, mcp?: { name: string; source: string }) => assistant.permissionCard(id, tool, input, mcp) ?? orchestration.permissionCard(id, tool, input, mcp) ?? daemonMcp.permissionCard(id, tool, input, mcp),
   });
   const restoring = new Map<string, Promise<Session | undefined>>();
@@ -1682,6 +1695,20 @@ export function createDaemon(opts: {
           return s.run.forkRun(spec, { signal: signal ?? new AbortController().signal, input, toolUseId });
         },
       ),
+      ...createSessionScheduleGroups(
+        {
+          scheduler: () => scheduler,
+          appSettings,
+          sessions,
+          // The groups are made before these.
+          models: () => knownModels(),
+          catalogues: { byName: (engine) => catalogues.byName(engine) },
+          projects,
+          real: (p) => real(p),
+          allowed: (p) => allowed(p),
+        },
+        { lineage, onSide, isAssistant: (id) => assistant.isAssistant(id), pluginDir: pluginDir("scheduled-tasks") },
+      ),
     ],
   });
   /** Orchestration reads OpenCode's agents and models for its own checks; fake catalogues without OpenCode have none. */
@@ -1712,6 +1739,7 @@ export function createDaemon(opts: {
     : undefined;
   const orchestration = createOrchestration({
     links: settings,
+    inherit: (id) => lineage.inherit(id),
     remote: sideWorkers && opts.sides && { workers: sideWorkers, graceMs: () => opts.sideGraceMs ?? SIDE_GRACE_MINUTES * 60_000, pathSide: (path) => { const id = opts.sides!.pathSide(path); return id && id !== LOCAL_SIDE ? id : undefined; } },
     changed: (deleted) => broadcast({ type: "sessions.changed", ...(deleted && { deleted }) }),
     held: (id) => !!holds.get(id),
@@ -1896,6 +1924,7 @@ export function createDaemon(opts: {
     locate,
     list,
     links: settings,
+    inheritSchedule: (id) => lineage.inherit(id),
     appSettings,
     projects,
     broadcastSettings: () => broadcastSettings(),
@@ -2890,6 +2919,7 @@ export function createDaemon(opts: {
     isAssistantDir,
     settings,
     saveSettings,
+    inheritSchedule: lineage.inherit,
     orchestration,
     scheduler,
     deleteSessionById,

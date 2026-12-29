@@ -58,10 +58,10 @@ describe("A message during a Codex turn", () => {
   });
 
   it("Stop before Codex got the prompt names it in a notice", async () => {
-    const d = await boot({ settings: { terminalAccess: { enabled: false }, fork: { enabled: false }, inlineTask: { enabled: false }, chat: { visualize: false } }, env: { FAKE_CODEX_HANG_ON: "config/read" } });
+    const d = await boot({ settings: { terminalAccess: { enabled: false }, fork: { enabled: false }, inlineTask: { enabled: false }, chat: { visualize: false } }, env: { FAKE_CODEX_CONFIG: "hang-turn" } });
     const id = await d.session();
     await d.prompt(id, "first");
-    await until(() => d.sent("config/read").length === 1);
+    await until(() => d.sent("config/read").length === 2);
     await d.prompt(id, "second");
     await interrupt(d, id);
     await d.idle(id);

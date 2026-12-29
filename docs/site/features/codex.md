@@ -75,7 +75,7 @@ A background [inline task](inline-tasks#background-runs) starts a turn when it e
 - A change to a stricter mode applies from the next prompt. Subagents that ran with wider rights are then deleted in Codex, with their history.
 - A session that is open in another Codex (the CLI) refuses prompts, archive and delete.
 - A session with a fork made from it cannot be deleted before the fork. Archive works.
-- A session gets the tools of claude-ui when it is created. An older session does not get tools that you turn on later.
+- A session gets the tools of claude-ui when it is created. An older session does not get tools that you turn on later, or that an update adds (for example the scheduled task tools).
 
 ## Codex on a Side
 

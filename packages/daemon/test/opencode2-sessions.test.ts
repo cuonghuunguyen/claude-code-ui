@@ -151,6 +151,8 @@ async function boot(o: { /** Gives the daemon an Assistant folder under the root
 const BUILD = [{ action: "browser", resource: "*", effect: "deny" }];
 /** The daemon MCP servers' rules of a session that has none attached: every session's servers hidden. */
 const MCP = mcpRules("default");
+/** Rules without those of the session's own claude-ui tools: every session has that server (Scheduled tasks). */
+const noOwnTools = <T extends { action: string }>(rules: T[]) => rules.filter((r) => !/^claude-ui-\w+_/.test(r.action));
 const done = { time: { created: 2, completed: 3 } };
 const msg = (id: string, type: "user" | "assistant", extra: object = {}) => ({ id, type, time: { created: 1 }, ...(type === "user" ? { text: "q" } : { agent: "build", model: { id: "m", providerID: "fake" }, content: [{ type: "text", text: "a" }] }), ...extra });
 /** A daemon whose OpenCode 2 holds `ses_own` (in the project) with `messages`, listed once. */
@@ -377,7 +379,7 @@ describe("OpenCode 2 sessions", { timeout: TEST_MS }, () => {
     const d = await boot();
     const s = await d.open();
     await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "acceptEdits" });
-    expect(d.requests("PATCH", `/api/session/${s.id}`).map((r) => r.body)).toEqual([{ permissions: [...modeRules("acceptEdits"), ...BUILD, ...MCP] }]);
+    expect(d.requests("PATCH", `/api/session/${s.id}`).map((r) => ({ ...r.body, permissions: noOwnTools(r.body.permissions) }))).toEqual([{ permissions: [...modeRules("acceptEdits"), ...BUILD, ...MCP] }]);
     await d.ok({ type: "session.setModel", sessionId: s.id, model: "fake/m" });
     await d.ok({ type: "session.setEffort", sessionId: s.id, effort: "low" });
     await s.prompt("hi");
@@ -1112,7 +1114,7 @@ describe("OpenCode 2 sessions: rename, archive, delete and Aside", { timeout: TE
     // The rules of the Aside's mode, edits denied last (the last matching rule wins in OpenCode 2), written before the prompt.
     const writes = d.log().filter((l) => l.type === "request" && l.path.startsWith(`/api/session/${session.id}`) && (l.method === "PATCH" ? !!l.body.permissions : l.path.endsWith("/prompt")));
     expect(writes.map((l) => l.method)).toEqual(["PATCH", "POST"]);
-    expect(writes[0]!.body.permissions).toEqual([...modeRules("default"), ...BUILD, ...MCP, { action: "edit", resource: "*", effect: "deny" }]);
+    expect(noOwnTools(writes[0]!.body.permissions)).toEqual([...modeRules("default"), ...BUILD, ...MCP, { action: "edit", resource: "*", effect: "deny" }]);
     // An open Aside is not listed (GH-1352).
     expect((await d.ok({ type: "session.list" })).sessions.map((s: any) => s.id)).toEqual(["ses_own"]);
     await d.ok({ type: "aside.close", sessionId: session.id });
@@ -1217,7 +1219,7 @@ describe("OpenCode 2 sessions: rename, archive, delete and Aside", { timeout: TE
     await d.ok({ type: "session.prompt", sessionId: session.id, text: "now edit" });
     await until(() => d.requests("POST", `/api/session/${session.id}/prompt`).length === 2);
     const rules = d.requests("PATCH", `/api/session/${session.id}`).map((r) => r.body.permissions).filter(Boolean);
-    expect(rules.at(-1)).toEqual([...modeRules("acceptEdits"), ...BUILD, ...MCP]);
+    expect(noOwnTools(rules.at(-1))).toEqual([...modeRules("acceptEdits"), ...BUILD, ...MCP]);
   });
 
   it("an Aside of a running owner forks before the unfinished assistant message; after a rewind in OpenCode it forks at the revert message", async () => {
@@ -1892,12 +1894,12 @@ describe("OpenCode 2 sessions: agents and slash commands", { timeout: TEST_MS },
     const s = await d.open();
     await until(() => names(s.find("agents")?.agents).join() === "mine,plan,build");
     await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "default" });
-    expect(d.requests("PATCH", `/api/session/${s.id}`).at(-1)!.body.permissions).toEqual([...modeRules("default"), ...MCP]);
+    expect(noOwnTools(d.requests("PATCH", `/api/session/${s.id}`).at(-1)!.body.permissions)).toEqual([...modeRules("default"), ...MCP]);
     await expect(d.ok({ type: "session.setAgent", sessionId: s.id, agent: "general" })).rejects.toThrow(/unknown agent general/);
     await d.ok({ type: "session.setAgent", sessionId: s.id, agent: "plan" });
     expect(d.requests("POST", `/api/session/${s.id}/agent`).map((r) => r.body)).toEqual([{ agent: "plan" }]);
     // The plan agent's denials (with its plan-file exception) come after the mode's rules: the mode's `edit ask` must not beat them.
-    expect(d.requests("PATCH", `/api/session/${s.id}`).at(-1)!.body.permissions).toEqual([...modeRules("default"), ...plan, ...MCP]);
+    expect(noOwnTools(d.requests("PATCH", `/api/session/${s.id}`).at(-1)!.body.permissions)).toEqual([...modeRules("default"), ...plan, ...MCP]);
     expect(s.find("session_agent")).toMatchObject({ agent: "plan" });
     await s.prompt("hi");
     await until(() => s.parts().some((p) => p.type === "turn_result"));
@@ -2083,11 +2085,11 @@ describe("OpenCode 2 sessions: the daemon's MCP servers (orchestration, claude-u
 
   it("a session attaches its orchestration and claude-ui servers to its folder before its first prompt, Code Mode off; the route serves their tools; the rules hide other sessions' servers, allow its own and ask for worker_start and terminal_run; the delete removes both", async () => {
     const d = await boot();
-    // Both off: nothing attached, other sessions' servers hidden.
+    // Both off: only the claude-ui server (Scheduled tasks), other sessions' servers hidden.
     const off = await d.open();
     await off.prompt("hi");
     await until(() => off.states().at(-1) === "idle" && !!off.find("turn_result"));
-    expect(adds(d)).toEqual([]);
+    expect(adds(d).map((r) => r.path.split("/").at(-1))).toEqual([mcpName(off.id, "claude-ui")]);
     await on(d);
     const s = await d.open();
     await s.prompt("hi");
@@ -2124,7 +2126,7 @@ describe("OpenCode 2 sessions: the daemon's MCP servers (orchestration, claude-u
     // A second prompt finds both connected: no second add.
     await s.prompt("again");
     await until(() => d.requests("POST", `/api/session/${s.id}/prompt`).length === 2);
-    expect(adds(d)).toHaveLength(2);
+    expect(adds(d)).toHaveLength(3);
     await until(() => s.states().at(-1) === "idle");
     await d.ok({ type: "session.delete", sessionId: s.id });
     await until(() => d.requests("DELETE", /^\/api\/experimental\/mcp\//).length === 2);

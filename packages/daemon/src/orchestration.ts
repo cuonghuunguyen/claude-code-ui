@@ -175,6 +175,8 @@ export type OrchestrationDeps = {
   allowed: (path: string) => string | undefined;
   /** Label of the other side (WSL distro, Docker container) a path belongs to; undefined for this daemon's own paths. */
   sideOf?: (path: string) => string | undefined;
+  /** The link fields a worker of `coordinator` takes over (schedule-lineage.ts). */
+  inherit?: (coordinator: string) => { fromScheduled?: true };
   /** Added project cwds of this daemon inside the roots, as stored (session.list `projects`). */
   projects: () => string[];
   /** session.list `worktrees[cwd]`: real paths, `outsideRoots` marked; undefined for a non-git project or a repo subfolder. */
@@ -1241,7 +1243,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
             checkLive(signal);
             s = await deps.create(dir, { model, permissionMode: mode, effort: a.effort as SessionSettings["effort"] | undefined }, engine);
             try {
-              deps.links.set(s.id, { coordinatorId: cur(), name: a.name, cwd: dir, port: deps.port(), ...(agent && { agent }), ...(a.keepOpen && { keepOpen: true as const }) });
+              deps.links.set(s.id, { coordinatorId: cur(), name: a.name, cwd: dir, port: deps.port(), ...(agent && { agent }), ...(a.keepOpen && { keepOpen: true as const }), ...deps.inherit?.(cur()) });
             } catch (e) {
               // No worker without its link: drop the session (the worktree goes with the error, git.ts onCreated).
               try {

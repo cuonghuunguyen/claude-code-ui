@@ -12,6 +12,16 @@ Tác vụ theo lịch mở một phiên mới với prompt đã lưu, hoặc ti�
 
 Lịch cron có thể có thời điểm kết thúc (**Kết thúc**): không lần chạy nào bắt đầu từ lúc đó trở đi.
 
+## Yêu cầu trong một phiên
+
+Nói trong phiên bất kỳ, ví dụ "Mỗi ngày trong tuần lúc 9 giờ phân loại issue mới". Agent viết tác vụ và hiện trên một thẻ: dự án, lịch, lần chạy tiếp theo, chế độ quyền và toàn bộ prompt. Chưa lưu gì cho đến khi bạn cho phép. Mọi thay đổi đều hiện thẻ, kể cả ở chế độ bỏ qua quyền.
+
+- Chỉ tác vụ của chính dự án của phiên.
+- Chế độ quyền của tác vụ không bao giờ cao hơn của phiên.
+- Phiên do lịch mở không đổi được tác vụ.
+- Không hỗ trợ trên Side (WSL, Docker, SSH).
+- Khác `/loop` (dừng cùng cuộc trò chuyện) và `/schedule` (chạy trên đám mây).
+
 ## Tiếp tục một phiên có sẵn
 
 Chọn **Phiên có sẵn**, hoặc dùng **Lên lịch trong phiên này** trong menu của phiên. Mỗi lần chạy thêm một lượt vào phiên đó với engine, mô hình, mức suy luận và chế độ quyền của chính phiên, nên giữ được ngữ cảnh trước đó. Lần chạy bị bỏ qua khi phiên đang làm việc hoặc chờ bạn. Xóa hoặc lưu trữ phiên sẽ tạm dừng tác vụ và hiện lý do.

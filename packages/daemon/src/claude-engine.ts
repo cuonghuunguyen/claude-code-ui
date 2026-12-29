@@ -676,7 +676,7 @@ export class ClaudeSession implements EngineSession {
     const dirs = this.workingDirs(up);
     const rules = sessionRules(this.grants);
     const disallowed = this.opts.disallowedTools?.(this.id);
-    const plugins = [this.opts.markdownStylePlugin?.(), this.opts.visualizePlugin?.()].filter((p): p is string => !!p).map((path) => ({ type: "local" as const, path }));
+    const plugins = [this.opts.markdownStylePlugin?.(), this.opts.visualizePlugin?.(), this.opts.schedulePlugin?.(this.id)].filter((p): p is string => !!p).map((path) => ({ type: "local" as const, path }));
     // The account of this CLI: its env (below, cliEnv()) and its plan tracker come from the same settings, read here in one tick.
     const plan = this.opts.plan?.(this.cwd);
     const attach = this.reattach;

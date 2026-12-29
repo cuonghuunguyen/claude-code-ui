@@ -75,7 +75,7 @@ Subagent chạy nền kết thúc sau lượt sẽ tự bắt đầu một lư�
 - Đổi sang chế độ chặt hơn có hiệu lực từ prompt tiếp theo. Khi đó subagent từng chạy với quyền rộng hơn bị xóa trong Codex, cùng lịch sử của chúng.
 - Phiên đang mở trong một Codex khác (CLI) từ chối prompt, lưu trữ và xóa.
 - Phiên đã có fork tạo từ nó không xóa được trước khi xóa fork. Lưu trữ vẫn được.
-- Phiên nhận các công cụ của claude-ui lúc được tạo. Phiên cũ không có công cụ bạn bật sau này.
+- Phiên nhận các công cụ của claude-ui lúc được tạo. Phiên cũ không có công cụ bạn bật sau này, hoặc do bản cập nhật thêm vào (ví dụ công cụ tác vụ theo lịch).
 
 ## Codex trên một Side {#codex-on-a-side}
 

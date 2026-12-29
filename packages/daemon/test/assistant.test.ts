@@ -149,7 +149,7 @@ describe("Assistant session", () => {
   it("an ordinary session keeps orchestration's server, all setting scopes and no notes hook", async () => {
     const id: string = (await request({ type: "session.create", cwd: project })).result.session.id;
     const options = await prompted(id);
-    expect(Object.keys(options.mcpServers ?? {})).toEqual(["orchestration"]);
+    expect(Object.keys(options.mcpServers ?? {})).toEqual(["orchestration", "claude-ui"]);
     expect(options.settingSources).toEqual(["user", "project", "local"]);
     expect(options.hooks).not.toHaveProperty("UserPromptSubmit");
   });

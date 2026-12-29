@@ -24,6 +24,9 @@ export const mcpTimeoutMs = (key: McpServerKey, opts: SessionOpts) => (key === "
 /** The tools whose asks `showDaemonCard` handles: worker_start and the claude-ui and assistant servers'. Auto mode never decides them (the user's gate on workers; cards with side effects). */
 export const isDaemonCardTool = (tool: string) => tool === WORKER_START || tool.startsWith(`mcp__${DAEMON_SERVER}__`) || tool.startsWith(`mcp__${ASSISTANT_SERVER}__`);
 
+/** No "always" rule on the card: worker_start, and a claude-ui tool that asks in every mode (scheduled tasks). */
+export const noAlways = (opts: SessionOpts, tool: string) => tool === WORKER_START || !!opts.alwaysAsks?.(tool, { name: DAEMON_SERVER, source: "sdk" });
+
 /**
  * The card of a permission request for a daemon tool (`tool` as Claude names it): a claude-ui tool that asks gets its card title (terminal and command);
  * `worker_start` over a limit gets no card (`allowOnce`: the call runs and the tool repeats the refusal, orchestration.ts preflight), else the orchestration
@@ -32,9 +35,9 @@ export const isDaemonCardTool = (tool: string) => tool === WORKER_START || tool.
 export function showDaemonCard(o: { opts: SessionOpts; id: string; tool: string; input: Record<string, unknown>; pending: () => boolean; show: (title?: string, onAllow?: () => void, details?: PermissionDetails) => void; allowOnce: () => void }): boolean {
   const { opts, id, tool, input } = o;
   if (!isDaemonCardTool(tool)) return false;
-  const daemon = tool !== WORKER_START;
-  if (!daemon && opts.preflight?.(id, tool, input, ORCHESTRATION) !== undefined) return (o.allowOnce(), true);
-  void Promise.resolve(opts.permissionCard?.(id, tool, input, daemon ? { name: tool.startsWith(`mcp__${ASSISTANT_SERVER}__`) ? ASSISTANT_SERVER : DAEMON_SERVER, source: "sdk" } : ORCHESTRATION))
+  const source = tool === WORKER_START ? ORCHESTRATION : { name: tool.startsWith(`mcp__${ASSISTANT_SERVER}__`) ? ASSISTANT_SERVER : DAEMON_SERVER, source: "sdk" };
+  if (opts.preflight?.(id, tool, input, source) !== undefined) return (o.allowOnce(), true);
+  void Promise.resolve(opts.permissionCard?.(id, tool, input, source))
     .catch(() => undefined)
     .then((card) => o.pending() && o.show(card?.title, card?.onAllow, card?.details));
   return true;

@@ -50,6 +50,18 @@ describe("daemon tools in a Codex session", () => {
     expect(calls(d, id).filter((c) => c.status === "denied").map((c) => c.id)).toEqual([...["c1", "c2", "c3"].filter((_, n) => !ran[n]), ...(["plan", "dontAsk"].includes(mode) ? ["c4"] : [])]);
   });
 
+  it("bypassPermissions: schedule_create still shows its card", async () => {
+    const task = { name: "Triage", prompt: "Triage.", schedule: { kind: "manual" } };
+    const d = await start({ script: script(toolCall("claude_ui", "schedule_create", task, "c1")) });
+    const id = await d.session("bypassPermissions");
+    await d.prompt(id);
+    const card = await d.card(id);
+    expect(card).toMatchObject({ tool: "mcp__claude-ui__schedule_create", title: 'Create scheduled task "Triage"', suggestions: [] });
+    await d.respond(card, "deny");
+    await d.idle(id);
+    expect((await d.request({ type: "schedule.list" })).result.tasks).toEqual([]);
+  });
+
   it("worker_start runs once, in the mode its card names", async () => {
     const d = await start({ script: script(startWorker()) });
     const id = await d.session("acceptEdits");
@@ -248,7 +260,7 @@ describe("daemon tools in a Codex session", () => {
     for (const t of params.dynamicTools) expect(t.description.length).toBeLessThanOrEqual(1024);
     const [workersOf, terminalsOf] = params.dynamicTools.map((t: any) => t.tools);
     expect(workersOf.map((t: any) => t.name)).toContain("worker_start");
-    expect(terminalsOf.map((t: any) => t.name).sort()).toEqual(["fork", "inline_task", "inline_task_output", "inline_task_stop", "terminal_close", "terminal_list", "terminal_open", "terminal_read", "terminal_run"]);
+    expect(terminalsOf.map((t: any) => t.name).sort()).toEqual(["fork", "inline_task", "inline_task_output", "inline_task_stop", "schedule_create", "schedule_delete", "schedule_pause", "schedule_read", "schedule_run", "schedule_update", "schedules_list", "terminal_close", "terminal_list", "terminal_open", "terminal_read", "terminal_run"]);
     expect(workersOf[0]).toMatchObject({ type: "function", description: expect.any(String), inputSchema: { type: "object", properties: { name: expect.any(Object) } } });
     expect(params.developerInstructions).toMatch(/^Answer in Latin\.\n\nTools to start and drive worker sessions\.[^]*terminal_list/);
   });

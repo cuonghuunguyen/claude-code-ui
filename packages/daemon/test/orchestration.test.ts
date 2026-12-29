@@ -286,7 +286,7 @@ describe("orchestration", () => {
     const plain = (await c.request({ type: "session.create", cwd: dirA })).result.session.id;
     await c.request({ type: "session.prompt", sessionId: plain, text: "hi" });
     await until(() => runsOf(plain).length);
-    expect(runsOf(plain)[0]!.options.mcpServers).toBeUndefined();
+    expect(Object.keys(runsOf(plain)[0]!.options.mcpServers ?? {})).toEqual(["claude-ui"]);
   });
 
   it("claude-ui server (GH-709): with terminal access on every session's query gets it, beside orchestration's when that is on; list needs no request, run is not allowed without one", async () => {
@@ -328,7 +328,7 @@ describe("orchestration", () => {
     expect((await c.request({ type: "plugins.restart", cwd: dirA, sessionId: id })).type).toBe("reply");
     await c.request({ type: "session.prompt", sessionId: id, text: "again" });
     await until(() => runsOf(id).length === 2);
-    expect(runsOf(id)[1]!.options.mcpServers).toBeUndefined();
+    expect(runsOf(id)[1]!.options.mcpServers).not.toHaveProperty("orchestration");
   });
 
   it("auto-allows the coordinator's tools by sdk source; worker_start and worker_remove (irreversible) ask with no rule to save; a configured server of the same name is not trusted", async () => {
@@ -954,7 +954,7 @@ describe("orchestration", () => {
     await c.request({ type: "plugins.restart", cwd: dirA, sessionId: coord });
     await c.request({ type: "session.prompt", sessionId: coord, text: "plain" });
     await until(async () => runsOf(coord).length === 2 && (await state(coord)) === "idle");
-    expect(runsOf(coord)[1]!.options.mcpServers).toBeUndefined();
+    expect(runsOf(coord)[1]!.options.mcpServers).not.toHaveProperty("orchestration");
     enable();
     expect((await call(coord, "worker_wait", { timeoutMs: 0 })).events).toHaveLength(1);
     await call(coord, "worker_send", { name: "n1", text: "again" });

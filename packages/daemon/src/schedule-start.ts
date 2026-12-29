@@ -133,9 +133,10 @@ export function createScheduleStart(deps: ScheduleStartDeps): Start {
     const body = async (dir: string) => {
       const s = await deps.createSession(dir, { model, permissionMode: mode, ...(effort !== undefined && { effort }), title: task.name }, engine);
       try {
+        // Before any await: OpenCode attaches its tool server with the first request, and reads this.
+        deps.link(s.id, { scheduled: { taskId: task.id, runId: run.id } });
         // Claude takes the title with the session; the other Engines rename. Codex names a thread only after its first turn.
         if (engine !== "claude") await catalogue.rename(s.id, dir, task.name).catch((e) => console.warn(`scheduled run ${run.id}: naming session ${s.id} failed:`, (e as Error).message));
-        deps.link(s.id, { scheduled: { taskId: task.id, runId: run.id } });
         await hooks.session(s.id, dir);
         const got = s.info();
         if (mode !== undefined && got.permissionMode !== mode && !(mode === "plan" && got.agent === "plan")) throw new ScheduleError("set_failed", `The session did not take the permission mode ${mode}`);

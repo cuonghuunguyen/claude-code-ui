@@ -557,6 +557,8 @@ export function createScheduler(deps: SchedulerDeps) {
   const tasksOf = (sessionId: string) => Object.values(store.tasks.get().tasks).filter((t) => sessionIdOf(t.target) === sessionId);
 
   return {
+    /** A run of a task is under way in this session. Read from the store: it also holds after a restart, before `reconcile`. */
+    runsIn: (sessionId: string): boolean => Object.values(store.runs.get().tasks).some((t) => t.runs.some((r) => isActive(r) && r.sessionId === sessionId)),
     /** A session was deleted: its tasks are paused at once. */
     async sessionGone(sessionId: string) {
       for (const t of tasksOf(sessionId)) await pauseFor(t.id, fail("session_deleted", "The session was deleted"), false);

@@ -422,7 +422,7 @@ The turn claude-ui sends to a marked session when the mark is made (or refreshed
 _Avoid_: summary turn, recap
 
 **Scheduled task**:
-A saved prompt, folder and schedule (cron, one time, or manual) with which the daemon starts a new session, or a turn in an existing one, at its due times, with no browser open.
+A saved prompt, folder and schedule (cron, one time, or manual) with which the daemon starts a new session, or a turn in an existing one, at its due times, with no browser open. Created by the user, or by an agent with the user's approval. It belongs to the Daemon of the machine its folder is on: a task for a project of a Side is kept and run there, not by the Hub (not built yet, ADR 0022).
 _Avoid_: cron job, routine, automation
 
 **Scheduled run**:

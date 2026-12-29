@@ -28,6 +28,8 @@ export type AssistantDeps = {
   locate: (id: string) => Promise<{ cwd: string; live?: Session } | undefined>;
   /** The session list as `session.list` replies. */
   list: () => Promise<ListResult>;
+  /** The link fields a fork of `parent` takes over (schedule-lineage.ts). */
+  inheritSchedule?: (parent: string) => { fromScheduled?: true };
   /** sessions.json: the Assistant, origin and watch links. */
   links: SessionSettingsStore;
   appSettings: ReturnType<typeof createSettings>;
