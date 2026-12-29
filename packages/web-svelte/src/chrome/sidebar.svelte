@@ -167,6 +167,8 @@
     searchEl.dispatchEvent(new Event("input", { bubbles: true }));
   };
   const onSearchLeave = () => {
+    // A window switch blurs the box but leaves it the active element: the search goes on.
+    if (document.activeElement === searchEl) return;
     const q = text.trim();
     if (!q || tags.length || q === searched) return;
     searched = q;
@@ -180,6 +182,7 @@
     if (!search) return;
     const p = parseSessionQuery(search.text);
     const next = p.text ? `${p.text} ` : "";
+    if (p.tags.length) count("searchFilter");
     tags = p.tags.reduce(addTag, [] as FilterTag[]);
     text = next;
     const input = searchEl;

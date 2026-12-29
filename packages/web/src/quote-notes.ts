@@ -1,5 +1,5 @@
 // GH-1477: which finished reply the user quoted, so that several messages about one reply can suggest Discuss. In memory only.
-export type QuotedReply = { owner: string; partId: string; title: string; reply: string };
+export type QuotedReply = { owner: string; partId: string; title: string };
 type Note = QuotedReply & { line: string };
 const MAX = 20;
 let notes: Note[] = [];
@@ -16,7 +16,7 @@ export function noteQuote(el: Element | null | undefined, quote: string): void {
   if (!line) return;
   const { discussPart: partId, discussOwner: owner, discussTitle: title } = wrap.dataset;
   if (!partId || !owner) return;
-  notes = [...notes, { owner, partId, title: title ?? "", reply: (wrap.textContent ?? "").slice(0, 4000), line }].slice(-MAX);
+  notes = [...notes, { owner, partId, title: title ?? "", line }].slice(-MAX);
 }
 
 /** The reply the sent `text` quotes (the last one noted wins); every note of `owner` is dropped. */

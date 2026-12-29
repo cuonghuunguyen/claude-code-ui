@@ -395,6 +395,24 @@ describe("session search filters", () => {
     }
   });
 
+  it("a window switch (blur while the box keeps the focus) ends no search", async () => {
+    resetPageForTests();
+    const shown = vi.fn();
+    setRecommendationHost({ blocked: () => false, show: shown });
+    try {
+      render();
+      for (const q of ["a", "b", "c", "d", "e"]) {
+        const input = typeAt(q);
+        input.dispatchEvent(new FocusEvent("blur"));
+        expect(document.activeElement).toBe(input);
+        await wait();
+      }
+      expect(shown).not.toHaveBeenCalled();
+    } finally {
+      setRecommendationHost(undefined);
+    }
+  });
+
   it("@ lists the filter names; Enter picks one and lists its values; Enter makes a chip that filters the list", async () => {
     const { rows } = render();
     const input = typeAt("@");

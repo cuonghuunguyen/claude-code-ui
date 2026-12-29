@@ -10,7 +10,7 @@ import type { SessionListItem } from "@claude-ui/protocol";
 import { saveDiffMode } from "@web/diff-mode.ts";
 import { popupUrl } from "@web/popup-window.ts";
 import { resetPageForTests } from "@web/recommendations.ts";
-import { resetForTests as resetTipsForTests } from "./feature-tips.ts";
+import { prompted, resetForTests as resetTipsForTests } from "./feature-tips.ts";
 
 Element.prototype.scrollIntoView ??= () => {};
 let width = 1440;
@@ -6687,6 +6687,13 @@ describe("recommendations hooks (GH-518)", () => {
       }
     });
 
+    it("scheduledTasks: the same prompt with a large paste counts as one, whatever the paste's id is", () => {
+      // Typed text is escaped, so a sent paste block cannot be typed into the box: call the trigger itself.
+      for (const id of ["aaaa", "bbbb", "cccc"]) prompted({} as never, { id: ID, cwd: "/p/demo" }, `${PROMPT}\n\n<pasted_content id="${id}">\nlong text\n</pasted_content id="${id}">\n`, []);
+      const stored = JSON.parse(localStorage.getItem("claude-ui.recommendations")!) as { prompts: { n: number }[] };
+      expect(stored.prompts.map((x) => x.n)).toEqual([3]);
+    });
+
     const PROJECTS = Array.from({ length: 8 }, (_, i) => `/p/repo${i}`);
     const openAnotherTab = async () => {
       await press({ key: "t", code: "KeyT", altKey: true });
@@ -6710,11 +6717,12 @@ describe("recommendations hooks (GH-518)", () => {
     });
 
     it.each([
-      ["three messages that quote one reply offer Discuss", false],
+      ["three messages that quote one reply offer Discuss with the reply's Markdown", false],
       ["a message without a quote resets the run", true],
     ])("discuss: %s", async (_name, unquoted) => {
       await emit({ type: "event", sessionId: ID, seq: 1, part: { type: "user_text", id: "u1", text: "go", images: [] } });
-      await emit({ type: "event", sessionId: ID, seq: 2, part: { type: "assistant_text", id: "m1:0", text: "Alpha beta", streaming: false } });
+      const REPLY = "Alpha beta\n\n- gamma\n- delta";
+      await emit({ type: "event", sessionId: ID, seq: 2, part: { type: "assistant_text", id: "m1:0", text: REPLY, streaming: false } });
       await emit({ type: "event", sessionId: ID, seq: 3, part: { type: "turn_result", id: "r1", durationMs: 1, usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0 }, isError: false } });
       await vi.waitFor(() => expect(el.querySelector("[data-discuss-part]")).not.toBeNull());
       const sendQuoted = async (question: string) => {
@@ -6734,18 +6742,26 @@ describe("recommendations hooks (GH-518)", () => {
       await act(async () => toastButton("Show me").click()); await settle();
       await vi.waitFor(() => expect(document.querySelector("[data-aside-overlay]")).not.toBeNull());
       expect(sent.some((m) => m.type === "session.prompt" || m.type === "discussion.point")).toBe(false);
+      const ask1 = () => document.querySelector<HTMLTextAreaElement>("[data-aside-overlay] textarea");
+      await vi.waitFor(() => expect(ask1()).not.toBeNull());
+      await typeInto(ask1()!, "why?");
+      await press({ key: "Enter" }, ask1()!);
+      await settle();
+      expect(sent).toContainEqual(expect.objectContaining({ type: "discussion.point", reply: REPLY }));
     });
 
-    const ask = async (seq: number, decision: "allow" | "deny") => {
-      const part = { type: "permission_request", id: `p${seq}`, requestId: `r${seq}`, toolUseId: `t${seq}`, tool: "bash", input: { command: "ls" }, suggestions: [], settled: false };
+    const ask = async (seq: number, decision: "allow" | "deny", tool = "bash") => {
+      const part = { type: "permission_request", id: `p${seq}`, requestId: `r${seq}`, toolUseId: `t${seq}`, tool, input: { command: "ls" }, suggestions: [], settled: false };
       await emit({ type: "event", sessionId: ID, seq: seq * 2, part }); await settleDom();
       const label = decision === "allow" ? /^Allow( once)?$/ : /^(Deny|No)/;
       await act(async () => [...el.querySelectorAll<HTMLElement>('[data-testid="permission-panel"] button')].find((b) => label.test(b.textContent!.trim()))!.click());
       await emit({ type: "event", sessionId: ID, seq: seq * 2 + 1, part: { ...part, settled: true, decision } }); await settle();
     };
-    const asEngine = (engine: string) => {
-      const s = { ...session, engine, permissionModes: ["default", "auto"] };
-      return remount({ "session.list": { sessions: [s], projects: ["/p/demo"] }, "session.subscribe": { logEpoch: "e1", session: s }, "models.list": { models: [{ value: "default", displayName: "Default", supportsAutoMode: true }] }, "permission.respond": { settled: true }, "session.setPermissionMode": { session: { ...s, permissionMode: "auto" } } });
+    const asEngine = (engine: string, extra: Partial<SessionListItem> = {}) => {
+      const s = { ...session, engine, permissionModes: ["default", "auto"], ...extra };
+      const opencode = { engine: "opencode", capabilities: { permissionModes: ["default"] }, permissionModes: ["default", "auto"] };
+      // The default permission mode `auto` is Claude's: it says nothing about OpenCode.
+      return remount({ "settings.get": { settings: { orchestration: {}, notifications: { desktop: false }, sessions: { defaultMode: "auto" } } }, "session.list": { sessions: [s], projects: ["/p/demo"], engines: [opencode] }, "session.subscribe": { logEpoch: "e1", session: s }, "models.list": { models: [{ value: "default", displayName: "Default", supportsAutoMode: true }] }, "permission.respond": { settled: true }, "session.setPermissionMode": { session: { ...s, permissionMode: "auto" } } });
     };
 
     it("openCodeAuto: four allows in a row offer Auto mode; Turn on sets it for the session", async () => {
@@ -6766,10 +6782,12 @@ describe("recommendations hooks (GH-518)", () => {
     it.each([
       ["a deny resets the count", "opencode", ["allow", "allow", "allow", "deny", "allow"]],
       ["a Claude session", "claude", ["allow", "allow", "allow", "allow"]],
-    ] as const)("openCodeAuto: not offered: %s", async (_name, engine, decisions) => {
-      const restore = await asEngine(engine);
+      ["a worker", "opencode", ["allow", "allow", "allow", "allow"], { coordinatorId: "c1" }],
+      ["the app's own tools", "opencode", ["allow", "allow", "allow", "allow"], {}, "mcp__claude-ui__inline_task"],
+    ] as const)("openCodeAuto: not offered: %s", async (_name, engine, decisions, extra = {}, tool: string = "bash") => {
+      const restore = await asEngine(engine, extra);
       try {
-        for (const [i, d] of decisions.entries()) await ask(i + 1, d);
+        for (const [i, d] of decisions.entries()) await ask(i + 1, d, tool);
         await settle();
         expect(toastText()).not.toContain("Let Auto mode decide");
       } finally {

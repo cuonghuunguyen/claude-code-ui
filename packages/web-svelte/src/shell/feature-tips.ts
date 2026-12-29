@@ -3,10 +3,12 @@ import { LOCAL_SIDE, engineOf, type ScheduleListResult } from "@claude-ui/protoc
 import { getDiscussions } from "@web/discussions.ts";
 import { PANE_IDS } from "@web/layout.ts";
 import { isPaneRef, isStandalone, parseRef } from "@web/pane-ref.ts";
+import { withoutPasteIds } from "@web/pasted-text.ts";
 import { popupUsed } from "@web/popup-window.ts";
 import { sideOfCwd } from "@web/project-settings.ts";
 import { takeQuoted } from "@web/quote-notes.ts";
 import { RULES, offer, pending, promptUse } from "@web/recommendations.ts";
+import { turnText } from "@web/store.ts";
 import { SCHEDULED_TAB, isAssistantCwd } from "@web/tabs.ts";
 import type { App } from "./app-types.ts";
 
@@ -37,6 +39,14 @@ function hash(text: string): string {
   return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
 }
 
+/** The Markdown of the turn that ends with part `partId`, as the Discuss button sends it. */
+function replyOf(app: App, sessionId: string, partId: string): string {
+  const view = app.conn.views[sessionId];
+  const items = (view?.order ?? []).map((id) => ({ kind: "part" as const, part: view!.parts.get(id)! })).filter((x) => !x.part.parentId);
+  const at = items.findIndex((x) => x.part.id === partId);
+  return at < 0 ? "" : turnText(items, at).slice(0, 4000);
+}
+
 /** The daemon took a prompt of the user. */
 export function prompted(app: App, s: { id: string; cwd: string }, text: string, images: string[]): void {
   const q = takeQuoted(s.id, text);
@@ -46,9 +56,10 @@ export function prompted(app: App, s: { id: string; cwd: string }, text: string,
     const n = prev?.partId === q.partId ? prev.n + 1 : 1;
     runs.set(s.id, { partId: q.partId, n });
     const used = Object.values(getDiscussions()).some((l) => l.length > 0);
-    if (offer("discuss", { n, used }, () => app.asides.startPointDraft(s.id, { partId: q.partId, title: q.title, reply: q.reply }))) return;
+    if (offer("discuss", { n, used }, () => app.asides.startPointDraft(s.id, { partId: q.partId, title: q.title, reply: replyOf(app, s.id, q.partId) }))) return;
   }
-  const normalized = text.trim().replace(/\s+/g, " ").toLowerCase();
+  // A pasted block gets a new id each time.
+  const normalized = withoutPasteIds(text).trim().replace(/\s+/g, " ").toLowerCase();
   if (images.length || normalized.length < MIN_PROMPT || normalized.startsWith("/")) return;
   const use = promptUse(hash(normalized));
   if (!pending("scheduledTasks") || !RULES.scheduledTasks.when({ ...use, available: true, tasks: 0 })) return;
@@ -73,7 +84,8 @@ export function approved(app: App, sessionId: string, tool: string, decision: st
   const mode = view?.permissionMode ?? info.permissionMode;
   const model = view?.model ?? info.model;
   const available = ["default", "acceptEdits", "config"].includes(mode) && app.send.modesFor("opencode", model, info.cwd).includes("auto");
-  const used = app.conn.sessionsMode === "auto" || app.conn.list.some((x) => engineOf(x) === "opencode" && x.permissionMode === "auto");
+  // Not the Default permission mode setting: that one is Claude's.
+  const used = app.conn.list.some((x) => engineOf(x) === "opencode" && x.permissionMode === "auto");
   offer("openCodeAuto", { n, available, used }, () => void app.send.configure({ type: "session.setPermissionMode", sessionId, mode: "auto" }));
 }
 
