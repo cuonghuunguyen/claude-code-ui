@@ -2,6 +2,8 @@
 
 The **Assistant** is a built-in session that operates claude-ui for you: it looks at your projects and sessions, starts and steers other sessions, watches them and tells you when one finishes or needs you, and changes settings. It is not a project and not a [coordinator](orchestration). It has **no access to a project until you approve it**.
 
+![The Assistant open over a session from the round button, answering which sessions are working](/screenshots/assistant.png)
+
 ## How to use
 
 1. Click **+** on the pinned **Assistant** group in the sidebar, under Focus. Or click the round Assistant button at the bottom right of the page (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>, <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> on macOS) to open it over the current page. On a phone, use the Assistant button in the drawer.

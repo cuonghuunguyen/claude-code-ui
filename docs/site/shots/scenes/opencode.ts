@@ -3,7 +3,7 @@ import type { ListResult, ModelInfo } from "@claude-ui/protocol";
 import { ALL_CAPABILITIES } from "@claude-ui/protocol";
 import type { Scene } from "../scene.ts";
 import { scene as newSession } from "./new-session.ts";
-import { MODES } from "../demo.ts";
+import { ASSISTANT, MODES } from "../demo.ts";
 
 const OC = { ...ALL_CAPABILITIES, permissionModes: ["config", "default", "acceptEdits"] as never[], planMeter: false, account: false, agents: true };
 const MODELS: ModelInfo[] = [
@@ -22,6 +22,7 @@ export const scene: Scene = {
       sessions: newSession.sessions.map((s) => s.info),
       projects: newSession.projects,
       recentProjects: [],
+      assistant: { cwd: ASSISTANT },
       permissionModes: [...MODES],
       engines: [
         { engine: "claude", capabilities: ALL_CAPABILITIES, permissionModes: [...MODES] },

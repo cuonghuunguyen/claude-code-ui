@@ -47,6 +47,8 @@ A machine (this computer, a WSL distro, a container or an SSH host) can have a n
 
 A **workspace** is a named set of projects. Use it to see only the projects of one job.
 
+![The workspace menu open at the top of the sidebar: All, two workspaces and New workspace](/screenshots/workspaces.png)
+
 1. Click the button at the top of the sidebar (it shows **All**) and choose **New workspace…**.
 2. Type a name, optionally an emoji, tick the projects and click **Save**.
 3. Switch with the same button, with <kbd>Ctrl/Cmd+Alt+O</kbd>, or with **Switch workspace…** in the [command palette](palette).
@@ -73,7 +75,7 @@ A new worktree also gets the gitignored files that the `.worktreeinclude` file a
 
 A long ticket summary is shortened, so a generated name is always valid. An error shows only for a name you typed or edited. A folder name is at most 64 characters, also when you check out an existing branch with the **Branch** tab.
 
-**Shift+click** the button, or pick **New worktree** in the project menu, to create one at once with a generated name.
+**Shift+click** the button to create one at once with a generated name.
 
 ### Merged repository group
 

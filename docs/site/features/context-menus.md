@@ -8,7 +8,7 @@ Right-click (or long press, or <kbd>Shift</kbd>+<kbd>F10</kbd> on the focused ro
 
 | Row | Items |
 | --- | --- |
-| Project | New session, New worktree (at once, generated name), Create worktree…, Needs attention only, Archive idle sessions older than 1, 7 or 30 days, Clean up…, Remove from list (files stay) |
+| Project | New session, Create worktree…, Copy path, Change name and icon…, Project settings…, Needs attention only, Archive idle sessions older than 1, 7 or 30 days, Clean up…, Remove from list (files stay) |
 | Worktree | New session, Needs attention only, the same archive items, Delete worktree… |
 | Session | Rename, Archive, Copy session ID, Close tab, Delete… |
 | Worker | Close worker, Remove worker… (with an option to remove its worktree too) |

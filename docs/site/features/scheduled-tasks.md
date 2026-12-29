@@ -2,6 +2,8 @@
 
 A scheduled task starts a new session with a saved prompt, or continues an existing one, at the times you set, with no browser open. Use it for work that repeats, for example triage of new issues each morning.
 
+![The Scheduled page: three tasks, one selected with its next runs and run history](/screenshots/scheduled.png)
+
 ## Create a task
 
 1. Open **Scheduled** in the sidebar (or the command palette: "Open Scheduled"), or run **New scheduled task** in the command palette.

@@ -92,7 +92,7 @@ Every test carries at least one keep-group tag. `vitest.config.ts` declares the 
 | Trigger | Runs |
 |---|---|
 | Pull request | `npm run typecheck`, then `vitest run --changed origin/<base>` (same selection as `test:branch`; a `forceRerunTriggers` file in the diff, the workflow file included, runs the full suite) |
-| Push to a `release-*` branch, a `v*` tag, manual run | `npm run typecheck`, then `npm test` (full suite) |
+| Push to a `release-*` branch, a `v*` tag, manual run | `npm run typecheck`, then `npm test` (full suite), then `npm run pack-check` (installs and starts the packed npm package) |
 | Tag `desktop-v*`, manual run | `.github/workflows/desktop-release.yml` (`docs/desktop-release.md`): builds the installers on Linux, macOS and Windows; a tag also creates the draft release with `latest.json`. No tests run there: the check is that the three builds pass |
 | Pull request touching `packages/desktop/**` (and the daemon files the app bundles), manual run | `.github/workflows/desktop.yml`: builds two test versions of the desktop app and runs its smoke test (`packages/desktop/smoke`, journey 13) on Linux, macOS and Windows |
 

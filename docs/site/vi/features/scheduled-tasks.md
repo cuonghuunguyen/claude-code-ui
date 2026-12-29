@@ -2,6 +2,8 @@
 
 Tác vụ theo lịch mở một phiên mới với prompt đã lưu, hoặc tiếp tục một phiên có sẵn, vào giờ bạn đặt, không cần mở trình duyệt. Dùng cho việc lặp lại, ví dụ phân loại issue mới mỗi sáng.
 
+![Trang Lịch chạy: ba tác vụ, một tác vụ đang chọn với các lần chạy tiếp theo và lịch sử chạy](/screenshots/scheduled.png)
+
 ## Tạo tác vụ {#create-a-task}
 
 1. Mở **Lịch chạy** ở thanh bên (hoặc bảng lệnh: "Mở Lịch chạy"), hoặc chạy **Tác vụ theo lịch mới** trong bảng lệnh.

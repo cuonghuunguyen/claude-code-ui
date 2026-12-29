@@ -47,6 +47,8 @@ Một máy (máy này, distro WSL, container hoặc máy chủ SSH) cũng có th
 
 **Không gian làm việc** là một nhóm dự án có tên. Dùng nó để chỉ thấy các dự án của một công việc.
 
+![Menu không gian làm việc mở ở đầu thanh bên: All, hai không gian làm việc và mục tạo mới](/screenshots/workspaces.png)
+
 1. Bấm nút ở đầu thanh bên (đang ghi **Tất cả**) và chọn **Không gian làm việc mới…**.
 2. Nhập tên, chọn emoji nếu muốn, đánh dấu các dự án và bấm **Lưu**.
 3. Đổi bằng chính nút đó, bằng <kbd>Ctrl/Cmd+Alt+O</kbd>, hoặc bằng **Đổi không gian làm việc…** trong [bảng lệnh](palette).
@@ -71,7 +73,7 @@ Worktree mới cũng nhận các tệp bị gitignore mà tệp `.worktreeinclud
 
 Tóm tắt ticket dài sẽ được rút ngắn, nên tên được tạo luôn hợp lệ. Lỗi chỉ hiện với tên do bạn gõ hoặc sửa. Tên thư mục dài tối đa 64 ký tự, kể cả khi bạn checkout nhánh có sẵn bằng tab **Nhánh**.
 
-**Shift+click** vào nút, hoặc chọn **Worktree mới** trong menu dự án, để tạo ngay một worktree với tên tự tạo.
+**Shift+click** vào nút để tạo ngay một worktree với tên tự tạo.
 
 ### Nhóm kho gộp {#merged-repository-group}
 
