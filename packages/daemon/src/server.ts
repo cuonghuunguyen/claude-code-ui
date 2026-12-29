@@ -484,10 +484,10 @@ export function createDaemon(opts: {
     // /clear: the new session is listed; tabs that show the old one follow its session_cleared part.
     onCleared: (heir: Session, from: Session) => {
       track(heir);
-      // Workers, queued events and the server's binding follow the live query (orchestration "/clear").
       // Before anything reads the heir's links.
       const inherited = lineage.inherit(from.id);
       if (inherited.fromScheduled) saveSettings(() => settings.set(heir.id, inherited));
+      // Workers, queued events and the server's binding follow the live query (orchestration "/clear").
       orchestration.handOver(from.id, heir.id);
       daemonMcp.handOver(from.id, heir.id);
       // Watches (as the watched session and as the Assistant), queued events and notices follow the heir.

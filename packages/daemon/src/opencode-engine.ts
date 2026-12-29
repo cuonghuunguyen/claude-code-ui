@@ -80,6 +80,9 @@ const ENDED_SUBAGENT = "The background subagent ended";
  */
 export const brokenState = (err: unknown) => err instanceof OpenCodeHttpError && err.status === 499;
 /** A provider read still answered 499 after the folder's instance was disposed: OpenCode's provider state is broken server-wide (only a restart clears it). */
+/** How long a daemon tool's card waits for the call's input, in steps of 50 ms. */
+const INPUT_WAIT_STEPS = 100;
+
 export class ProviderStateBroken extends Error {
   constructor() {
     super("OpenCode's provider state is broken for the whole server");
@@ -390,6 +393,8 @@ class OpenCodeSession implements EngineSession {
   private usage: { tokens: NonNullable<OpenCodeMessage["info"]["tokens"]>; providerID: string; modelID: string } | undefined;
   /** The MCP servers attached to OpenCode: orchestration (on, no unkept Aside) and claude-ui (a tool group enabled); `writtenMcp`: those the last block written has rules for. */
   private mcpOn = new Set<McpServerKey>();
+  /** Asks that waited for their input once (`awaitsInput`). */
+  private readonly inputAwaited = new Set<string>();
   private writtenMcp: Set<McpServerKey>;
   private attaching: Promise<void> | undefined;
   /** The assistant message OpenCode aborted on its own in this turn (no Stop, no `session.error`). */
@@ -1609,6 +1614,30 @@ class OpenCodeSession implements EngineSession {
     else if (e.type === "todo.updated") this.session.emit(this.mapper.todos(p.sessionID, p.todos as OpenCodeTodo[]));
   }
 
+  /**
+   * OpenCode 1 can ask before its event with the call's input (an MCP tool asks as it starts). A daemon tool's card is made from the input, so it waits for it:
+   * without one the user would approve an empty card. `true`: the wait is under way, or the ask is gone.
+   */
+  private awaitsInput(e: PermissionAsked): boolean {
+    const callId = e.tool?.callID;
+    if (!callId || !isDaemonCardTool(mapTool(e.permission, e.metadata).tool)) return false;
+    const has = () => {
+      const c = this.mapper.call(callId);
+      return c?.type === "tool_call" && !!Object.keys(c.input as object).length;
+    };
+    if (has() || this.inputAwaited.has(e.id)) return false;
+    this.inputAwaited.add(e.id);
+    // Marks the ask as taken: a resync lists it again.
+    this.reqs.set(e.id, { kind: "permission", permission: e.permission, callId, sessionId: e.sessionID });
+    void (async () => {
+      for (let i = 0; i < INPUT_WAIT_STEPS && !has() && this.reqs.has(e.id); i++) await new Promise((r) => setTimeout(r, 50));
+      // Answered or stopped meanwhile.
+      if (this.reqs.delete(e.id)) this.askPermission(e);
+      this.inputAwaited.delete(e.id);
+    })();
+    return true;
+  }
+
   private askPermission(e: PermissionAsked) {
     // `reqs` without a pending request: the worker_start card is being made.
     if (this.session.pendingRequest(e.id) || this.reqs.has(e.id)) return;
@@ -1622,6 +1651,7 @@ class OpenCodeSession implements EngineSession {
       if (e.tool?.callID) this.denyInline(e.tool.callID);
       return this.post(`/permission/${e.id}/reply`, { reply: "reject", message: DONT_ASK });
     }
+    if (this.awaitsInput(e)) return;
     const call = e.tool?.callID ? this.mapper.call(e.tool.callID) : undefined;
     const mapped = call?.type === "tool_call" ? call : undefined;
     // The ask can come before the call has its input (the call is still pending): the permission's own metadata then names it (bash: the command).

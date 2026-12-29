@@ -2139,6 +2139,21 @@ describe("OpenCode claude-ui tools (GH-709)", { timeout: TEST_MS }, () => {
     expect(s.find("permission_request")).toMatchObject({ tool: "mcp__claude-ui__schedule_create", suggestions: [], title: 'Create scheduled task "Triage"' });
   });
 
+  it("schedule_create: an ask that comes before the call has its input still shows the task on the card", { tags: ["regression"] }, async () => {
+    const d = await boot({ script: ["text"] });
+    const s = await d.open();
+    const name = mcpName(s.id, "claude-ui");
+    await attached(d, s.id, "claude-ui");
+    await s.prompt("hi");
+    await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    const call = { id: "prt_sc", sessionID: s.id, messageID: "msg_sc", type: "tool", callID: "call_sc", tool: `${name}_schedule_create`, state: { status: "pending", input: {} as object } };
+    const part = (state: object) => ({ type: "message.part.updated", properties: { part: { ...call, state } } });
+    await d.fake("/__emit", { directory: d.project, events: [part(call.state), { type: "permission.asked", properties: { id: "per_sc", sessionID: s.id, permission: call.tool, patterns: ["*"], always: ["*"], metadata: {}, tool: { messageID: "msg_sc", callID: "call_sc" } } }] });
+    await d.fake("/__emit", { directory: d.project, events: [part({ status: "running", input: { name: "Triage", prompt: "p", schedule: { kind: "manual" } }, time: { start: 1 } })] });
+    await until(() => !!s.find("permission_request"));
+    expect(s.find("permission_request")).toMatchObject({ title: 'Create scheduled task "Triage"', input: { name: "Triage" }, details: expect.arrayContaining([{ label: "Prompt", value: "p" }]) });
+  });
+
   it("writes the block again for a session whose stored block lacks a claude-ui tool", { tags: ["regression"] }, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "ocp-old-")));
     const project = join(root, "project");
