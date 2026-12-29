@@ -453,6 +453,29 @@ it("the palette lists a session's slash commands only while they can run, and Fo
   expect(sent.find((m) => m.type === "session.fork")).toEqual({ type: "session.fork", sessionId: CLAUDE });
 });
 
+it("the palette's Usage row of an Engine without a plan meter shows only while the context meter is there (GH-1476)", { tags: ["regression"] }, async () => {
+  await mount(tabHash(OC));
+  const event = async (seq: number, part: object) => {
+    await act(async () => (opts as { onEvents?: (es: unknown[]) => void }).onEvents!([{ type: "event", sessionId: OC, seq, part }]));
+    await settle();
+  };
+  const press = async (target: EventTarget, init: KeyboardEventInit) => {
+    await act(async () => void target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...init })));
+    await settle();
+  };
+  const openPalette = () => press(window, { key: "k", code: "KeyK", ctrlKey: true });
+  const usageRow = () => [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.trim().startsWith("Usage"));
+  await event(1, { type: "user_text", id: "u1", text: "x", images: [] });
+  await event(2, { type: "context_usage", id: "context_usage", usage: { totalTokens: 5000, maxTokens: 100000, percentage: 5, categories: [] } });
+  await openPalette();
+  expect(usageRow()).toBeDefined();
+  await press(document.querySelector('[data-testid="palette-input"]')!, { key: "Escape" });
+  await event(3, { type: "session_state", id: "st", state: "needs_input" });
+  await event(4, { type: "permission_request", id: "perm1", requestId: "r1", toolUseId: "t1", tool: "Bash", input: { command: "ls" }, suggestions: [], settled: false });
+  await openPalette();
+  expect(usageRow()).toBeUndefined();
+});
+
 it("/memory of a session of another computer opens no file of this one and says so", async () => {
   const capabilities = { ...ALL_CAPABILITIES, appCommands: CLAUDE_APP_COMMANDS };
   list = { sessions: [{ ...item(CLAUDE, "claude"), cwd: "/p/side", capabilities }], projects: ["/p/side"], engines: [claude], sideEngines: { "ssh:box": [claude] }, cwdSides: { "/p/side": "ssh:box" }, sides: [{ id: "local", label: "Local", state: "ready" }, { id: "ssh:box", label: "Box", state: "ready" }] };

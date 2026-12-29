@@ -202,9 +202,12 @@ export function createAlerts(app: App): AlertsSlice {
   function showQuickCompact(sessionId: string) {
     reopenMenu(sessionRow(sessionId), '[data-testid="action-quick-compact"]');
   }
+  const contextMeter = (sessionId: string) => document.querySelector<HTMLElement>(`[data-testid="session-area"] [data-session-id="${CSS.escape(sessionId)}"] [data-testid="context-meter"]`);
   /** The recommendation's button: the context meter of the session's area opens. */
   function openContextMeter(sessionId: string) {
-    document.querySelector<HTMLElement>(`[data-testid="session-area"] [data-session-id="${CSS.escape(sessionId)}"] [data-testid="context-meter"]`)?.click();
+    const meter = contextMeter(sessionId);
+    meter?.click();
+    return !!meter;
   }
   function offerPush() {
     const needed = app.conn.follows.takeHiddenNeed();
@@ -315,6 +318,7 @@ export function createAlerts(app: App): AlertsSlice {
       slept = true;
       if (app.conn.follows.connection() > 1) offerKeepAwake();
     },
+    contextMeter,
     openContextMeter,
     quickCompactFacts,
     showQuickCompact,

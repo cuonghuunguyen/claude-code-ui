@@ -23,7 +23,7 @@ Một ô tìm kiếm cho lệnh, phiên, tệp và nội dung tin nhắn.
 
 ## Cần biết {#good-to-know}
 
-- Chỉ các lệnh phù hợp ở thời điểm hiện tại mới được liệt kê. Ví dụ, Tua lại bị ẩn khi Claude đang làm việc. Lệnh của phiên chỉ hiện khi đang mở một phiên, và chỉ khi engine của phiên có lệnh đó.
+- Chỉ các lệnh phù hợp ở thời điểm hiện tại mới được liệt kê. Ví dụ, Tua lại bị ẩn khi Claude đang làm việc. Lệnh của phiên chỉ hiện khi đang mở một phiên, và chỉ khi engine của phiên có lệnh đó. **Tệp hướng dẫn** và **Mức sử dụng** cũng có thể hiện ở tab phiên mới.
 - Các lệnh git hiện trong kho git. Rollback, Checkout, Merge và Rebase mở hộp thoại tương ứng hoặc danh sách nhánh trong Đồ thị git, để bạn chọn nhánh ở đó. **Thêm phần chọn vào chat** hiện khi có dòng diff được chọn trong Thay đổi, và **Đổi tài khoản Claude…** hiện khi có từ hai tài khoản.
 - Nhiều lệnh không có phím tắt mặc định; trang [Phím tắt](../reference/shortcuts#commands-without-a-default-key) liệt kê chúng. Gán phím trong **Phím tắt**.
 - **Chuyển … sang cửa sổ nổi** chuyển một loại khung; **Mở phiên trong cửa sổ nổi** chuyển phiên. Xem [Khung & bố cục](panes#a-popup-window).

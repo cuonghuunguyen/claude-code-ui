@@ -23,7 +23,7 @@ One search box for commands, sessions, files and message text.
 
 ## Good to know
 
-- Only commands that make sense right now are listed. For example, Rewind is hidden while Claude works. Commands of a session show only while a session is open, and only when its engine has them.
+- Only commands that make sense right now are listed. For example, Rewind is hidden while Claude works. Commands of a session show only while a session is open, and only when its engine has them. **Instruction files** and **Usage** can also show on the New session tab.
 - The git commands show in a git repository. Rollback, Checkout, Merge and Rebase open the matching dialog or the branch list in the Git graph, so you pick the branch there. **Add selection to chat** shows while diff lines are selected in Changes, and **Switch Claude account…** with two or more accounts.
 - Many commands have no default key; the [Keyboard shortcuts](../reference/shortcuts#commands-without-a-default-key) page lists them. Bind one in **Keyboard shortcuts**.
 - **Move … to popup window** moves a kind of pane; **Open session in popup window** moves the session. See [Panes & layout](panes#a-popup-window).

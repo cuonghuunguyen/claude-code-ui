@@ -439,7 +439,9 @@ export function createCmds(app: App): CmdsSlice {
     const item = onScreen && conn.list.find((x) => x.id === onScreen.id);
     // `view` above is read first: compactGateFor reads the follow module's views, which are not reactive.
     const compacts = main && item?.transcript && [undefined, "background"].includes(app.asides.compactGateFor(item.id, item.state)) && !app.asides.compactingIds.has(item.id);
-    const usage = () => (send.shownCaps.planMeter ? (meterUsage ? () => openDialog("usage") : undefined) : onScreen && (() => alerts.openContextMeter(onScreen.id)));
+    // The context meter is gone while a request replaces the prompt box, and in a subagent view; the latter only the DOM knows, read as the palette opens.
+    const meterRow = (id: string) => view?.state !== "needs_input" && (!palette || alerts.contextMeter(id)) ? () => void (alerts.openContextMeter(id) || setToast(t("app.slash.noUsage"))) : undefined;
+    const usage = () => (send.shownCaps.planMeter ? (meterUsage ? () => openDialog("usage") : undefined) : onScreen && meterRow(onScreen.id));
     return appCommands({
       newScheduled: main ? () => app.scheduled.create() : undefined,
       renameSession: main && item?.transcript ? () => openDialog("rename", undefined, item.id) : undefined,
