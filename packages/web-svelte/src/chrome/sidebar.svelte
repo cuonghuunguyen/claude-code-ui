@@ -182,7 +182,8 @@
     if (!search) return;
     const p = parseSessionQuery(search.text);
     const next = p.text ? `${p.text} ` : "";
-    if (p.tags.length) count("searchFilter");
+    // `/resume` adds `@project=` itself: only another filter is the user's.
+    if (p.tags.some((x) => x.key !== "project")) count("searchFilter");
     tags = p.tags.reduce(addTag, [] as FilterTag[]);
     text = next;
     const input = searchEl;

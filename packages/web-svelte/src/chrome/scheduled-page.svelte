@@ -123,7 +123,7 @@
   }
   $effect(() => {
     const a = asked;
-    if (a) untrack(() => (a.session ? openForm(undefined, a.session) : guard(() => void select(a.id!, true))));
+    if (a) untrack(() => (a.id ? guard(() => void select(a.id!, true)) : openForm(undefined, a.session)));
   });
 
   let forms = 0;

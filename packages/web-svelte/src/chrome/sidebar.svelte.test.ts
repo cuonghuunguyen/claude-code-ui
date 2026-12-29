@@ -2,7 +2,7 @@
 import { flushSync, mount, unmount, type ComponentProps } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem, SessionState, Worktree } from "@claude-ui/protocol";
-import { resetPageForTests, setRecommendationHost } from "@web/recommendations.ts";
+import { resetPageForTests, seen, setRecommendationHost } from "@web/recommendations.ts";
 import Host from "./sidebar-host.svelte";
 import type SessionList from "./sidebar.svelte";
 
@@ -411,6 +411,15 @@ describe("session search filters", () => {
     } finally {
       setRecommendationHost(undefined);
     }
+  });
+
+  it.each([
+    ["@project=web ", 0],
+    ["@project=web @status=running ", 1],
+  ])("/resume (%s): only a filter the user typed counts as used", (text, used) => {
+    resetPageForTests();
+    render({ search: { text, seq: 1 } });
+    expect(seen("searchFilter")).toBe(used);
   });
 
   it("@ lists the filter names; Enter picks one and lists its values; Enter makes a chip that filters the list", async () => {

@@ -24,6 +24,7 @@ To close the idle tabs of one group, right-click its group chip and pick **Clean
 - Active, pinned, running and unread tabs, and tabs with an unsent draft, are always kept. Closing a tab does not stop its session.
 - Removing a worktree with work needs an extra tick: **Discard uncommitted files and unpushed commits**. A merged branch can be deleted with it (**Also delete branch**, off by default).
 - The scan is fast, and it does not slow the status bar. A branch that was squash-merged counts as merged, so its worktree is **Safe**. The status of a worktree is cached for display; removing always checks again.
+- A worktree or worker is **Blocked** while the worker tree that uses it is busy: the root coordinator or one of its workers runs, needs input, works in the background or is starting. The row names the worker ("Worker *name* or its coordinator is still running"). A plain session that runs in the worktree blocks it too. Run Clean up again when the tree is idle.
 - Removing a worktree runs in the background: every queued row shows **Removing…**.
 - Any linked worktree inside your roots can be removed, also one made by hand or by another tool. A locked or symlinked one is **Blocked**.
 - **Clean up…** of a merged repository group (one repository on several Sides) lists the worktrees and workers of every Side. The main row of each Side has its own **Clean up…**. See [Merged repository group](projects#merged-repository-group).

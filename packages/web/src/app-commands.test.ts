@@ -188,6 +188,53 @@ it("Fork from message is offered only with forkAt and forks the picked prompt (G
   expect(appCommands(ctx()).some((i) => i.id === "session.fork")).toBe(false);
 });
 
+it.each([
+  ["scheduled.new", "newScheduled", "New scheduled task"],
+  ["session.rename", "renameSession", "Rename session"],
+  ["session.quickCompact", "quickCompact", "Quick compact"],
+  ["session.export", "exportTranscript", "Export transcript"],
+  ["session.popup", "popupSession", "Open session in popup window"],
+  ["memory.open", "openMemory", "Instruction files"],
+  ["status.open", "openStatus", "Status"],
+  ["usage.open", "openUsage", "Usage"],
+  ["session.fork", "forkSession", "Fork session"],
+] as const)("%s is listed only with its callback and runs it (GH-1476)", (id, field, title) => {
+  expect(appCommands(ctx()).some((i) => i.id === id)).toBe(false);
+  const fn = vi.fn();
+  const rows = appCommands(ctx({ [field]: fn })).filter((i) => i.id === id);
+  expect(rows.map((i) => i.title)).toEqual([title]);
+  "run" in rows[0]! && rows[0].run();
+  expect(fn).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["thinking.toggle", "thinking", "thinking"],
+  ["timestamps.toggle", "timestamps", "timestamps"],
+] as const)("%s is titled by the current state (GH-1476)", (id, field, word) => {
+  expect(appCommands(ctx()).some((i) => i.id === id)).toBe(false);
+  const title = (shown: boolean) => appCommands(ctx({ [field]: { shown, toggle: vi.fn() } })).find((i) => i.id === id)!.title;
+  expect(title(false)).toBe(`Show ${word}`);
+  expect(title(true)).toBe(`Hide ${word}`);
+});
+
+it("forkAt wins over the whole-session fork: one session.fork row (GH-1476)", () => {
+  const rows = appCommands(ctx({ forkAt: vi.fn(), forkSession: vi.fn() })).filter((i) => i.id === "session.fork");
+  expect(rows).toHaveLength(1);
+  expect("page" in rows[0]!).toBe(true);
+});
+
+it("a bound key runs a new command, and nothing for a disabled one (GH-1476)", () => {
+  bind("aside.ask", "mod+alt+j");
+  const press = { key: "j", code: "KeyJ", ctrlKey: true, metaKey: false, altKey: true, shiftKey: false } as KeyboardEvent;
+  const macPress = { ...press, ctrlKey: false, metaKey: true } as KeyboardEvent;
+  const find = (c: CommandContext) => shortcutFor(appCommands(c), press)?.id ?? shortcutFor(appCommands(c), macPress)?.id;
+  const askAside = vi.fn();
+  expect(find(ctx({ askAside }))).toBe("aside.ask");
+  const c = ctx({ askAside });
+  expect(find({ ...c, session: { ...c.session!, capabilities: { ...ALL_CAPABILITIES, fork: false } } })).toBeUndefined();
+  resetAll();
+});
+
 it("without a shown session only the app-level commands remain", () => {
   const items = appCommands(ctx({ session: undefined, panels: false, canQuickOpen: false, tabs: ["new"], activeId: "new", sessions: [] }));
   expect(items.map((i) => i.id)).toEqual(["session.new", "file.openPath", "tab.close", "tab.goto1", "tab.gotoLast", "shortcuts.open", "settings.open", "guide.start", "tips.reset", "sidebar.toggle", "signal.toggle", "layout.reset"]);

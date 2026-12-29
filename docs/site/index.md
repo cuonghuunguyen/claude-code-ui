@@ -21,7 +21,7 @@ hero:
 
 features:
   - title: Many sessions, one screen
-    details: Sessions in tabs, grouped by project. They keep running when you close the browser.
+    details: Sessions in tabs, grouped by project. They keep running when you close the browser. Workspaces group your projects; popup windows use your second screen.
   - title: Same rules as Claude Code
     details: Same permission prompts, modes, models, slash commands, skills and /rewind.
   - title: Answer from anywhere
@@ -30,6 +30,8 @@ features:
     details: File tree and editor, diffs, a git graph and a real terminal next to the chat.
   - title: Your phone too
     details: Open it over Tailscale and install it as an app on Android or iOS.
+  - title: Work without you
+    details: Scheduled tasks start sessions at the times you set. The Assistant watches them and tells you what needs you.
   - title: Private
     details: No cloud, no relay, no telemetry. Your code and chats stay on your machine.
 ---

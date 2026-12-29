@@ -10,7 +10,7 @@ Hai đồng hồ nhỏ cho biết bạn còn lại bao nhiêu.
 ## Mức dùng gói {#plan-usage}
 
 1. Nhìn vào vòng tròn ở góc trên bên phải. Nó hiển thị một phần trăm.
-2. Bấm vào để xem mọi cửa sổ, như **Phiên hiện tại** và **Tuần hiện tại (mọi model)**, kèm thời điểm mỗi cửa sổ đặt lại.
+2. Bấm vào để xem mọi cửa sổ, như **Current session** và **Current week (all models)**, kèm thời điểm mỗi cửa sổ đặt lại.
 3. Vòng tròn chuyển thành biểu tượng cảnh báo khi bạn gần chạm giới hạn, và hiển thị **Đã đạt giới hạn** khi bạn chạm giới hạn.
 
 Với `CLAUDE_CODE_OAUTH_TOKEN` (từ `claude setup-token`), vòng tròn hiển thị cửa sổ phiên và cửa sổ tuần sau một lượt, hoặc vòng tròn xám với **–** trước đó: token đó không đọc được mức dùng gói. Chạy `claude login` để xem mọi cửa sổ.

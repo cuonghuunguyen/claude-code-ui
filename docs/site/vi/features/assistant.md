@@ -4,14 +4,14 @@
 
 ## Cách dùng {#how-to-use}
 
-1. Bấm **+** ở nhóm **Assistant** được ghim trên thanh bên, dưới Focus. Hoặc bấm nút tròn Assistant ở góc dưới bên phải trang (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>, trên macOS <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>) để mở nó đè lên trang hiện tại. Trên điện thoại, dùng nút Assistant trong ngăn kéo.
+1. Bấm **+** ở nhóm **Trợ lý** (Assistant) được ghim trên thanh bên, dưới Focus. Hoặc bấm nút tròn Assistant ở góc dưới bên phải trang (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>, trên macOS <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>) để mở nó đè lên trang hiện tại. Trên điện thoại, dùng nút Assistant trong ngăn kéo.
 2. Chọn engine và model trong bản nháp mới như ở phiên mới: Claude hoặc OpenCode.
 3. Hỏi bằng lời thường, ví dụ: "Phiên nào đang chờ tôi?", "Bắt đầu một phiên trong *dự án* sửa test đang lỗi và báo tôi khi xong", "Bật thông báo ở đâu?", "Mỗi ngày làm việc lúc 9 giờ, phân loại các issue mới trong *dự án*".
-4. Khi Assistant cần một dự án chưa có quyền, một thẻ hỏi bạn **Approve** hoặc **Deny**.
+4. Khi Assistant cần một dự án chưa có quyền, một thẻ hỏi bạn **Cho phép** hoặc **Từ chối**.
 
 ## Quyền truy cập {#access}
 
-- Mỗi dự án có **Assistant access** trong Project settings: bật hoặc tắt. Mặc định tắt. Dự án không có quyền chỉ được nêu tên; phiên, tệp, log và cài đặt của nó vẫn bị ẩn với Assistant.
+- Mỗi dự án có **Quyền của Trợ lý** trong Cài đặt dự án: bật hoặc tắt. Mặc định tắt. Dự án không có quyền chỉ được nêu tên; phiên, tệp, log và cài đặt của nó vẫn bị ẩn với Assistant.
 - Quyền áp dụng cho thư mục bên trong dự án và các worktree của nó. Dự án lồng bên trong không nhận quyền của dự án cha.
 - Với OpenCode, quyền tính theo từng nhà cung cấp: phiên trên một nhà cung cấp không cấp quyền cho nhà cung cấp khác.
 - Assistant có thể xin quyền cho nhiều dự án trong một thẻ. Dự án của một [môi trường](wsl-docker) (side) đã kết nối được liệt kê kèm side; thẻ nêu tên side.
@@ -34,9 +34,9 @@
 
 ## Phiên nó bắt đầu hoặc theo dõi {#sessions-it-started-or-watches}
 
-- Prompt do Assistant gửi hiện chú thích **from Assistant**. Hàng trên thanh bên có biểu tượng robot và phần đầu phiên có chip **Assistant**.
-- Assistant không bao giờ trả lời câu hỏi, duyệt kế hoạch hay yêu cầu quyền của một phiên. Các yêu cầu đó hiện trong cuộc trò chuyện Assistant, ở thanh **Waiting for you in watched sessions**, và bạn trả lời ở đó hoặc trong phiên.
-- Phần đầu Assistant hiện **Watching N**. Mở nó để xem các phiên được theo dõi và bấm **Unwatch**, hoặc **Unwatch all**. Trên phiên được theo dõi, chip **Watched** ở phần đầu và mục menu **Stop Assistant watch** làm điều tương tự.
+- Prompt do Assistant gửi hiện chú thích **từ Trợ lý**. Hàng trên thanh bên có biểu tượng robot và phần đầu phiên có chip **Trợ lý**.
+- Assistant không bao giờ trả lời câu hỏi, duyệt kế hoạch hay yêu cầu quyền của một phiên. Các yêu cầu đó hiện trong cuộc trò chuyện Assistant, ở thanh **Đang chờ bạn trong các phiên được theo dõi**, và bạn trả lời ở đó hoặc trong phiên.
+- Phần đầu Assistant hiện **Đang theo dõi N**. Mở nó để xem các phiên được theo dõi và bấm **Bỏ theo dõi**, hoặc **Bỏ theo dõi tất cả**. Trên phiên được theo dõi, chip **Theo dõi** ở phần đầu và mục menu **Dừng Trợ lý theo dõi** làm điều tương tự.
 
 ## Phiên Codex {#codex}
 
@@ -46,6 +46,6 @@ Khi [Codex](codex) (thử nghiệm) đang bật, Assistant khởi động và đ
 
 - Assistant có thư mục riêng trong [thư mục cấu hình](../reference/cli#files) và chỉ đọc cài đặt, skill, plugin và máy chủ MCP cấp người dùng của Claude, không đọc `CLAUDE.md` của dự án.
 - Nó ghi chú giữa các lượt (`notes_write`) để cuộc trò chuyện dài không lạc hướng.
-- Ẩn nút Assistant trong **Cài đặt › Giao diện › Bong bóng Assistant**. Nút không hiện trong cửa sổ popup hoặc trên màn hình hẹp hơn 640 px (dùng nút trong ngăn kéo).
+- Ẩn nút Assistant trong **Cài đặt › Giao diện › Bong bóng Trợ lý**. Nút không hiện trong cửa sổ nổi hoặc trên màn hình hẹp hơn 640 px (dùng nút trong ngăn kéo).
 - `/clear` dùng được trong lớp phủ như trong tab: lớp phủ chuyển sang phiên mới. Cuộc trò chuyện mới bắt đầu một phiên Assistant mới ngay trong lớp phủ. `/btw` không dùng được ở đó.
 - Với OpenCode, các công cụ mod, máy chủ MCP và skill đổi cài đặt của Claude Code, không phải của OpenCode.

@@ -44,6 +44,9 @@ With the daemon running, other terminals can ask it: `claude-ui status`, `claude
 - [Addons](https://claudecodeui.cuonghuunguyen.app/features/addons): themes, panes, a band, slash commands and drawings for code blocks, installed from git.
 - [Inline visualizations](https://claudecodeui.cuonghuunguyen.app/features/visualize): Claude draws charts, diagrams and small widgets in its replies, in a sandboxed frame.
 - Windows with WSL, and Docker containers, from one install.
+- [Scheduled tasks](https://claudecodeui.cuonghuunguyen.app/features/scheduled-tasks) start a session at the times you set; the [Assistant](https://claudecodeui.cuonghuunguyen.app/features/assistant) operates the app for you.
+- [Workspaces](https://claudecodeui.cuonghuunguyen.app/features/projects#workspaces) group projects; [popup windows](https://claudecodeui.cuonghuunguyen.app/features/panes#a-popup-window) put a session or a pane on another screen.
+- [Discuss](https://claudecodeui.cuonghuunguyen.app/features/discussion) parts of a reply in side chats. Also runs OpenCode and, experimentally, Codex.
 
 Read more:
 [Install & first run](https://claudecodeui.cuonghuunguyen.app/guide/install) ·

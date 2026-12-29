@@ -33,8 +33,8 @@ import { promptDraft, shownState, timeline } from "@web/store.ts";
 import { saveDraft, saveDraftImages } from "@web/drafts.ts";
 import { FOCUS_TAB, isAppPage, NEW_TAB, SCHEDULED_TAB, closeTargets, projectName } from "@web/tabs.ts";
 import { modesOf } from "@web/toolbar-logic.ts";
-import { loadThinking, toggleThinking } from "@web/thinking.ts";
-import { loadTimestamps, toggleTimestamps } from "@web/timestamps.ts";
+import { toggleThinking } from "@web/thinking.ts";
+import { toggleTimestamps } from "@web/timestamps.ts";
 import { downloadText } from "@web/download.ts";
 import { exportFileName, transcriptMarkdown } from "@web/transcript-export.ts";
 import { canSplit } from "@web/workspace-layout.ts";
@@ -44,6 +44,8 @@ import type { PlanAccounts, PlanProject } from "@/composer/plan-meter.types.ts";
 import { changesFocus } from "@/lib/runes/changes-focus.svelte";
 import { editorStore } from "@/lib/runes/editor-store.svelte";
 import { locale, t } from "@/lib/runes/i18n.svelte";
+import { thinkingShown } from "@/lib/runes/thinking.svelte";
+import { timestampsShown } from "@/lib/runes/timestamps.svelte";
 import { keymap } from "@/lib/runes/keymap.svelte";
 import type { App, CmdsSlice, Owner } from "./app-types.ts";
 
@@ -329,11 +331,10 @@ export function createCmds(app: App): CmdsSlice {
     d === "mcp" ? openMcp() : d === "plugins" ? openPlugins() : d === "addons" ? openAddons() : d === "resume" ? openResume(arg) : d === "shells" ? openShells() : d === "skills" ? openSkills() : openSessionCommand(d, arg, sessionId);
   // The dialog lists the commands of its session (none on the new-session tab), plus the ones the web app handles itself.
   const dialogSession = $derived(skillsDialog?.sessionId ? app.conn.views[skillsDialog.sessionId] : undefined);
-  /** The rows the web app runs itself in the skills dialog's session, as in its prompt box. */
-  const dialogRows = $derived.by((): CommandRow[] => {
-    const sid = skillsDialog?.sessionId;
+  /** The rows the web app runs itself in a session, as in its prompt box. */
+  function slashRowsOf(sid: string | undefined): CommandRow[] {
     const s = sessionRow(sid);
-    const view = dialogSession;
+    const view = sid ? app.conn.views[sid] : undefined;
     if (!s || !view) return [];
     const caps = capabilitiesOf(s);
     const model = view.model ?? s.model;
@@ -344,11 +345,12 @@ export function createCmds(app: App): CmdsSlice {
       model,
       modes: modesOf(s.permissionModes, model, models, caps),
       prompts: timeline(view).filter((i) => i.kind === "part" && i.part.type === "user_text").length,
-      thinking: loadThinking() === "show",
-      timestamps: loadTimestamps(),
+      thinking: thinkingShown.current,
+      timestamps: timestampsShown.current,
       view,
     });
-  });
+  }
+  const dialogRows = $derived(slashRowsOf(skillsDialog?.sessionId));
   const skillsCommands = $derived<SlashCommand[]>(dialogSession?.commands.length ? withDialogCommands(dialogSession.commands, dialogRows, app.asides.compactGateFor(skillsDialog!.sessionId!) !== "unsupported") : []);
   /** A command row was clicked: `/name ` goes into the prompt box, a command without arguments is sent (a dialog command opens its dialog). */
   function runCommand(r: ReturnType<typeof choose>) {
@@ -395,6 +397,17 @@ export function createCmds(app: App): CmdsSlice {
   const revealCwd = $derived(app.panels.panelTarget?.cwd ?? app.send.shownCwd);
   const revealPath = $derived(activeFilesPath ?? selectedChange?.path ?? revealCwd);
 
+  /** The slash rows of what is on screen: a palette row of a slash command shows when that command can run. */
+  const shownRows = $derived.by((): CommandRow[] => {
+    const { send, ws } = app;
+    if (!send.draftShown) return ws.shown && ownerOnScreen ? slashRowsOf(ws.shown.id) : [];
+    const caps = send.engineEntry?.capabilities;
+    if (!send.project || !caps) return [];
+    const models = app.conn.modelsOf(send.shownEngine!, send.shownCwd);
+    return slashRows({ caps, models, model: send.draft.model, modes: send.draftModes, prompts: 0, thinking: thinkingShown.current, timestamps: timestampsShown.current });
+  });
+  const canRun = (d: DialogName) => shownRows.some((r) => r.dialog === d && !r.unavailable);
+
   const gitAsk = (pane: "changes" | "graph", ask: Parameters<typeof askPanel>[0]) => () => (app.panels.reveal(pane), askPanel(ask));
   const nextWaiting = () => {
     const id = app.alerts.nextWaitingId();
@@ -420,7 +433,27 @@ export function createCmds(app: App): CmdsSlice {
     const openExternal = pn.openExternal;
     const lg = ws.lg;
     const focusSplitContent = (t: string) => split.focusSplitContent(t);
+    // A Popup window mounts neither the palette nor the dialogs of the main window, but its keys run these commands.
+    const main = !app.popup;
+    const onScreen = shown && ownerOnScreen && !draftShown ? shown : undefined;
+    const item = onScreen && conn.list.find((x) => x.id === onScreen.id);
+    // `view` above is read first: compactGateFor reads the follow module's views, which are not reactive.
+    const compacts = main && item?.transcript && [undefined, "background"].includes(app.asides.compactGateFor(item.id, item.state)) && !app.asides.compactingIds.has(item.id);
+    // The context meter is gone while a request replaces the prompt box, and in a subagent view; the latter only the DOM knows, read as the palette opens.
+    const meterRow = (id: string) => view?.state !== "needs_input" && (!palette || alerts.contextMeter(id)) ? () => void (alerts.openContextMeter(id) || setToast(t("app.slash.noUsage"))) : undefined;
+    const usage = () => (send.shownCaps.planMeter ? (meterUsage ? () => openDialog("usage") : undefined) : onScreen && meterRow(onScreen.id));
     return appCommands({
+      newScheduled: main ? () => app.scheduled.create() : undefined,
+      renameSession: main && item?.transcript ? () => openDialog("rename", undefined, item.id) : undefined,
+      quickCompact: compacts ? () => actions.sessionAction("tab")(item!.id, "quick-compact") : undefined,
+      exportTranscript: onScreen && canRun("export") ? () => openDialog("export", undefined, onScreen.id) : undefined,
+      popupSession: main && app.popups.supported && activeId && isSession(activeId) ? () => app.popups.open(activeId) : undefined,
+      thinking: canRun("thinking") ? { shown: thinkingShown.current, toggle: () => openDialog("thinking") } : undefined,
+      timestamps: canRun("timestamps") ? { shown: timestampsShown.current, toggle: () => openDialog("timestamps") } : undefined,
+      openMemory: main && canRun("memory") ? () => openDialog("memory", undefined, onScreen?.id) : undefined,
+      openStatus: main && onScreen && canRun("status") ? () => openDialog("status", undefined, onScreen.id) : undefined,
+      openUsage: main && canRun("usage") ? usage() : undefined,
+      forkSession: main && onScreen && !capabilitiesOf(onScreen).forkAt && canRun("fork") ? () => openDialog("fork", undefined, onScreen.id) : undefined,
       newWorktree: canWorktree ? () => (actions.creatingWt = gitProject) : undefined,
       askAside: shown && !paneRef && !draftShown ? () => (send.insert = "/btw ") : undefined,
       cleanUp: Object.values(conn.worktrees).some((l) => l.some((w) => !w.main)) || conn.list.some((x) => x.coordinatorId) ? () => (actions.cleanup = { kind: "all" }) : undefined,
@@ -573,8 +606,8 @@ export function createCmds(app: App): CmdsSlice {
       setEffort: (effort) => (draftShown ? (send.pick = { ...send.pick, effort, engine: send.draftEngine }) : void send.configure({ type: "session.setEffort", sessionId: shown!.id, effort })),
       setMode: (mode) => (draftShown ? (send.pick = { ...send.pick, mode }) : void send.configure({ type: "session.setPermissionMode", sessionId: shown!.id, mode: mode as PermissionMode })),
       rewind: (id) => ((send.rewindTo = id), pn.showSession()),
-      forkAt: shown && ownerOnScreen && !draftShown && capabilitiesOf(shown).forkAt ? (id) => void forkSession(shown.id, id) : undefined,
-      jumpTo: shown && ownerOnScreen && !draftShown ? (id) => ((send.revealHit = { sessionId: shown.id, hit: { messageId: id, role: "user", snippet: "" }, query: "" }), pn.showSession()) : undefined,
+      forkAt: main && onScreen && capabilitiesOf(onScreen).forkAt ? (id) => void forkSession(onScreen.id, id) : undefined,
+      jumpTo: main && onScreen ? (id) => ((send.revealHit = { sessionId: onScreen.id, hit: { messageId: id, role: "user", snippet: "" }, query: "" }), pn.showSession()) : undefined,
       stop: () => void client().request({ type: "session.interrupt", sessionId: shown!.id }).catch((e: Error) => setError(e.message)),
       openFocus: () => ws.open(FOCUS_TAB),
       openScheduled: () => ws.open(SCHEDULED_TAB),
@@ -594,8 +627,8 @@ export function createCmds(app: App): CmdsSlice {
       openShells: shown && !draftShown ? () => openShells(shown.id) : undefined,
       openPlugins: project() ? openPlugins : undefined,
       openAddons,
-      newProject: () => ((ui.drawer = false), (actions.openingProject = "new")),
-      cloneRepo: () => ((ui.drawer = false), (actions.openingProject = "clone")),
+      newProject: main ? () => ((ui.drawer = false), (actions.openingProject = "new")) : undefined,
+      cloneRepo: main ? () => ((ui.drawer = false), (actions.openingProject = "clone")) : undefined,
     });
   });
 

@@ -84,6 +84,7 @@ These commands are in the [command palette](../features/palette) and show as **N
 - Edit workspace
 - Open Focus
 - Open Scheduled
+- New scheduled task
 - Toggle keep screen awake
 - Show guide
 - MCP servers
@@ -91,6 +92,8 @@ These commands are in the [command palette](../features/palette) and show as **N
 - Background tasks
 - Manage plugins
 - Manage addons
+- New project
+- Clone repository
 - Close other tabs
 - Close tabs to the right
 - Close all tabs
@@ -120,6 +123,18 @@ These commands are in the [command palette](../features/palette) and show as **N
 - Add to prompt
 - Add selection to chat
 - Switch Claude account
+- Instruction files
+- Status
+- Usage
+- Rename session
+- Quick compact
+- Export transcript
+- Open session in popup window
+- Fork session
+- Jump to message
+- Ask aside
+- Show or hide thinking
+- Show or hide timestamps
 
 ## Prefix key
 

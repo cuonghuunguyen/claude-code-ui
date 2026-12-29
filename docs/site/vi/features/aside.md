@@ -14,7 +14,7 @@
 
 - Nó hoạt động trong khi Claude chạy một lượt. Lượt đó vẫn tiếp tục không bị ảnh hưởng. Câu hỏi bên lề thấy phiên đến câu trả lời hoàn chỉnh gần nhất, không thấy nội dung Claude đang viết. Phiên chưa có câu trả lời nào thì không thể đặt câu hỏi bên lề.
 - Câu hỏi bên lề chỉ đọc: Edit, Write và NotebookEdit bị tắt, và nó không khởi động worker. Các công cụ khác chạy ở [chế độ](permissions) mặc định, nên Bash và các công cụ khác sẽ hỏi. Đổi chế độ quyền của nó sẽ bỏ giới hạn chỉ đọc.
-- Yêu cầu của nó chỉ hiện trong cửa sổ nổi của nó, không bao giờ trong bảng của phiên. [Focus](focus) liệt kê chúng dưới dạng "Câu hỏi bên lề: *tiêu đề*"; **Mở** đưa cửa sổ nổi lên trước.
+- Yêu cầu của nó chỉ hiện trong cửa sổ nổi của nó, không bao giờ trong bảng của phiên. [Focus](focus) liệt kê chúng dưới dạng "Bên lề: *tiêu đề*"; **Mở** đưa cửa sổ nổi lên trước.
 - Có thể mở nhiều cửa sổ nổi. Cửa sổ nổi chỉ hiện khi tab của phiên chứa nó đang hiện. Các cửa sổ nổi đang mở không được khôi phục sau khi tải lại trang.
 - Trên điện thoại, cửa sổ nổi chiếm toàn màn hình.
 - `/btw` và `/clear` không dùng được bên trong câu hỏi bên lề. Ảnh trong câu hỏi không được gửi.

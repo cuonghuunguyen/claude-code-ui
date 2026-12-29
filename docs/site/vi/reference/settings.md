@@ -22,7 +22,7 @@ Phần lớn cài đặt của Ứng dụng chỉ **được lưu trong trình d
 | Chủ đề | Default, Catppuccin, Tokyo Night, Solarized, Nord, Dracula, One, Neon. Đổi màu cùng lúc cho ứng dụng, trình soạn thảo, diff, terminal và đồ thị git. Dracula không có màu sáng: ở chế độ sáng nó hiện Default. Được lưu trong trình duyệt này. |
 | Công tắc của chủ đề | Một chủ đề có thể có công tắc bật/tắt, hiện dưới danh sách chủ đề và chỉ cho chủ đề đang chọn (Neon: **Rain**, **Light rain**). Thay đổi áp dụng ngay và được lưu trong trình duyệt này theo từng chủ đề. |
 | Tên và biểu tượng ứng dụng | Tên và biểu tượng riêng của bạn (emoji hoặc ảnh) cho thẻ trình duyệt và ứng dụng đã cài. **Thay đổi…** mở trình chỉnh sửa; tên trống nghĩa là "Claude UI". Lưu trong daemon: áp dụng cho mọi trình duyệt dùng Claude UI này. Thẻ trình duyệt đổi ngay. Ứng dụng đã cài nhận khi trình duyệt kiểm tra cập nhật lần tới (tối đa một ngày) hoặc sau khi cài lại. |
-| Bong bóng Assistant | Hiện nút tròn [Assistant](../features/assistant) ở góc dưới bên phải (mặc định bật; chỉ áp dụng cho trình duyệt này). Phím tắt <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> vẫn dùng được khi nút bị ẩn. |
+| Bong bóng Trợ lý | Hiện nút tròn [Assistant](../features/assistant) ở góc dưới bên phải (mặc định bật; chỉ áp dụng cho trình duyệt này). Phím tắt <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> vẫn dùng được khi nút bị ẩn. |
 
 Nút chủ đề ở góc trên bên phải vẫn chuyển lần lượt Hệ thống, Sáng và Tối bên trong chủ đề.
 
@@ -39,7 +39,7 @@ Nút chủ đề ở góc trên bên phải vẫn chuyển lần lượt Hệ th
 | Cài đặt | Chức năng |
 | --- | --- |
 | Chỉ tín hiệu | Gộp mỗi chuỗi lệnh gọi công cụ thành một dòng, như "4 lệnh gọi công cụ · Read 3 · Grep 1". Prompt của bạn, văn bản của Claude, lỗi và yêu cầu đang chờ vẫn hiện. Cũng có thể dùng <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd>. |
-| Hiện suy nghĩ | Hiện phần suy nghĩ của Claude và OpenCode thành một dòng **Thinking** gập lại, có xem trước một dòng và thời lượng. Mặc định tắt; chỉ áp dụng cho trình duyệt này. Xem [Đọc một phiên](../features/timeline#thinking). |
+| Hiện suy nghĩ | Hiện phần suy nghĩ của Claude và OpenCode thành một dòng **Đang suy nghĩ** gập lại, có xem trước một dòng và thời lượng. Mặc định tắt; chỉ áp dụng cho trình duyệt này. Xem [Đọc một phiên](../features/timeline#thinking). |
 
 ### Màn hình {#screen}
 
@@ -72,10 +72,7 @@ Mở hộp thoại [Phím tắt](shortcuts), nơi bạn có thể gán lại m�
 | --- | --- |
 | Hiện đề xuất | Gợi ý một cài đặt hoặc tính năng đúng một lần, vào lúc nó có ích. Tối đa 5 mỗi ngày. Được lưu trong trình duyệt này. |
 
-Hai trong số các đề xuất:
-
-- **Nén nhanh:** phiên bạn đang xem đã dùng hơn 70 % cửa sổ ngữ cảnh và có nội dung. **Xem** mở menu phiên trong thanh bên với **Nén nhanh** được viền sáng. Nó không chạy lệnh.
-- **Chạy trong terminal:** bạn sao chép một khối mã shell lần thứ 2. **Xem** viền sáng nút **Chạy trong terminal** của khối đó.
+Đề xuất là một thông báo ngắn nêu một cài đặt hoặc tính năng. Phần lớn có một nút để bật cài đặt, mở tính năng hoặc chỉ chỗ của nó; một số chỉ là mẹo. Không có gì thay đổi cho đến khi bạn nhấn.
 
 ## Bố cục {#layout}
 
@@ -93,7 +90,7 @@ Hai trong số các đề xuất:
 | Nhóm tab | Theo dự án, Theo worktree, hoặc Không |
 | Tab gọn | Hiện mỗi nhóm thành một chip. Mở các tab của nhóm từ chip. Cần có nhóm tab. |
 | Tự đóng tab rảnh sau | Tắt, 1 giờ hoặc 1 ngày. Không bao giờ đóng tab đã ghim, đang chạy hoặc chưa đọc, hay tab có bản nháp. Các phiên vẫn chạy. |
-| Lắc chuột để tìm phiên đang hoạt động (trong **Nâng cao**) | Lắc nhanh chuột sang trái phải để cuộn tới tab đang hoạt động và viền sáng nó. Dòng phiên trong thanh bên được hiện ra như **Chọn phiên đang hoạt động** làm (các nhóm chứa nó mở ra, ô tìm kiếm được xóa) và viền sáng. Không áp dụng trên điện thoại. |
+| Lắc chuột để tìm phiên đang hoạt động (trong **Nâng cao**) | Lắc nhanh chuột sang trái phải để cuộn tới tab đang hoạt động và viền sáng nó. Dòng phiên trong thanh bên được hiện ra như **Chọn phiên đang dùng** làm (các nhóm chứa nó mở ra, ô tìm kiếm được xóa) và viền sáng. Không áp dụng trên điện thoại. |
 
 ### Thay đổi {#changes}
 
@@ -112,13 +109,13 @@ Terminal là một tab như Tệp và Đồ thị git: chuyển nó bằng menu 
 | Nén nhanh khi cache nguội | Điều xảy ra khi bạn gửi prompt vào phiên đã nghỉ lâu hơn thời gian prompt cache còn hiệu lực (1 giờ với gói thuê bao, 5 phút với API key) và context trên 70 %. **Hỏi** (mặc định) hiện lựa chọn phía trên ô nhập: **Nén rồi gửi** hoặc **Gửi**. **Luôn luôn** nén tại chỗ rồi gửi, kèm toast. **Không bao giờ** gửi như cũ. |
 | Chế độ quyền mặc định | [Chế độ quyền](../features/permissions) của phiên Claude mới khi Claude settings (`permissions.defaultMode`) không đặt. Mặc định: **Tự động**, chạy như Mặc định trên model không hỗ trợ chế độ tự động. Phiên OpenCode bắt đầu ở **Theo cấu hình OpenCode**. |
 
-Lựa chọn Engine, model và effort gần nhất của một dự án do daemon giữ và dùng cho phiên mới kế tiếp của dự án ([Dự án](../features/projects#lua-chon-gan-nhat-cua-du-an)); không có dòng cài đặt cho nó.
+Lựa chọn Engine, model và effort gần nhất của một dự án do daemon giữ và dùng cho phiên mới kế tiếp của dự án ([Dự án](../features/projects#last-choice-of-a-project)); không có dòng cài đặt cho nó.
 
 ### Tính năng {#features}
 
 | Cài đặt | Chức năng |
 | --- | --- |
-| Hình minh họa trong trò chuyện | Claude có thể vẽ biểu đồ, sơ đồ và widget tương tác nhỏ trong câu trả lời ([chi tiết](../features/visualize)). Bật mặc định. Áp dụng cho phiên bắt đầu hoặc tiếp tục sau khi đổi; tắt: hình hiện dưới dạng mã. |
+| Hiển thị trực quan trong khung chat | Claude có thể vẽ biểu đồ, sơ đồ và widget tương tác nhỏ trong câu trả lời ([chi tiết](../features/visualize)). Bật mặc định. Áp dụng cho phiên bắt đầu hoặc tiếp tục sau khi đổi; tắt: hình hiện dưới dạng mã. |
 | Tiếp theo cho bạn | Sau mỗi lượt, Claude dự đoán prompt tiếp theo của bạn; các dòng đã xong trên Focus hiện nó dưới dạng chip. Tắt mặc định. Dùng thêm một yêu cầu nhỏ mỗi lượt, tái sử dụng bộ nhớ đệm prompt. |
 | Cho agent tự fork | Agent có thể khởi động một subagent dạng fork, kế thừa cuộc trò chuyện và chỉ trả về kết quả. Bật mặc định. |
 | Cho phiên dùng terminal đang mở | Agent có thể liệt kê và đọc các terminal của dự án và, sau khi bạn cho phép, chạy lệnh trong một terminal. Bật mặc định. |
@@ -191,14 +188,14 @@ Cho [engine OpenCode](../features/opencode).
 | Cài đặt | Chức năng |
 | --- | --- |
 | Đường dẫn file chạy OpenCode | Nơi tìm `opencode`. Để trống: `opencode` trong PATH (trên Windows `opencode.exe` hoặc `opencode.cmd`, các hệ khác thì `~/.opencode/bin/opencode`). Lưu khi bạn rời khỏi ô. |
-| Trạng thái, **Kiểm tra lại** | Hiện phiên bản và OpenCode server có đang chạy không, hoặc "Not found", "Too old" (tối thiểu 1.18.0). |
+| Trạng thái, **Kiểm tra lại** | Hiện phiên bản và OpenCode server có đang chạy không, hoặc "Không tìm thấy", "Quá cũ" (tối thiểu 1.18.0). |
 | **Khởi động lại OpenCode** | Khởi động lại server. Bị từ chối khi có phiên OpenCode đang chạy. |
 | **Nhà cung cấp** | Liệt kê các nhà cung cấp. **Kết nối** nhận API key, hoặc mở trang đăng nhập của nhà cung cấp trong trình duyệt. **Đăng xuất** xóa thông tin đăng nhập đã lưu. Nhà cung cấp đến từ biến môi trường hoặc cấu hình OpenCode hiện không có nút. **Hiện nhà cung cấp** khởi động server khi nó đang dừng. |
-| Model phân loại của chế độ tự động | `provider/model` quyết định các yêu cầu cấp quyền trong [chế độ tự động](../features/permissions#tune-opencode-auto-mode). Để trống: model của chính phiên. |
+| Mô hình phân loại của chế độ tự động | `provider/model` quyết định các yêu cầu cấp quyền trong [chế độ tự động](../features/permissions#tune-opencode-auto-mode). Để trống: model của chính phiên. |
 | Quy tắc cho phép, Quy tắc chặn, Môi trường | Quy tắc riêng của bạn cho bộ phân loại, thêm vào quy tắc mặc định. Một lần chặn hiện "Custom rule" trên thẻ. Môi trường liệt kê host, bucket, registry và đích triển khai đáng tin cậy. **Thay thế quy tắc mặc định** dùng quy tắc của bạn thay cho quy tắc mặc định. |
 | Không bao giờ quyết định, Chỉ quyết định | Tên quyền của OpenCode (`bash` trên OpenCode 1, `shell` trên OpenCode 2, `edit`, `webfetch`, ...). Tên trong **Không bao giờ quyết định** luôn hiện thẻ. Khi **Chỉ quyết định** không trống, mọi yêu cầu khác hiện thẻ. |
 | Khi bộ phân loại không chắc | **Hỏi** (mặc định) hiện thẻ. **Chặn** từ chối lệnh gọi với `[Unsure]`, phù hợp khi chạy không có người trực. Lệnh gọi bộ phân loại bị lỗi hoặc chậm vẫn hiện thẻ. |
-| Nhật ký quyết định chế độ tự động | Bật theo mặc định. Ghi mỗi quyết định của [chế độ tự động](../features/permissions#tune-opencode-auto-mode) trong phiên OpenCode và câu trả lời của bạn trên các thẻ của nó, cho `/auto-mode-eval` và `/auto-mode-improve`. Chỉ lưu trên máy này, trong thư mục `auto-mode-log` của thư mục cấu hình daemon. Có thể chứa lệnh và nội dung tệp từ các phiên của bạn. Tắt: không ghi thêm, các tệp cũ vẫn còn. |
+| Nhật ký quyết định của chế độ tự động | Bật theo mặc định. Ghi mỗi quyết định của [chế độ tự động](../features/permissions#tune-opencode-auto-mode) trong phiên OpenCode và câu trả lời của bạn trên các thẻ của nó, cho `/auto-mode-eval` và `/auto-mode-improve`. Chỉ lưu trên máy này, trong thư mục `auto-mode-log` của thư mục cấu hình daemon. Có thể chứa lệnh và nội dung tệp từ các phiên của bạn. Tắt: không ghi thêm, các tệp cũ vẫn còn. |
 | Giới hạn dung lượng nhật ký (MB) | Từ 1 đến 1000, mặc định 20. Quá giới hạn, nhật ký mở tệp mới và giữ tệp trước đó. |
 
 ### Codex (thử nghiệm) {#codex}
@@ -208,7 +205,7 @@ Cho [engine Codex](../features/codex). Engine này chưa từng được kiểm 
 | Cài đặt | Tác dụng |
 | --- | --- |
 | **Dùng Codex** | Bật engine ngay. Mặc định tắt. Khi tắt, các phiên Codex được ẩn và không có gì bị xóa. |
-| Đường dẫn `codex` | Nơi tìm `codex` (0.179.0 trở lên). Để trống: `codex` trong PATH. |
+| Đường dẫn file chạy Codex | Nơi tìm `codex` (0.179.0 trở lên). Để trống: `codex` trong PATH. |
 | **Tài khoản** | Hiện đăng nhập của Codex, đăng nhập và đăng xuất ([Đăng nhập](../features/codex#sign-in)). claude-ui không giữ key hay thông tin đăng nhập. |
 
 Model của [inline task](../features/inline-tasks) trong phiên Codex là **Model Codex** ở **Cài đặt › Phiên › Tính năng**; dự án có thể đặt riêng. Nó cũng áp dụng trên [side](../features/wsl-docker) biết cài đặt này.
@@ -223,7 +220,7 @@ Một kết nối Jira cho tab **Ticket** của [Tạo worktree](../features/pro
 | --- | --- |
 | URL Jira | Cloud: `https://<site>.atlassian.net`. Data Center hoặc Server: địa chỉ https của Jira của bạn (http chỉ cho `localhost` và `127.0.0.1`). Đổi host sẽ xóa token đã lưu. |
 | Email | Email tài khoản Atlassian của bạn. Chỉ cho Jira Cloud. |
-| API token / Personal access token | Cloud: API token từ id.atlassian.com › Security › API tokens. Data Center hoặc Server: personal access token từ hồ sơ Jira của bạn. Chỉ lưu trên máy tính của daemon (`secrets.json`), không hiện lại: khi đó dòng này ghi **Đã đặt token**, kèm **Thay thế** và **Xóa**. |
+| API token / Personal access token | Cloud: API token từ id.atlassian.com › Security › API tokens. Data Center hoặc Server: personal access token từ hồ sơ Jira của bạn. Chỉ lưu trên máy tính của daemon (`secrets.json`), không hiện lại: khi đó dòng này ghi **Đã đặt token**, kèm **Thay** và **Xóa**. |
 | Mẫu tên nhánh (trong **Nâng cao**) | Cách một ticket đặt tên nhánh. Mặc định `{type}/{key}-{summary}`: `{type}` là `bugfix` cho Bug, `feature` cho Story, Task hoặc New Feature, còn lại để trống; `{key}` là mã ticket; `{summary}` là tiêu đề, đã rút gọn. |
 | Bộ lọc ticket (JQL) (trong **Nâng cao**) | Các ticket mà tab Ticket liệt kê, ví dụ `project = ABC AND statusCategory != Done`. Văn bản nhập vào tìm bên trong bộ lọc; mã ticket hoặc URL ticket bỏ qua bộ lọc. Để trống: các ticket đang mở của bạn. |
 | Kiểm tra kết nối | Hiện “Đã kết nối với tư cách *tên của bạn*” hoặc lỗi. |
@@ -289,7 +286,7 @@ Tùy chọn khởi động của claude-ui trên máy của daemon. Áp dụng t
 | Mở trình duyệt khi khởi động | Mở giao diện web trong ứng dụng (PWA) đã cài của máy này nếu có, nếu không thì trong trình duyệt của máy, khi khởi động. |
 | Tailscale | Phục vụ trên tailnet và in liên kết https. |
 | LAN | Nghe thêm trên mạng cục bộ, HTTP thường. Đọc cảnh báo trong hộp thoại. |
-| Cho phép bỏ qua quyền | Cung cấp chế độ Bypass permissions. |
+| Cho phép bỏ qua quyền | Cung cấp chế độ Bỏ qua quyền. |
 | Kiểm tra cập nhật | Kiểm tra npm có phiên bản mới khi khởi động. |
 | Thông báo desktop trên máy này | Thông báo desktop khi không có trình duyệt nào bật push. |
 

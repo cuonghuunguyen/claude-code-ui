@@ -94,13 +94,13 @@ Menu của dòng dự án và của dòng worktree có **Sao chép đường d�
 | Nút | Tác dụng |
 | --- | --- |
 | Mở dự án | Thêm một dự án. |
-| Chọn phiên đang dùng || Cuộn thanh bên đến phiên bạn đang xem. |
+| Chọn phiên đang dùng | Cuộn thanh bên đến phiên bạn đang xem. |
 | Mở rộng tất cả / Thu gọn tất cả | Mở hoặc đóng mọi dự án (desktop). |
-| Tùy chọn thanh bên (`⋯`) | Bố cục, chỉ hiện phiên đang hoạt động, và nhiều hơn nữa. |
+| Tùy chọn thanh bên (`⋯`) | Bố cục, chỉ hiện phiên cần chú ý, và nhiều hơn nữa. |
 
-## Lựa chọn gần nhất của dự án {#lua-chon-gan-nhat-cua-du-an}
+## Lựa chọn gần nhất của dự án {#last-choice-of-a-project}
 
-Dự án nhớ Engine, model và effort của phiên bạn tạo gần nhất trong đó, và phiên mới bắt đầu với các giá trị này. Thứ tự, khớp đầu tiên thắng: giá trị bạn chọn trong phiên mới, ghi đè của Dự án (Project settings), lựa chọn gần nhất của dự án, Engine bạn dùng gần nhất ở bất kỳ đâu. Model hoặc effort chỉ áp dụng cho đúng Engine của nó. Lựa chọn gần nhất không bao giờ được ghi vào ghi đè của Dự án, và worktree tính cho checkout chính của nó. Daemon giữ tối đa 200 dự án cho mỗi 20 Side, và bỏ cái dùng lâu nhất.
+Dự án nhớ Engine, model và effort của phiên bạn tạo gần nhất trong đó, và phiên mới bắt đầu với các giá trị này. Thứ tự, khớp đầu tiên thắng: giá trị bạn chọn trong phiên mới, ghi đè của Dự án (Cài đặt dự án), lựa chọn gần nhất của dự án, Engine bạn dùng gần nhất ở bất kỳ đâu. Model hoặc effort chỉ áp dụng cho đúng Engine của nó. Lựa chọn gần nhất không bao giờ được ghi vào ghi đè của Dự án, và worktree tính cho checkout chính của nó. Daemon giữ tối đa 200 dự án cho mỗi Side, với tối đa 20 Side, và bỏ dự án lâu không dùng nhất.
 
 ## Cần biết {#good-to-know}
 

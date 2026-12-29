@@ -54,6 +54,8 @@ Môi trường đã chạy một lần sẽ khởi động lại cùng Claude UI
 
 Mỗi mục `Host` trong ssh config của bạn (`~/.ssh/config` và các file nó `Include`) là một môi trường tên `SSH: <alias>`. Cần có `ssh` trên máy của bạn. Máy chủ Linux và macOS dùng được. Máy chủ Windows chưa hỗ trợ.
 
+Phiên và terminal nhận biến môi trường của login shell của bạn trên host (`~/.zprofile`, `~/.zshrc`, `~/.bash_profile` ...), nên tìm thấy các công cụ từ Homebrew, nvm hoặc sdkman. Sau khi sửa các file đó, khởi động lại Hub của host (dừng môi trường rồi khởi động lại). fish và tcsh: biến môi trường thuần.
+
 ### Cách mở dự án trên máy chủ SSH {#how-to-open-a-project-on-an-ssh-host}
 
 1. Bấm **Mở dự án**.

@@ -2,7 +2,7 @@
 
 Commit, rollback, tạo nhánh, stash và xử lý xung đột mà không rời claude-code-ui. Các thao tác ghi nằm ở hai nơi: hộp commit của [Thay đổi](changes) và các menu nhánh, menu commit của [Đồ thị Git](git-graph). Chúng tác động lên kho mã đang chọn (xem [Kho mã](changes#repositories)).
 
-![Khung Thay đổi với hộp commit](/screenshots/git.png)
+![Hộp commit của khung Thay đổi, đã chọn hai tệp và đã nhập nội dung commit](/screenshots/git.png)
 
 ## Commit {#commit}
 
@@ -23,7 +23,7 @@ Trong [Thay đổi](changes), chế độ **Chưa commit**, hộp commit nằm p
 
 ### Engine viết nội dung commit {#commit-message-engine}
 
-**Cài đặt › Tệp & Git › Commit message** chọn engine viết nội dung commit: Claude (mặc định, model `haiku`) hoặc OpenCode (cần một model OpenCode). Một dự án có thể ghi đè engine và cả hai model trong Cài đặt dự án; cũng áp dụng cho Side và worktree. OpenCode viết trong một phiên tạm không có công cụ; phiên bị xóa sau đó. Nếu Claude chưa đăng nhập và đã đặt model OpenCode, OpenCode viết nội dung một lần và hộp hiện "Generated with OpenCode". Khi engine là OpenCode mà chưa có model, hộp commit hiện gợi ý kèm liên kết tới cài đặt.
+**Cài đặt › Tệp & Git › Commit message** chọn engine viết nội dung commit: Claude (mặc định, model `haiku`) hoặc OpenCode (cần một model OpenCode). Một dự án có thể ghi đè engine và cả hai model trong Cài đặt dự án; cũng áp dụng cho Side và worktree. OpenCode viết trong một phiên tạm không có công cụ; phiên bị xóa sau đó. Nếu Claude chưa đăng nhập và đã đặt model OpenCode, OpenCode viết nội dung một lần và hộp hiện "Đã tạo bằng OpenCode". Khi engine là OpenCode mà chưa có model, hộp commit hiện gợi ý kèm liên kết tới cài đặt.
 
 Engine cũng có thể là [Codex](codex) (thử nghiệm), khi Codex đang bật. Codex viết trong một luồng tạm không có công cụ, MCP server, skill hay `AGENTS.md`, và gửi diff tới OpenAI hoặc nhà cung cấp model trong cấu hình Codex. Khung commit khi đó ghi "Đã tạo bằng Codex". Khi Codex lỗi, không engine nào khác làm thay, và Codex cũng không làm thay engine khác. Với dự án trên [side](wsl-docker), Codex của side đó viết nội dung, với đăng nhập của nó. **Tạo nội dung commit** bị từ chối khi máy của bạn và side không khớp nhau về Codex cho dự án, ví dụ side chạy phiên bản cũ. Chức năng này chưa được kiểm tra với tài khoản Codex thật.
 
