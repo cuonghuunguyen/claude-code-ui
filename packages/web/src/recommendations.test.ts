@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GAP_MS, offerAfterTurn, tipRunInTerminal, KEY, PER_DAY, RULES, gate, localDay, markShown, nextStreak, offer, parseRec, promptBusy, resetPageForTests, scrolledFar, seen, setRecommendationHost, setRecommendationsOn, streak, count, type RecState } from "./recommendations.ts";
+import { GAP_MS, offerAfterTurn, tipRunInTerminal, KEY, PER_DAY, RULES, gate, localDay, markShown, nextStreak, offer, parseRec, promptBusy, resetPageForTests, scrolledFar, seen, setRecommendationHost, setRecommendationsOn, streak, count, promptUse, type RecState } from "./recommendations.ts";
 
 const fresh = (): RecState => ({ v: 1, shown: [], dayCount: 0, counts: {} });
 const shown = vi.fn();
@@ -53,6 +53,12 @@ const ROWS: { id: keyof typeof RULES; yes: object; no: object[] }[] = [
   { id: "openInFileManager", yes: { n: 3 }, no: [{ n: 2 }] },
   { id: "expandChip", yes: { n: 3 }, no: [{ n: 2 }] },
   { id: "filePaste", yes: { n: 3 }, no: [{ n: 2 }] },
+  { id: "scheduledTasks", yes: { n: 4, days: 1, available: true, tasks: 0 }, no: [{ n: 3, days: 2, available: true, tasks: 0 }, { n: 4, days: 1, available: false, tasks: 0 }, { n: 4, days: 1, available: true, tasks: 1 }] },
+  { id: "workspaces", yes: { projects: 8, workspaces: 0, ready: true }, no: [{ projects: 7, workspaces: 0, ready: true }, { projects: 8, workspaces: 1, ready: true }, { projects: 8, workspaces: 0, ready: false }] },
+  { id: "discuss", yes: { n: 3, used: false }, no: [{ n: 2, used: false }, { n: 3, used: true }] },
+  { id: "popupWindow", yes: { n: 6, wide: true, used: false }, no: [{ n: 5, wide: true, used: false }, { n: 6, wide: false, used: false }, { n: 6, wide: true, used: true }] },
+  { id: "openCodeAuto", yes: { n: 4, available: true, used: false }, no: [{ n: 3, available: true, used: false }, { n: 4, available: false, used: false }, { n: 4, available: true, used: true }] },
+  { id: "searchFilters", yes: { n: 5, used: false, narrow: false }, no: [{ n: 4, used: false, narrow: false }, { n: 5, used: true, narrow: false }, { n: 5, used: false, narrow: true }] },
 ];
 
 describe("rules", () => {
@@ -108,6 +114,37 @@ describe("GH-1015 rules", () => {
     expect(stored().shown).toEqual(["runInTerminal"]);
     resetPageForTests();
     expect(tipRunInTerminal(true, () => {})).toBe(false);
+  });
+});
+
+describe("GH-1477 rules", () => {
+  it.each([
+    ["scheduledTasks", { n: 3, days: 3, available: true, tasks: 0 }, "Show me"],
+    ["workspaces", { projects: 9, workspaces: 0, ready: true }, "Show me"],
+    ["discuss", { n: 3, used: false }, "Show me"],
+    ["popupWindow", { n: 6, wide: true, used: false }, "Show me"],
+    ["openCodeAuto", { n: 4, available: true, used: false }, "Turn on"],
+    ["searchFilters", { n: 5, used: false, narrow: false }, "Show me"],
+  ] as const)("%s: shown once ever, with its button", (id, facts, label) => {
+    const run = vi.fn();
+    expect(offer(id, facts as never, run, T0)).toBe(true);
+    expect(shown).toHaveBeenCalledWith(expect.not.stringMatching(/^rec\./), { label, run });
+    resetPageForTests();
+    expect(offer(id, facts as never, run, T0 + 24 * 3600_000)).toBe(false);
+  });
+
+  it("promptUse counts sends and days and stores no text", () => {
+    const day = 24 * 3600_000;
+    expect(promptUse("abc", T0)).toEqual({ n: 1, days: 1 });
+    expect(promptUse("abc", T0 + 1000)).toEqual({ n: 2, days: 1 });
+    expect(promptUse("abc", T0 + day)).toEqual({ n: 3, days: 2 });
+    expect(promptUse("abc", T0 + 2 * day)).toEqual({ n: 4, days: 3 });
+    for (let i = 0; i < 60; i++) promptUse(`p${i}`, T0 + 2 * day);
+    expect(stored().prompts).toHaveLength(50);
+    expect(offer("scheduledTasks", { n: 4, days: 3, available: true, tasks: 0 }, () => {}, T0)).toBe(true);
+    expect(stored().prompts).toBeUndefined();
+    expect(promptUse("abc", T0)).toEqual({ n: 0, days: 0 });
+    expect(stored().prompts).toBeUndefined();
   });
 });
 
@@ -226,6 +263,10 @@ describe("helpers", () => {
     expect(s.counts).toEqual({ a: 2 });
     expect(s.streaks).toEqual({ diffMode: { mode: "branch", n: 2 } });
     expect(s.dayCount).toBe(2);
+    const p = (h: unknown, n: unknown, days: unknown, day: unknown) => ({ h, n, days, day });
+    const q = parseRec(JSON.stringify({ v: 1, prompts: [p("ab1", 2, 1, "2026-6-1"), p("AB", 1, 1, "x"), p("c", 0, 1, "x"), p("d", 1, 100, "x"), p("e", 1, 1, 5), null] }));
+    expect(q.prompts).toEqual([p("ab1", 2, 1, "2026-6-1")]);
+    expect(parseRec('{"v":1,"prompts":[]}').prompts).toBeUndefined();
   });
   it("localDay uses local time", () => expect(localDay(new Date(2026, 0, 5, 23, 59).getTime())).toBe("2026-1-5"));
   it("streak resets on another mode", () => {

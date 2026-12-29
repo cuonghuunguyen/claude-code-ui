@@ -319,7 +319,7 @@ export interface AlertsSlice { // S8, app-alerts.svelte.ts
   readonly awake: ReturnType<typeof import("@/lib/runes/keep-awake.svelte").keepAwake>; toggleScreen(): void; setComputer(on: boolean): Promise<unknown>;
   rec: ToastState | undefined;
   effect(f: Effect): void;                                             // notify / offerPush / offerContextBreakdown of perform()
-  tabOpened(): void; offerKeepAwake(): void; offerPush(): boolean; noteSlept(): void;
+  tabOpened(): void; /** GH-1477: the daemon took a prompt; a permission request was answered. */ prompted(s: { id: string; cwd: string }, text: string, images: string[]): void; approved(sessionId: string, tool: string, decision: string): void; offerKeepAwake(): void; offerPush(): boolean; noteSlept(): void;
   quickCompactFacts(id: string): { supported: boolean; running: boolean; row: boolean }; showQuickCompact(sessionId: string): void;
   nextWaitingId(): string | undefined;                                  // the "next waiting" command (3713)
   openFocus(requestId?: string): void;                                  // opens the Focus tab with the request selected

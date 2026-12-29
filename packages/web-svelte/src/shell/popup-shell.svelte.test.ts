@@ -5,6 +5,7 @@ import type { SessionListItem } from "@claude-ui/protocol";
 import { clearDrafts, loadDraft, saveDraft } from "@web/drafts.ts";
 import { refOf } from "@web/pane-ref.ts";
 import { loadGeometry, popupIdentity, popupUrl, registerPopup } from "@web/popup-window.ts";
+import { offer, resetPageForTests } from "@web/recommendations.ts";
 import { mount, unmount, flushSync } from "svelte";
 import PopupPending from "./popup-pending.svelte";
 import { reconnect, sessionsChanged } from "./app-fake-daemon.ts";
@@ -57,6 +58,13 @@ afterEach(() => {
 });
 
 describe("Popup window page", () => {
+  it("has no recommendation toast, so no rule is marked as shown there", async () => {
+    resetPageForTests();
+    await open(popupUrl(`plan:${A}`, "side"));
+    expect(offer("cleanupTabs", { count: 20 })).toBe(false);
+    expect(localStorage.getItem("claude-ui.recommendations")).toBeNull();
+  });
+
   it("a Plan pane popup shows its title, no tabs bar and no sidebar, and writes no workspace key", async () => {
     await open(popupUrl(`plan:${A}`, "side"));
     expect(q('[data-testid="popup-title"]')?.textContent).toBe("Plan · Alpha");

@@ -22,7 +22,7 @@
   import { cn } from "@web/lib/utils";
   import type { CleanupScope } from "@web/cleanup.ts";
   import { ringLocate } from "@web/locate.ts";
-  import { count, offer, scrolledFar } from "@web/recommendations.ts";
+  import { count, offer, scrolledFar, seen } from "@web/recommendations.ts";
   import type { SessionAction } from "@web/session-action.ts";
   import { addTag, parseSessionQuery, type FilterTag, type ParsedQuery } from "@web/session-filters.ts";
   import { attentionOnly, attentionWorkers, byDay, classicGroup, collapseKeys, displayTitle, groupByCwd, groupKey, isWorkerKey, limitSessions, loadCollapsed, loadExpandedWorkers, loadSidebarView, MORE, needsAttention, nestWorkers, projectCwd, removableWorktree, revealKeys, rowKey, saveCollapsed, saveExpandedWorkers, saveSidebarView, SHOWN, sortGroups, timeAgo, VIEW_EVENT, workerKey, worktreeName, type FilterContext, type MergeContext, type SessionGroup, type SidebarView, type WorktreeRow } from "@web/sessions.ts";
@@ -157,7 +157,25 @@
     clearTimeout(stopTimer);
     stopTimer = setTimeout(() => offer("searchSessions", { far: scrolledFar(scrolls, Date.now(), el.clientHeight), empty: !text && !tags.length }, () => searchEl?.focus()), 200);
   };
-  $effect(() => () => clearTimeout(stopTimer));
+  // GH-1477: a plain search that ended without a filter; the same text left twice counts once.
+  let searched = "";
+  let leaveTimer: ReturnType<typeof setTimeout> | undefined;
+  const showFilters = () => {
+    if (!searchEl) return;
+    searchEl.focus();
+    searchEl.value = `${text.trim()} @`.trimStart();
+    searchEl.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const onSearchLeave = () => {
+    const q = text.trim();
+    if (!q || tags.length || q === searched) return;
+    searched = q;
+    const n = count("plainSearch");
+    clearTimeout(leaveTimer);
+    // After the focus moved: a prompt box with text blocks the offer.
+    leaveTimer = setTimeout(() => offer("searchFilters", { n, used: seen("searchFilter") > 0, narrow: isNarrow.current }, showFilters));
+  };
+  $effect(() => () => (clearTimeout(stopTimer), clearTimeout(leaveTimer)));
   const applySearch = () => {
     if (!search) return;
     const p = parseSessionQuery(search.text);
@@ -642,9 +660,11 @@
         {text}
         {values}
         bind:inputRef={searchEl}
+        onLeave={onSearchLeave}
         onChange={(next, to) => {
           // A running or needs-attention tag leaves the archived view the toggle holds.
           if (archivedToggle && next.some((x) => x.key === "status" && x.value !== "archived")) archivedToggle = false;
+          if (next.length > tags.length) count("searchFilter");
           tags = next;
           text = to;
         }}

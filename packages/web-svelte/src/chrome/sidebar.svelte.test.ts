@@ -2,6 +2,7 @@
 import { flushSync, mount, unmount, type ComponentProps } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem, SessionState, Worktree } from "@claude-ui/protocol";
+import { resetPageForTests, setRecommendationHost } from "@web/recommendations.ts";
 import Host from "./sidebar-host.svelte";
 import type SessionList from "./sidebar.svelte";
 
@@ -359,6 +360,40 @@ describe("session search filters", () => {
     for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
     flushSync();
   };
+
+  it.each([
+    ["offers the filters; Show me types @ and lists them", false],
+    ["not after a filter was used", true],
+  ])("five plain searches: %s", async (_name, usedFilter) => {
+    resetPageForTests();
+    const shown = vi.fn();
+    setRecommendationHost({ blocked: () => false, show: shown });
+    try {
+      render();
+      if (usedFilter) {
+        const input = typeAt("@status=running ");
+        input.blur();
+        document.querySelector<HTMLElement>('[data-testid="search-tag-remove"]')!.click();
+        flushSync();
+      }
+      for (const q of ["a", "a", "b", "c", "d", "e"]) {
+        const input = typeAt(q);
+        input.blur();
+        await wait();
+        if (q !== "e") expect(shown).not.toHaveBeenCalled();
+      }
+      if (usedFilter) return void expect(shown).not.toHaveBeenCalled();
+      expect(shown).toHaveBeenCalledWith("Narrow the search with filters: type @ for project, branch or status.", expect.objectContaining({ label: "Show me" }));
+      shown.mock.calls[0]![1].run();
+      await wait();
+      const input = document.querySelector<HTMLInputElement>('[data-testid="session-search"]')!;
+      expect(input.value).toBe("e @");
+      expect(document.activeElement).toBe(input);
+      await vi.waitFor(() => expect(document.querySelector('[data-testid="search-suggestions"]')?.textContent).toContain("@project"));
+    } finally {
+      setRecommendationHost(undefined);
+    }
+  });
 
   it("@ lists the filter names; Enter picks one and lists its values; Enter makes a chip that filters the list", async () => {
     const { rows } = render();

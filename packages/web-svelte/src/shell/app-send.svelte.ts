@@ -305,7 +305,7 @@ export function createSend(app: App): SendSlice {
 
   /** The prompt handler of a session pane (App.tsx 2438-2450). */
   function promptOf(s: SessionInfo, v: SessionView, pend: Pending[] | undefined) {
-    return (text: string, images: string[], cold?: "compact" | "send"): Promise<unknown> => {
+    const deliver = (text: string, images: string[], cold?: "compact" | "send"): Promise<unknown> => {
       // A quick compact in place runs: the message waits in the daemon's queue and is sent when it ends.
       if (app.asides.compactingIds.has(s.id) || v.compacting) {
         // The daemon may hold this very message (the link dropped before the view showed the compact): a queued copy would send it twice, the once key does not.
@@ -324,6 +324,13 @@ export function createSend(app: App): SendSlice {
       // The prompt box asks the daemon to check the cache (it answers with `cold` when Quick compact is worth offering).
       return sendPrompt(s.id, text, images, cold ?? "check");
     };
+    // GH-1477: only a message the daemon took counts (not one held back for the cold cache, or run as a command).
+    return (text: string, images: string[], cold?: "compact" | "send"): Promise<unknown> =>
+      deliver(text, images, cold).then((r) => {
+        const p = r as PromptResult | undefined;
+        if (!p?.cold && !p?.local) app.alerts.prompted(s, text, images);
+        return r;
+      });
   }
 
   /** session.setModel, session.setPermissionMode, session.setEffort, session.setAgent: the reply carries the new SessionInfo. */
@@ -346,8 +353,11 @@ export function createSend(app: App): SendSlice {
   // The daemon's settlement event updates every tab; `settled: false` means another tab answered first.
   async function respond(requestId: string, answer: PermissionAnswer) {
     setError(undefined);
+    // Read before the reply: the settlement removes the request from the list.
+    const w = app.alerts.waiting.find((x) => x.part.requestId === requestId);
     try {
-      await client().request<RespondResult>({ type: "permission.respond", requestId, ...answer });
+      const r = await client().request<RespondResult>({ type: "permission.respond", requestId, ...answer });
+      if (r?.settled && w?.part.type === "permission_request") app.alerts.approved(w.sessionId, w.part.tool, answer.decision);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -426,6 +436,7 @@ export function createSend(app: App): SendSlice {
       if (unprompted.local) optimistic = dropPending(optimistic, NEW_TAB, key);
       finishFirstSend(session, from);
       done = true;
+      if (!("command" in first)) app.alerts.prompted(session, first.text, first.images);
     } catch (e) {
       optimistic = dropPending(optimistic, NEW_TAB, key);
       if (unprompted.sent && !unprompted.current) lost++;

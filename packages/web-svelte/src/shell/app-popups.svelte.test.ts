@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
 import { clearDrafts } from "@web/drafts.ts";
 import { registerPopup } from "@web/popup-window.ts";
+import { resetPageForTests } from "@web/recommendations.ts";
+import { resetForTests as resetTipsForTests } from "./feature-tips.ts";
 import { renderApp, replies, resetFakeDaemon, screen, settle, toast } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
@@ -123,6 +125,37 @@ describe("Popup window, main window side", () => {
     await settle();
     expect(sentBack).toContainEqual({ type: "returned", id: "p1" });
     expect(document.querySelector(`[data-pane-tab-body="plan:${A}"]`)).not.toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["offers the pane its own window", undefined],
+    ["says nothing to a user who already uses Popup windows", { files: { x: 0, y: 0, w: 800, h: 600 } }],
+  ])("six changes between a session and its pane tab: %s", async (_name, geometry) => {
+    resetPageForTests();
+    resetTipsForTests();
+    if (geometry) localStorage.setItem("claude-ui.popupGeometry", JSON.stringify(geometry));
+    const channels: { onmessage: ((e: { data: unknown }) => void) | null }[] = [];
+    vi.stubGlobal("BroadcastChannel", class {
+      onmessage: ((e: { data: unknown }) => void) | null = null;
+      constructor() {
+        channels.push(this);
+      }
+      postMessage = () => {};
+      close = () => {};
+    });
+    localStorage.setItem("claude-ui.layout", JSON.stringify({ side: "right", areas: { side: ["changes", "graph"], bottom: ["terminal"], main: ["plan", "files"] } }));
+    await start();
+    channels.find((c) => c.onmessage)!.onmessage!({ data: { type: "return", target: `files:${A}`, from: "main", id: "p1" } });
+    await settle();
+    const tab = (id: string) => q(`[data-testid="tab-strip"] [data-tab-id="${id}"] [role="tab"]`) ?? q(`[data-testid="tab-strip"] [data-tab-id="${id}"]`);
+    for (let i = 0; i < 6; i++) await click(tab(i % 2 ? `files:${A}` : A));
+    const offered = () => toast(document)?.textContent?.includes("Open this pane in its own window.") ?? false;
+    if (geometry) return void expect(offered()).toBe(false);
+    await vi.waitFor(() => expect(offered()).toBe(true));
+    await click([...toast(document)!.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Show me")!);
+    expect(opened).toHaveLength(1);
+    expect(opened[0]!.url).toContain(`/popup?t=${encodeURIComponent(`files:${A}`)}&from=main`);
     vi.unstubAllGlobals();
   });
 });
