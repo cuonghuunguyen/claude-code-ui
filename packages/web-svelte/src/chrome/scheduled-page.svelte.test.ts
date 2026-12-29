@@ -319,6 +319,7 @@ describe("Scheduled page", () => {
     const d = daemon([task("a", { side: "ssh:dev", cwd: "/s/app", last: run("r", { at: 1 }) })], { sides: [side({ state: "offline", asOf: Date.now() })] });
     await render(d, { ...onSides, connect });
     expect(q("scheduled-offline")!.textContent).toContain("Not connected · as of");
+    expect(q("scheduled-row-offline")!.textContent).toContain("Not connected · as of");
     expect(["scheduled-run", "scheduled-toggle", "scheduled-edit", "scheduled-delete"].map(q)).toEqual([null, null, null, null]);
     expect(d.sent.map((m) => m.type)).not.toContain("schedule.history");
     await click("scheduled-connect");

@@ -30,8 +30,8 @@ const ZONE = "Europe/Prague";
 const NOW = Date.parse("2026-12-28T09:00:00Z");
 beforeEach(() => void (vi.useFakeTimers({ toFake: ["Date"] }), vi.setSystemTime(NOW)));
 
-function setup(o: { mode?: string; full?: string[]; far?: ReturnType<typeof farSide> } = {}) {
-  const levels: Record<string, AccessLevel> = Object.fromEntries([FULL, ...(o.full ?? [])].map((p) => [p, "full" as const]));
+function setup(o: { mode?: string; full?: string[]; far?: ReturnType<typeof farSide>; noLocal?: boolean } = {}) {
+  const levels: Record<string, AccessLevel> = Object.fromEntries([...(o.noLocal ? [] : [FULL]), ...(o.full ?? [])].map((p) => [p, "full" as const]));
   const levelOf = (cwd: string): AccessLevel => levels[cwd] ?? "none";
   const access = {
     levelOf,
@@ -357,6 +357,13 @@ describe("a task of a project on a Side", () => {
     await expect(call("schedule_create", weekdays)).rejects.toThrow(/Several projects are named shop-web.*this computer.*SSH: dev \/srv\/shop-web/);
     await expect(call("schedule_update", { taskId: "f1", project: FULL })).rejects.toThrow("cannot move to another computer");
     expect(far.changes()).toEqual([]);
+  });
+
+  it("gives the choices when the name is here without access and on a Side with access", async () => {
+    const far = farSide();
+    far.granted.push("/srv/shop-web");
+    const { call } = setup({ far, noLocal: true });
+    await expect(call("schedule_create", weekdays)).rejects.toThrow(/Several projects are named shop-web.*this computer.*SSH: dev \/srv\/shop-web/);
   });
 
   it("says why a Side that is not connected or too old takes no task", async () => {

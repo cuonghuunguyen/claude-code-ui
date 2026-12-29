@@ -183,6 +183,22 @@ describe("scheduled tasks in the daemon", { timeout: 30_000 }, () => {
     expect(git(h.dir, "branch", "--list").trim().split("\n")).toHaveLength(1);
   });
 
+  it("a deleted task whose session is deleted during background work does not hold the Grace period", { tags: ["regression"] }, async () => {
+    const h = await harness({ query: backgroundQuery as never });
+    const t = await h.create();
+    await h.client.request({ type: "schedule.run", taskId: t.id });
+    const sessionId = await vi.waitFor(async () => {
+      const [run] = await h.history(t.id);
+      const s = (await h.sessions()).find((x) => x.id === run?.sessionId);
+      expect(run?.startedAt && s?.state).toBe("idle");
+      return run!.sessionId!;
+    });
+    expect((servers.at(-1) as unknown as { busy(): boolean }).busy()).toBe(true);
+    expect((await h.client.request({ type: "schedule.delete", taskId: t.id })).type).toBe("reply");
+    expect((await h.client.request({ type: "session.delete", sessionId })).type).toBe("reply");
+    await vi.waitFor(() => expect((servers.at(-1) as unknown as { busy(): boolean }).busy()).toBe(false), { timeout: 5000 });
+  });
+
   // GH-1448: closing a session brings no busy change, and the run stayed active until a daemon restart.
   it("ends the run of a session deleted while its background work runs", { tags: ["regression"] }, async () => {
     const h = await harness({ query: backgroundQuery as never });

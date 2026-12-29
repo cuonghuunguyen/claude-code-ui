@@ -261,7 +261,7 @@
       {:else}
         <ul class="flex flex-col gap-1">
           {#each sorted as row (row.id)}
-            <li><ScheduledTaskRowButton {row} {now} sideName={row.side ? nameOf(row.side) : undefined} offline={offline(row)} state={stateOf(row)} selected={row.id === selectedId} onOpen={() => guard(() => void select(row.id))} /></li>
+            <li><ScheduledTaskRowButton {row} {now} sideName={row.side ? nameOf(row.side) : undefined} offlineSince={offline(row) ? (sideOfRow(row)?.asOf ?? 0) : undefined} state={stateOf(row)} selected={row.id === selectedId} onOpen={() => guard(() => void select(row.id))} /></li>
           {/each}
         </ul>
       {/if}

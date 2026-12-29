@@ -21,27 +21,32 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
     if (no) throw new ToolError(no.code === "side_not_ready" ? sideNotRunning(ref.side) : no.message);
   }
 
-  /** The daemon of a Side as the keeper of a task in `cwd`: its settings and models are read now, so the checks are the Side's. */
-  async function sideHost(ref: SideRef, cwd: string): Promise<ScheduleHost> {
+  /** The daemon of a Side as the keeper of a task in `cwd`. Its settings and models are read on `load`, so the checks are the Side's. */
+  async function sideHost(ref: SideRef): Promise<ScheduleHost> {
     usable(ref);
     const sc = sideScopeOf(deps);
     const ask = <T>(msg: object) => sc.ask<T>(ref, { side: LOCAL_SIDE, ...msg });
-    const [{ settings }, { models }, lists] = await Promise.all([ask<SettingsResult>({ type: "settings.get" }), ask<{ models: ModelInfo[] }>({ type: "models.list", engine: "claude", cwd }), sc.sideLists()]);
-    const engines = lists.engines[ref.sideId];
-    const run = runSettings({ sessions: deps.sessions, models: () => models, catalogues: { byName: (e) => (engines?.includes(e) === false ? undefined : ({} as never)) } });
+    let read: { settings: SettingsResult["settings"]; run: ReturnType<typeof runSettings> } | undefined;
+    const loaded = () => read!;
     return {
       side: ref.side,
+      async load(cwd) {
+        const [{ settings }, { models }, lists] = await Promise.all([ask<SettingsResult>({ type: "settings.get" }), ask<{ models: ModelInfo[] }>({ type: "models.list", engine: "claude", cwd }), sc.sideLists()]);
+        const engines = lists.engines[ref.sideId];
+        read = { settings, run: runSettings({ sessions: deps.sessions, models: () => models, catalogues: { byName: (e) => (engines?.includes(e) === false ? undefined : ({} as never)) } }) };
+      },
       create: async (task) => (await ask<{ task: ScheduledTaskRow }>({ type: "schedule.create", task, author: "agent" })).task,
       update: async (taskId, patch) => (await ask<{ task: ScheduledTaskRow }>({ type: "schedule.update", taskId, patch, author: "agent" })).task,
       remove: (taskId) => ask<object>({ type: "schedule.delete", taskId }),
       runNow: async (taskId) => (await ask<{ run: ScheduledRun }>({ type: "schedule.run", taskId })).run,
       history: (taskId) => ask<ScheduleHistoryResult>({ type: "schedule.history", taskId }),
       projectDefaults(dir) {
+        const { settings } = loaded();
         const o = projectOverrides(settings, dir);
         return { engine: o.engine ?? settings.sessions.engine ?? DEFAULT_ENGINE, model: o.model };
       },
-      engineOff: (engine) => run.engineOff(engine)?.replace("This daemon has", `${ref.side} has`),
-      resolve: run.resolve,
+      engineOff: (engine) => loaded().run.engineOff(engine)?.replace("This daemon has", `${ref.side} has`),
+      resolve: (from, a) => loaded().run.resolve(from, a),
       // The Side checks on save.
       isRepo: () => undefined,
     };
@@ -65,7 +70,7 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
       // A folder that is gone: only when it was a Project with access of its own.
       if (owner ? access.sideLevelOf(side.id, owner.project.path) !== "full" : !side.paths.includes(task.cwd)) return [];
       const ref = { sideId: side.id, side: side.label };
-      return [{ task, project: owner?.project.name ?? posix.basename(task.cwd), dirs: owner ? [owner.dir, owner.project.path] : [task.cwd], side: side.label, host: () => sideHost(ref, task.cwd) }];
+      return [{ task, project: owner?.project.name ?? posix.basename(task.cwd), dirs: owner ? [owner.dir, owner.project.path] : [task.cwd], side: side.label, host: () => sideHost(ref) }];
     });
     return { tasks, notes };
   }
@@ -78,11 +83,14 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
     const want = side === undefined ? undefined : sc.sideArg(side);
     const asPath = project.startsWith("/") || /^[A-Za-z]:[\\/]/.test(project);
     let here: { cwd: string; project: string } | undefined;
+    /** A project of that name here without access: the Sides may have the meant one. */
+    let refused: ToolError | undefined;
     if (want === undefined || want === "local") {
       try {
         here = await startDir({ project });
       } catch (e) {
-        if (want === "local" || !deps.sides || !(e instanceof ToolError) || e.message !== UNKNOWN) throw e;
+        if (want === "local" || !deps.sides || !(e instanceof ToolError) || (asPath && e.message !== UNKNOWN)) throw e;
+        if (e.message !== UNKNOWN) refused = e;
       }
     }
     // A path names one folder: this computer wins.
@@ -98,8 +106,9 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
       } else if (q.name === project) hits.set(`${q.sideId}\0${q.path}`, { owner: q, dir: q.path, cwd: q.path });
     }
     const all = [...hits.values()];
-    if (all.length + (here ? 1 : 0) > 1) {
-      const names = [...(here ? [`this computer ${here.cwd}`] : []), ...all.map((h) => `${h.owner.side} ${h.owner.path}`)];
+    if (refused && !all.length) throw refused;
+    if (all.length + (here || refused ? 1 : 0) > 1) {
+      const names = [...(here ? [`this computer ${here.cwd}`] : refused ? ["this computer (no access)"] : []), ...all.map((h) => `${h.owner.side} ${h.owner.path}`)];
       throw new ToolError(`Several projects are named ${project}: give side and path (${names.join(", ")})`);
     }
     if (here) return { ...here, host: local };
@@ -107,7 +116,7 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
     const { owner, dir, cwd } = all[0];
     if (access.sideLevelOf(owner.sideId, owner.path) !== "full") throw noAccessOn(owner);
     if (cwd !== dir) throw new ToolError(`Start in the project or one of its worktrees (${dir}): a session in a subfolder would become a project of its own without your access.`);
-    return { cwd, project: owner.name, host: await sideHost(owner, cwd) };
+    return { cwd, project: owner.name, host: await sideHost(owner) };
   }
 
   return createScheduleTools(deps, {

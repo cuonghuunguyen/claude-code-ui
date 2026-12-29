@@ -57,6 +57,8 @@ type Failure = { code: string; message: string };
 export type ScheduleHost = {
   /** Shown on the card; absent: this computer. */
   side?: string;
+  /** Reads what `projectDefaults`, `engineOff` and `resolve` answer from: before a create, or a change of what runs. */
+  load?(cwd: string): Promise<void>;
   create(input: ScheduledTaskInput): Promise<ScheduledTaskRow | Failure>;
   update(id: string, patch: ScheduledTaskPatch): Promise<ScheduledTaskRow | Failure>;
   remove(id: string): Promise<object>;
@@ -143,6 +145,7 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
       const dir = await scope.folder(ctx, a.project, a.side);
       const host = dir.host;
       const engine = a.engine ?? scope.engine(ctx);
+      await host.load?.(dir.cwd);
       checkEngine(host, engine);
       const project = host.projectDefaults(dir.cwd);
       const r = host.resolve(from, { engine, model: a.model, mode: a.mode, prompt: a.prompt, autoModel: project.engine === engine ? project.model : undefined });
@@ -197,6 +200,8 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
       after.project = dir.project;
     }
     if (a.newWorktree !== undefined) set("target", { kind: a.newWorktree ? "worktree" : "main" });
+    const runsChange = (["prompt", "project", "newWorktree", "engine", "model", "effort", "mode"] as const).some((k) => a[k] !== undefined);
+    if (runsChange) await host.load?.(after.cwd);
     if (a.engine !== undefined) {
       checkEngine(host, a.engine);
       // The model and effort belong to the old Engine.
@@ -209,7 +214,7 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
     let note: string | undefined;
     let resolved: PermissionMode | undefined;
     // What runs changes: the mode is resolved again, so no text of the Assistant runs in bypass or with an unset mode.
-    if ((["prompt", "project", "newWorktree", "engine", "model", "effort", "mode"] as const).some((k) => a[k] !== undefined)) {
+    if (runsChange) {
       const defaults = host.projectDefaults(after.cwd);
       const engine = after.engine ?? defaults.engine;
       const r = host.resolve(from, {

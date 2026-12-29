@@ -148,7 +148,6 @@ export default {
   "schedule.marker.open": "Mở tác vụ theo lịch",
   "schedule.when.everyMinutes": { other: "Mỗi {count} phút" },
   "schedule.when.everyHours": { other: "Mỗi {count} giờ" },
-  "schedule.side.disconnected": "Chưa kết nối",
   "schedule.side.offline": "Chưa kết nối · dữ liệu lúc {time}",
   "schedule.side.connect": "Kết nối",
   "schedule.side.old": "Hãy cập nhật Claude UI trên máy đó để lên lịch",

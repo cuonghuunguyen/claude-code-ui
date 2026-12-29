@@ -54,7 +54,9 @@ export function createSideSchedules(deps: {
   } catch (e) {
     console.error("reading the scheduled tasks of the sides failed:", (e as Error).message);
   }
-  /** Sides whose first list of this connection is being compared with the stored one: no other refresh replaces it meanwhile. */
+  /** Sides whose list of this connection was not yet compared with the stored one: the next refresh compares. */
+  const uncompared = new Set<string>();
+  /** Comparisons that run: no other refresh replaces the stored list meanwhile. */
   const catching = new Map<string, Promise<void>>();
   /** A reply older than the applied one is dropped. */
   const applied = new Map<string, number>();
@@ -100,6 +102,7 @@ export function createSideSchedules(deps: {
 
   async function refresh(id: string): Promise<void> {
     if (catching.has(id)) return catching.get(id);
+    if (uncompared.has(id)) return compare(id);
     const n = ++seq;
     try {
       apply(id, n, await ask(id));
@@ -108,18 +111,29 @@ export function createSideSchedules(deps: {
     }
   }
 
+  function compare(id: string): Promise<void> {
+    const p: Promise<void> = catchUp(id)
+      .catch((e) => console.error(`scheduled tasks of ${id}: ${(e as Error).message}`))
+      .finally(() => catching.get(id) === p && catching.delete(id));
+    catching.set(id, p);
+    return p;
+  }
+
   /** The first list of a connection: what ended or started to wait while the Hub was away is told once. */
   async function catchUp(id: string): Promise<void> {
     const before = copies.get(id);
     const n = ++seq;
     const fresh = await ask(id);
     // Saved before anything is sent: a second reconnect says nothing again.
-    if (!apply(id, n, fresh) || !before) return;
+    if (!apply(id, n, fresh)) return;
+    uncompared.delete(id);
+    if (!before) return;
     for (const t of fresh.tasks) {
       const old = before.tasks.find((x) => x.id === t.id);
       let runs: ScheduledRun[] = [];
       if (t.last && (t.last.id !== old?.last?.id || t.last.outcome !== old.last.outcome || old.active)) {
-        const h = await deps.call<ScheduleHistoryResult>(id, { type: "schedule.history", taskId: t.id, side: LOCAL_SIDE });
+        // A task deleted meanwhile, or a timeout: its last run is told, and the next tasks go on.
+        const h = await deps.call<ScheduleHistoryResult>(id, { type: "schedule.history", taskId: t.id, side: LOCAL_SIDE }).catch(() => ({ runs: [t.last!] }));
         runs = h.runs.filter((r) => r.outcome !== "starting" && r.outcome !== "running" && (r.at > (old?.last?.at ?? -1) || r.id === old?.active?.id));
       }
       const body = news(old, t, runs);
@@ -134,17 +148,15 @@ export function createSideSchedules(deps: {
       const state = caps?.includes(SCHEDULES_CAP) ? "ready" : "old";
       connected.set(id, state);
       if (state === "old") return drop(id), deps.changed();
-      const p: Promise<void> = catchUp(id)
-        .catch((e) => console.error(`scheduled tasks of ${id}: ${(e as Error).message}`))
-        .finally(() => catching.get(id) === p && catching.delete(id))
-        .then(deps.changed);
-      catching.set(id, p);
+      uncompared.add(id);
+      void compare(id).then(deps.changed);
     },
     down(id: string) {
       if (!connected.delete(id)) return;
       catching.delete(id);
       const c = copies.get(id);
-      if (c) {
+      // A list that was never compared is still the one of the drop before.
+      if (c && !uncompared.delete(id)) {
         // Current until now.
         c.asOf = Date.now();
         save();

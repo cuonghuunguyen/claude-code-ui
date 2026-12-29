@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // GH-1466: Scheduled tasks of a project on a Side. The Side stores and runs them; the Hub forwards the requests and merges the lists.
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { PassThrough } from "node:stream";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ScheduledTaskRow, ScheduleListResult } from "@claude-ui/protocol";
 import { scheduleTools } from "../src/assistant/schedule.ts";
+import { createSideSchedules } from "../src/side-schedules.ts";
 import { createAttachServer } from "../src/side-daemon.ts";
 import type { SideProcess } from "../src/sides.ts";
 import { fakeQuery, permissionQuery } from "./fake-query.ts";
@@ -216,9 +217,8 @@ describe("the scheduled task tools of a session on a Side", () => {
 });
 
 describe("the Assistant's scheduled task tools", () => {
-  it("create a task on a real Side", async () => {
-    world = sideWorld();
-    const h = await attached();
+  /** The Assistant's tools on the Hub `h`, with full access to the Side's project; `run` answers "ok" or the error. */
+  function assistant(h: Awaited<ReturnType<typeof attached>>) {
     const deps = {
       sides: h.sides,
       sideSchedules: () => ({ list: () => list(h.client), refuse: () => undefined, ownerOf: () => undefined }),
@@ -232,9 +232,26 @@ describe("the Assistant's scheduled task tools", () => {
       scheduler: () => ({ list: () => ({ tasks: [], features: [] }) }),
     };
     const access = { sideLevelOf: () => "full", grantedOn: () => [world.app], levelOf: () => "none", need: () => {}, storedHasAccess: () => false };
-    const tool = scheduleTools(deps as never, access as never).find((t) => t.name === "schedule_create")!;
-    await tool.run({ sessionId: "a", cwd: h.root } as never, { name: "From the Assistant", prompt: "p", project: "app", schedule: { kind: "manual" } } as never);
+    const tools = scheduleTools(deps as never, access as never);
+    return (name: string, args: object) => tools.find((t) => t.name === name)!.run({ sessionId: "a", cwd: h.root } as never, args as never).then(() => "ok", (e: Error) => e.message);
+  }
+  const fromTheAssistant = { name: "From the Assistant", prompt: "p", project: "app", schedule: { kind: "manual" } };
+
+  it("create a task on a real Side", async () => {
+    world = sideWorld();
+    const run = assistant(await attached());
+    expect(await run("schedule_create", fromTheAssistant)).toBe("ok");
     expect(sideStore()).toEqual([expect.objectContaining({ name: "From the Assistant", cwd: world.app })]);
+  });
+
+  it("reads, pauses and deletes a task whose folder on the Side is gone", { tags: ["regression"] }, async () => {
+    world = sideWorld();
+    const run = assistant(await attached());
+    await run("schedule_create", fromTheAssistant);
+    const taskId = sideStore()[0]!.id;
+    rmSync(world.app, { recursive: true });
+    expect([await run("schedule_read", { taskId }), await run("schedule_pause", { taskId, paused: true }), await run("schedule_delete", { taskId })]).toEqual(["ok", "ok", "ok"]);
+    expect(sideStore()).toEqual([]);
   });
 });
 
@@ -360,6 +377,49 @@ describe("what the Hub keeps of a Side that is away", () => {
     await ready(second.client);
     await new Promise((x) => setTimeout(x, 500));
     expect(second.pushes.filter((p) => p.title === t.name)).toEqual([]);
+  });
+});
+
+describe("late notifications when a request to the Side fails", { tags: ["regression"] }, () => {
+  const run = (id: string) => ({ id, due: 100, at: 100, trigger: "schedule", outcome: "failed", endedAt: 101, reason: { code: "x", message: "boom" } });
+  const row = (id: string, o: object = {}) => ({ id, name: id, prompt: "p", cwd: "/s/app", target: { kind: "main" }, schedule: { kind: "manual" }, timeZone: "UTC", enabled: true, nextRuns: [], ...o });
+  const tasks = [row("a", { last: run("ra") }), row("b", { last: run("rb") })];
+  const history = (m: { taskId: string }) => ({ runs: [run(m.taskId === "a" ? "ra" : "rb")] });
+  async function reconnect(call: (m: any) => unknown) {
+    world = sideWorld();
+    const told: string[] = [];
+    const s = createSideSchedules({
+      sides: { list: () => [{ id: "ssh:dev", label: "dev" }], attachStarted: () => false, onGone: () => () => {}, refresh: async () => {} } as never,
+      call: (async (_: string, m: any) => call(m)) as never,
+      local: () => ({ tasks: [], features: [] }),
+      changed: () => {},
+      store: { read: () => ({ v: 1, sides: { "ssh:dev": { label: "dev", asOf: 1, features: [], tasks: [row("a"), row("b")] } } }), write: () => {} },
+      push: (p) => void told.push(p.title),
+    });
+    s.up("ssh:dev", ["schedules"]);
+    return { s, told };
+  }
+
+  it("a history that fails does not silence the other tasks", async () => {
+    const { told } = await reconnect((m) => {
+      if (m.type === "schedule.list") return { tasks, features: [] };
+      if (m.taskId === "a") throw new Error("no scheduled task a");
+      return history(m);
+    });
+    await vi.waitFor(() => expect(told).toEqual(["a", "b"]));
+  });
+
+  it("a first list that times out: the failures are told with the next one", async () => {
+    let n = 0;
+    const { s, told } = await reconnect((m) => {
+      if (m.type !== "schedule.list") return history(m);
+      if (!n++) throw new Error("did not answer in 5 s");
+      return { tasks, features: [] };
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    await s.list();
+    await s.list();
+    expect(told).toEqual(["a", "b"]);
   });
 });
 

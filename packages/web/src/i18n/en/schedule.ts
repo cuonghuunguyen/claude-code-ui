@@ -148,7 +148,6 @@ export default {
   "schedule.marker.open": "Open scheduled task",
   "schedule.when.everyMinutes": { one: "Every minute", other: "Every {count} minutes" },
   "schedule.when.everyHours": { one: "Every hour", other: "Every {count} hours" },
-  "schedule.side.disconnected": "Not connected",
   "schedule.side.offline": "Not connected · as of {time}",
   "schedule.side.connect": "Connect",
   "schedule.side.old": "Update Claude UI there to schedule tasks",

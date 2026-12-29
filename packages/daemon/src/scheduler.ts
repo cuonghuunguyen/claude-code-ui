@@ -380,6 +380,11 @@ export function createScheduler(deps: SchedulerDeps) {
   /** Denies the requests nobody answered in time, and ends a limited run whose continue will not come. */
   function sweep() {
     for (const [sessionId, t] of tracked) {
+      // Task and session deleted: no event ends this entry, and it would count as work for ever.
+      if (!taskOf(t.taskId) && !deps.hasSession(sessionId)) {
+        tracked.delete(sessionId);
+        continue;
+      }
       try {
         const minutes = taskOf(t.taskId)?.permissionTimeoutMinutes ?? PERMISSION_TIMEOUT_MINUTES;
         for (const q of minutes ? deps.requests(sessionId) : []) {

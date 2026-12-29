@@ -6,7 +6,7 @@ description: Create, list, change, pause, resume, run or delete a claude-ui sche
 
 A scheduled task is a saved prompt, a folder of this project and a schedule. claude-ui starts a new session with the prompt at each due time, with no browser open, while the computer of this session is on and awake.
 
-On another computer than the user's (WSL, Docker, SSH) claude-ui may stop when idle. A time missed then runs after the next connection. Say so when the user expects an exact time there.
+On another computer than the user's (WSL, Docker, SSH) claude-ui may stop when idle. A time missed then runs after the next connection. Say so when the user expects an exact time there. Its time zone is often UTC: check it with `schedules_list` and pass `timeZone` when the user means another one.
 
 ## Which scheduler
 
