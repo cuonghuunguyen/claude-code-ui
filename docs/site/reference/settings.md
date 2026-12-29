@@ -165,13 +165,13 @@ With two or more accounts you can also switch from the plan meter (the usage rin
 
 ### Claude Code settings
 
-Claude Code's own settings, also opened by `/config` in a Claude session ([details](../features/config-dialogs#claude-settings)). Saved for the terminal CLI too; new sessions use them.
+Claude Code's own settings, also opened by `/config` in a Claude session ([details](../features/config-dialogs#claude-settings)). Saved for the terminal CLI too; new sessions use them. When the open project's own settings override a value, the control shows your value and says so.
 
 | Setting | Does |
 | --- | --- |
 | Default model | The model Claude Code starts with. |
 | Output style (this project) | Claude Code's output style, saved per project. Shown only with a project open. |
-| Reply language | The language Claude replies in. |
+| Reply language | The language Claude replies in. Empty the field to remove it. |
 | Thinking | Turns thinking on or off. |
 | Compact automatically | Compacts the conversation when the context is nearly full. |
 | Workflows | Turns workflows on or off. |

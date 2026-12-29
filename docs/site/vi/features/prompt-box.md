@@ -56,7 +56,7 @@ Các lệnh này không được gửi đến engine. Danh sách `/` hiện mỗ
 - Hộp của phiên mới chạy được `/model`, `/effort`, `/permissions`, `/plan`, `/usage`, `/config`, `/memory`, `/theme` và `/sessions`. Các lệnh còn lại cần một phiên.
 - Lệnh chưa chạy được bị làm mờ; <kbd>Enter</kbd> hiện lý do và giữ nguyên văn bản.
 - Lệnh có sẵn chỉ chạy trong terminal hoặc dùng để quản lý đăng nhập (ví dụ `/vim`, `/logout`) không được gửi. Lý do hiện ra và văn bản của bạn được giữ lại.
-- Lệnh tùy chỉnh hoặc skill trùng tên với một lệnh ở trên bị **che**: gõ một mình thì giao diện của ứng dụng mở ra. Với `/model`, `/effort`, `/permissions`, `/plan` và `/rename`, kể cả khi có tham số cũng vậy. Hãy đổi tên lệnh của bạn để chạy nó. Lệnh tùy chỉnh trùng tên với một lệnh không được hỗ trợ (`/vim` của riêng bạn) vẫn chạy.
+- Lệnh tùy chỉnh hoặc skill trùng tên với một lệnh ở trên (theo cách engine của phiên đặt tên) bị **che**: gõ một mình thì giao diện của ứng dụng mở ra. Với `/model`, `/effort`, `/permissions`, `/plan` và `/rename`, kể cả khi có tham số cũng vậy. Hãy đổi tên lệnh của bạn để chạy nó. Lệnh của bạn được ưu tiên hơn tên của engine khác (lệnh OpenCode `/branch` của bạn sẽ chạy; `/fork` vẫn mở giao diện của ứng dụng). Lệnh tùy chỉnh trùng tên với một lệnh không được hỗ trợ (`/vim` của riêng bạn) vẫn chạy.
 
 ## Tệp và ảnh {#files-and-images}
 

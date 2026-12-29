@@ -268,6 +268,17 @@ describe("App commands", () => {
     expect(withDialogCommands([cmd("undo")], opencode).map((r) => r.name)).toContain("undo");
   });
 
+  it("a session command wins over another Engine's name; own names and own aliases stay the app's", () => {
+    const custom = [cmd("branch"), { ...cmd("tokens"), aliases: ["cost"] }, cmd("model"), cmd("continue")];
+    expect(["/branch", "/cost", "/model", "/name x"].map((t) => dialogOf(t, [...custom, cmd("name")], opencode))).toEqual([undefined, undefined, undefined, undefined]);
+    const listed = withDialogCommands(custom, opencode);
+    expect(listed.map((r) => r.name)).toEqual(expect.arrayContaining(["branch", "tokens", "model", "fork", "usage", "models"]));
+    expect(matchCommands(listed, "/branch")![0]!.name).toBe("branch");
+    expect(["/branch", "/continue"].map((t) => dialogOf(t, custom.slice(1), opencode))).toEqual(["fork", "resume"]);
+    // Claude's own `/cost` and `/branch`.
+    expect(["/cost", "/branch"].map((t) => dialogOf(t, custom, claude))).toEqual(["usage", "fork"]);
+  });
+
   it("a command that takes no argument is sent with its arguments when the session lists it, else opens its UI", () => {
     expect(rowOf("/config theme=x", [cmd("config")], claude)).toBeUndefined();
     expect(rowOf("/config theme=x", [], claude)!.dialog).toBe("config");
@@ -275,13 +286,16 @@ describe("App commands", () => {
   });
 
   it("unsupportedOf refuses a built-in the session does not list; custom commands and unknown names are sent", () => {
-    expect(unsupportedOf("/vim", [], CODEX_APP_COMMANDS)).toBe("terminal");
-    expect(unsupportedOf(" /add-dir ../x ", [], CLAUDE_APP_COMMANDS)).toBe("outOfScope");
-    expect(unsupportedOf("/stats", [], OPENCODE2_APP_COMMANDS)).toBe("use:usage");
+    const loaded = [cmd("compact")];
+    expect(unsupportedOf("/vim", loaded, CODEX_APP_COMMANDS)).toBe("terminal");
+    expect(unsupportedOf(" /add-dir ../x ", loaded, CLAUDE_APP_COMMANDS)).toBe("outOfScope");
+    expect(unsupportedOf("/stats", loaded, OPENCODE2_APP_COMMANDS)).toBe("use:usage");
     expect(dialogOf("/stats", [], appRows(OPENCODE2_APP_COMMANDS, rowsCtx))).toBeUndefined();
     expect(unsupportedOf("/vim", [cmd("vim")], CODEX_APP_COMMANDS)).toBeUndefined();
     expect(unsupportedOf("/vim", [{ ...cmd("editor"), aliases: ["vim"] }], CODEX_APP_COMMANDS)).toBeUndefined();
-    expect(["/init", "/constructor", "see /vim", "/vim"].map((t, i) => unsupportedOf(t, [], i === 3 ? undefined : CODEX_APP_COMMANDS))).toEqual([undefined, undefined, undefined, undefined]);
+    expect(["/init", "/constructor", "see /vim", "/vim"].map((t, i) => unsupportedOf(t, loaded, i === 3 ? undefined : CODEX_APP_COMMANDS))).toEqual([undefined, undefined, undefined, undefined]);
+    // Not loaded yet: the name may be a custom command.
+    expect(unsupportedOf("/vim", [], CLAUDE_APP_COMMANDS)).toBeUndefined();
   });
 
   it("the reason names the command and what to do instead", () => {

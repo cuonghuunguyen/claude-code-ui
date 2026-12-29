@@ -907,8 +907,8 @@ export type SessionForkResult = { session: SessionInfo };
 /** `auto`: the auto memory the Engine writes itself. */
 export type MemoryFile = { path: string; scope: "user" | "project" | "local" | "auto"; tokens?: number };
 export type MemoryListResult = { files: MemoryFile[] };
-/** `scope`: where the value is stored. `value` absent: not known. */
-export type EngineConfigKey = { key: string; value?: string | boolean; options?: string[]; kind: "toggle" | "select" | "text"; scope: "user" | "project" };
+/** `scope`: where the value is stored. `value` absent: not known. `overridden`: a `user` value that the project's own settings override. */
+export type EngineConfigKey = { key: string; value?: string | boolean; options?: string[]; kind: "toggle" | "select" | "text"; scope: "user" | "project"; overridden?: boolean };
 export type EngineConfigResult = { keys: EngineConfigKey[] };
 /** Continue on another Side (GH-725): where a session went on. */
 export type ContinuedLink = { sessionId: string; side: string; sideLabel: string; cwd: string; title?: string; at: number };

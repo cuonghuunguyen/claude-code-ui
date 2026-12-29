@@ -63,9 +63,9 @@ export type DialogName = "mcp" | "skills" | "plugins" | "addons" | "resume" | "s
 
 /**
  * A picker row the web app handles; `unavailable`: why it cannot run now (dimmed row, the reason shows on Enter). `args`: text after the name is passed on (`/rename <title>`).
- * `app`: an App command (CONTEXT.md), which wins over a session command of the same name.
+ * `app`: an App command (CONTEXT.md), which wins over a session command of the same name; not under one of its `foreign` aliases.
  */
-export type CommandRow = SlashCommand & { dialog: DialogName; app?: AppCommandId; always?: boolean; unavailable?: string; args?: true };
+export type CommandRow = SlashCommand & { dialog: DialogName; app?: AppCommandId; always?: boolean; unavailable?: string; args?: true; foreign?: string[] };
 
 /**
  * Commands the web app handles itself, like the VS Code extension: typed alone they open a dialog and are not sent.
@@ -130,7 +130,7 @@ const emptySession = (c: AppRowsCtx) => (c.empty ? t("app.slash.emptySession") :
 /** They need no session: they work in the New session tab. */
 const NO_SESSION: ReadonlySet<AppCommandId> = new Set(["model", "effort", "permissions", "plan", "usage", "config", "memory", "theme", "sessions"]);
 
-/** The rows of the App commands an Engine has, under its own names; the other Engines' names are aliases, unless the Engine uses one for something else. */
+/** The rows of the App commands an Engine has, under its own names; the other Engines' names are aliases, unless the Engine uses one for something else or the session has a command of that name. */
 export function appRows(app: AppCommands, c: AppRowsCtx): CommandRow[] {
   return (Object.keys(APP_COMMAND_ALIASES) as AppCommandId[]).flatMap((id) => {
     const own = app.names[id];
@@ -138,7 +138,7 @@ export function appRows(app: AppCommands, c: AppRowsCtx): CommandRow[] {
     const foreign = APP_COMMAND_ALIASES[id].filter((n) => !own.includes(n) && !Object.hasOwn(app.unsupported, n) && !app.reserved?.includes(n));
     const { description, unavailable, args } = APP_ROWS[id];
     const reason = !c.session && !NO_SESSION.has(id) ? t("app.slash.needsSession") : unavailable?.(c);
-    return [row(own[0]!, id === "sessions" ? "resume" : id, () => t(description(c)), { app: id, always: true, aliases: [...own.slice(1), ...foreign], ...(args && { args }), ...un(reason) })];
+    return [row(own[0]!, id === "sessions" ? "resume" : id, () => t(description(c)), { app: id, always: true, aliases: [...own.slice(1), ...foreign], foreign, ...(args && { args }), ...un(reason) })];
   });
 }
 
@@ -173,10 +173,13 @@ export function legacyRows(caps: EngineCapabilities, c: OpenCodeRowsCtx): Comman
   ];
 }
 
-/** Why the built-in a prompt names cannot run here; undefined for any other text, and when the session lists the name (a custom command or a skill of that name is sent). */
+/**
+ * Why the built-in a prompt names cannot run here; undefined for any other text, and when the session lists the name (a custom command or a skill of that name is sent).
+ * Also undefined while the session's list has not arrived: a loaded list is never empty (every Engine has commands of its own).
+ */
 export function unsupportedOf(prompt: string, commands: SlashCommand[], app: AppCommands | undefined): UnsupportedReason | undefined {
   const name = /^\/(\S+)/.exec(prompt.trim())?.[1];
-  return name && app && Object.hasOwn(app.unsupported, name) && !has(commands, name) ? app.unsupported[name] : undefined;
+  return name && app && commands.length && Object.hasOwn(app.unsupported, name) && !has(commands, name) ? app.unsupported[name] : undefined;
 }
 
 /** The message of a refused built-in. A code of a newer daemon shows the general text. */
@@ -209,18 +212,21 @@ export const sessionCwd = (id: string, list: readonly { id: string; cwd: string 
 
 const namesOf = (c: SlashCommand) => [c.name, ...(c.aliases ?? [])];
 const has = (commands: SlashCommand[], name: string) => commands.some((c) => namesOf(c).includes(name));
+/** Another Engine's name for an App command gives way to the session's command of that name. */
+const givesWay = (row: CommandRow, name: string, commands: SlashCommand[]) => !!row.foreign?.includes(name) && has(commands, name);
 
 /**
  * `quickCompact`: false when the Engine has none. The picker's rows: the session's commands plus the dialog commands (a CLI row of the same name gives way to `always` ones) plus `extra` rows.
  * An App command row replaces every session command of its names and the dialog row of the same UI; another `extra` row gives way to a session command of the same name or alias.
  */
 export const withDialogCommands = (commands: SlashCommand[], extra: CommandRow[] = [], quickCompact = true): (SlashCommand & { unavailable?: string })[] => {
-  const app = extra.filter((x) => x.app);
+  const app = extra.filter((x) => x.app).map((x) => ({ ...x, aliases: x.aliases?.filter((n) => !givesWay(x, n, commands)) }));
   const taken = new Set(app.flatMap(namesOf));
   return [
     ...commands.filter((c) => c.name !== ASIDE_COMMAND.name && c.name !== QUICK_COMPACT_COMMAND.name && !DIALOG_COMMANDS.some((d) => d.always && d.name === c.name) && !namesOf(c).some((n) => taken.has(n))),
     ...DIALOG_COMMANDS.filter((d) => (d.always || !has(commands, d.name)) && !extra.some((x) => x.name === d.name) && !app.some((x) => x.dialog === d.dialog)),
-    ...extra.filter((d) => d.app || !namesOf(d).some((n) => has(commands, n))),
+    ...app,
+    ...extra.filter((d) => !d.app && !namesOf(d).some((n) => has(commands, n))),
     ASIDE_COMMAND,
     ...(quickCompact ? [QUICK_COMPACT_COMMAND] : []),
   ];
@@ -234,6 +240,7 @@ export function rowOf(text: string, commands: SlashCommand[] = [], extra: Comman
   const byName = (d: CommandRow) => namesOf(d).includes(name);
   const x = extra.find(byName);
   if (x) {
+    if (givesWay(x, name, commands)) return undefined;
     const unused = !!m[2] && !x.args && x.dialog !== "resume";
     // An App command wins over the session's command, except for arguments it cannot take.
     if (x.app) return unused && has(commands, name) ? undefined : x;

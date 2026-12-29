@@ -164,13 +164,13 @@ Với hai tài khoản trở lên bạn cũng có thể đổi từ đồng hồ
 
 ### Cài đặt Claude Code {#claude-code-settings}
 
-Cài đặt riêng của Claude Code, cũng mở bằng `/config` trong phiên Claude ([chi tiết](../features/config-dialogs#claude-settings)). Lưu cho cả CLI trong terminal; phiên mới dùng chúng.
+Cài đặt riêng của Claude Code, cũng mở bằng `/config` trong phiên Claude ([chi tiết](../features/config-dialogs#claude-settings)). Lưu cho cả CLI trong terminal; phiên mới dùng chúng. Khi cài đặt của dự án đang mở ghi đè một giá trị, ô điều khiển hiện giá trị của bạn và ghi rõ điều đó.
 
 | Cài đặt | Tác dụng |
 | --- | --- |
 | Mô hình mặc định | Model mà Claude Code dùng khi bắt đầu. |
 | Kiểu trả lời (dự án này) | Kiểu đầu ra (output style) của Claude Code, lưu theo từng dự án. Chỉ hiện khi đang mở một dự án. |
-| Ngôn ngữ trả lời | Ngôn ngữ Claude dùng để trả lời. |
+| Ngôn ngữ trả lời | Ngôn ngữ Claude dùng để trả lời. Xóa trống ô để bỏ cài đặt này. |
 | Suy luận | Bật hoặc tắt suy nghĩ. |
 | Tự động compact | Compact cuộc trò chuyện khi ngữ cảnh gần đầy. |
 | Workflow | Bật hoặc tắt workflow. |

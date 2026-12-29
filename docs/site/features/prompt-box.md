@@ -56,7 +56,7 @@ These commands are not sent to the engine. The `/` list shows each one under the
 - A new session's box runs `/model`, `/effort`, `/permissions`, `/plan`, `/usage`, `/config`, `/memory`, `/theme` and `/sessions`. The others need a session.
 - A command that cannot run now is greyed out; <kbd>Enter</kbd> shows the reason and keeps your text.
 - A built-in that works only in a terminal or manages the login (for example `/vim`, `/logout`) is not sent. The reason shows and your text stays.
-- A custom command or skill with the name of a command above is **shadowed**: typed alone, the app's UI opens. For `/model`, `/effort`, `/permissions`, `/plan` and `/rename` this is also so with arguments. Rename your command to run it. A custom command named like an unsupported built-in (your own `/vim`) still runs.
+- A custom command or skill with the name of a command above (as the session's engine writes it) is **shadowed**: typed alone, the app's UI opens. For `/model`, `/effort`, `/permissions`, `/plan` and `/rename` this is also so with arguments. Rename your command to run it. Your command wins over another engine's name (an OpenCode command `/branch` runs; `/fork` still opens the app's UI). A custom command named like an unsupported built-in (your own `/vim`) still runs.
 
 ## Files and images
 

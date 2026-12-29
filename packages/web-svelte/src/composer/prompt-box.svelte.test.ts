@@ -278,7 +278,7 @@ describe("prompt box", () => {
     });
 
     it("an unsupported built-in keeps the text, shows the reason and sends nothing, also with no dialogs", () => {
-      const x = app_({ onDialog: undefined });
+      const x = app_({ onDialog: undefined, commands: [{ name: "compact", description: "", argumentHint: "" }] });
       x.send("/vim");
       expect(x.box.value).toBe("/vim");
       expect(x.byId("prompt-error")!.textContent).toContain("/vim");
@@ -311,6 +311,19 @@ describe("prompt box", () => {
       flushSync();
       expect(x.box.value).toBe("/plan again");
       expect(x.onPrompt).toHaveBeenCalledTimes(1);
+    });
+
+    it("/plan <text> gives the text back when the box is blocked by the time the mode changed", async () => {
+      let done!: (ok: boolean) => void;
+      const x = app_({ onMode: () => new Promise<boolean>((r) => (done = r)) });
+      x.send("/plan fix it");
+      x.props.blocked = "A terminal turn runs";
+      flushSync();
+      done(true);
+      await tick();
+      flushSync();
+      expect(x.onPrompt).not.toHaveBeenCalled();
+      expect(x.box.value).toBe("/plan fix it");
     });
   });
 

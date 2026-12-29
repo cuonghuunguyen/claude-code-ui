@@ -61,6 +61,23 @@ it("a text saves on blur; the output style shows only with a project", async () 
   expect(sent.at(-1)).toEqual({ type: "engineConfig.set", key: "language", value: "Vietnamese" });
 });
 
+it("an emptied reply language is removed with the CLI's `default`", async () => {
+  await render(() => keys);
+  const input = q("claude-config-language-control") as HTMLInputElement;
+  input.value = "";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+  input.dispatchEvent(new FocusEvent("blur"));
+  await settle();
+  expect(sent.at(-1)).toEqual({ type: "engineConfig.set", key: "language", value: "default" });
+});
+
+it("a key the project overrides says so under its control", async () => {
+  await render(() => ({ keys: [{ key: "language", value: "English", kind: "text", scope: "user", overridden: true }, keys.keys[0]] }), "/p");
+  expect(q("claude-config-language")!.textContent).toContain("This project's settings override it");
+  expect(q("claude-config-autoCompact")!.textContent).not.toContain("override");
+});
+
 it("a daemon without the request shows no section", async () => {
   await render(() => {
     throw Object.assign(new Error("unknown message type"), { code: "unknown_type" });

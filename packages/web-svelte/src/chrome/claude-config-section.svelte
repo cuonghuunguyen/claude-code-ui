@@ -73,7 +73,7 @@
       {#each shown as k (k.key)}
         {@const id = `claude-config-${k.key}`}
         {@const busy = saving !== undefined}
-        {@const described = errors[k.key] ? `${id}-error` : undefined}
+        {@const described = [k.overridden && `${id}-overridden`, k.key === "language" && `${id}-hint`, errors[k.key] && `${id}-error`].filter(Boolean).join(" ") || undefined}
         <div class="border-t py-2" data-testid={id}>
           <div class="flex items-center gap-3 max-md:min-h-11">
             <label for="{id}-control" class="min-w-0 flex-1 text-sm">{label(k.key)}</label>
@@ -97,11 +97,13 @@
                 autocomplete="off"
                 disabled={busy}
                 aria-describedby={described}
-                placeholder={k.value === undefined ? t("settings.claudeConfig.unknown") : undefined}
+                placeholder={k.value === undefined ? t("settings.claudeConfig.notSet") : undefined}
                 value={draft[k.key] ?? String(k.value ?? "")}
                 oninput={(e) => (draft = { ...draft, [k.key]: e.currentTarget.value })}
                 onblur={() => {
-                  const v = draft[k.key]?.trim();
+                  // The CLI removes the reply language with `default`: an emptied field sends that.
+                  const typed = draft[k.key]?.trim();
+                  const v = typed === "" && k.key === "language" && k.value !== undefined ? "default" : typed;
                   if (v && v !== String(k.value ?? "")) void save(k.key, v);
                   else draft = drop(draft, k.key);
                 }}
@@ -111,6 +113,8 @@
               />
             {/if}
           </div>
+          {#if k.key === "language"}<p id="{id}-hint" class="text-muted-foreground text-xs">{t("settings.claudeConfig.languageHint")}</p>{/if}
+          {#if k.overridden}<p id="{id}-overridden" class="text-muted-foreground text-xs">{t("settings.claudeConfig.overridden")}</p>{/if}
           {#if errors[k.key]}<p id="{id}-error" role="alert" class="text-destructive text-xs [overflow-wrap:anywhere]">{t("settings.claudeConfig.saveFailed", { message: errors[k.key]! })}</p>{/if}
         </div>
       {/each}

@@ -427,9 +427,12 @@
       restore(body);
       images = [...sent, ...images];
     };
-    void Promise.resolve(changed).then((ok) => (ok === false ? back() : deliver(rest, sent, how, () => {})), back);
+    // The box may be blocked by now (a terminal turn, a compact): then nothing was sent and the prompt goes back.
+    void Promise.resolve(changed).then((ok) => {
+      if (ok === false || !deliver(rest, sent, how, () => {})) back();
+    }, back);
   };
-  /** Sends or queues a prompt; `clear` empties the box of it. */
+  /** Sends or queues a prompt; `clear` empties the box of it. False: nothing was sent, the box is blocked. */
   const deliver = (body: string, sent: string[], how: "send" | "queue", clear: () => void) => {
     if (how === "queue" && onQueue) {
       // The queue waits for the idle session, also behind a terminal CLI turn or a running /clear.
@@ -439,9 +442,10 @@
         images = [...sent, ...images];
         sendError = tr("app.prompt.notQueued", { message: e.message });
       });
-      return clear();
+      clear();
+      return true;
     }
-    if (blocked && !queueing) return;
+    if (blocked && !queueing) return false;
     sendError = undefined;
     launchFlight(body, input?.getBoundingClientRect());
     const cold = coldPick;
@@ -465,6 +469,7 @@
         if (!(e as ShownError).shown) sendError = tr("app.main.promptNotSent", { message: e.message });
       });
     clear();
+    return true;
   };
   /** The daemon asked whether to compact first (`PromptResult.cold`); the prompt is back in the box. */
   let coldOffer = $state<{ tokens: number; cap: number }>();
