@@ -8,7 +8,7 @@ Nhấp chuột phải (hoặc nhấn giữ, hoặc <kbd>Shift</kbd>+<kbd>F10</kb
 
 | Hàng | Mục |
 | --- | --- |
-| Dự án | Phiên mới, Worktree mới (tạo ngay, tên tự sinh), Tạo worktree…, Chỉ phiên cần chú ý, Lưu trữ các phiên rảnh quá 1, 7 hoặc 30 ngày, Dọn dẹp…, Gỡ khỏi danh sách (tệp vẫn còn) |
+| Dự án | Phiên mới, Tạo worktree…, Sao chép đường dẫn, Đổi tên và biểu tượng…, Cài đặt dự án…, Chỉ phiên cần chú ý, Lưu trữ các phiên rảnh quá 1, 7 hoặc 30 ngày, Dọn dẹp…, Gỡ khỏi danh sách (tệp vẫn còn) |
 | Worktree | Phiên mới, Chỉ phiên cần chú ý, các mục lưu trữ tương tự, Xóa worktree… |
 | Phiên | Đổi tên, Lưu trữ, Sao chép ID phiên, Đóng tab, Xóa… |
 | Worker | Đóng worker, Gỡ worker… (có tùy chọn gỡ luôn worktree của nó) |

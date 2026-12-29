@@ -73,7 +73,7 @@ Worktree mới cũng nhận các tệp bị gitignore mà tệp `.worktreeinclud
 
 Tóm tắt ticket dài sẽ được rút ngắn, nên tên được tạo luôn hợp lệ. Lỗi chỉ hiện với tên do bạn gõ hoặc sửa. Tên thư mục dài tối đa 64 ký tự, kể cả khi bạn checkout nhánh có sẵn bằng tab **Nhánh**.
 
-**Shift+click** vào nút, hoặc chọn **Worktree mới** trong menu dự án, để tạo ngay một worktree với tên tự tạo.
+**Shift+click** vào nút để tạo ngay một worktree với tên tự tạo.
 
 ### Nhóm kho gộp {#merged-repository-group}
 

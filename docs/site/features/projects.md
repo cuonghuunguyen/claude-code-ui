@@ -75,7 +75,7 @@ A new worktree also gets the gitignored files that the `.worktreeinclude` file a
 
 A long ticket summary is shortened, so a generated name is always valid. An error shows only for a name you typed or edited. A folder name is at most 64 characters, also when you check out an existing branch with the **Branch** tab.
 
-**Shift+click** the button, or pick **New worktree** in the project menu, to create one at once with a generated name.
+**Shift+click** the button to create one at once with a generated name.
 
 ### Merged repository group
 
