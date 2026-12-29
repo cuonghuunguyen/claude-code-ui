@@ -113,6 +113,7 @@ it("unbound registry commands have no default and no KEYS entry", () => {
   for (const id of [
   "focus.open", "scheduled.open", "guide.start", "mcp.open", "skills.open", "plugins.open",
   "git.rollback", "git.branchNew", "git.checkout", "git.checkoutSmart", "git.stash", "git.annotate", "git.merge", "git.rebase", "file.reveal", "changes.addToPrompt", "changes.sendSelection", "account.switch",
+  "scheduled.new", "project.new", "project.clone", "memory.open", "status.open", "usage.open", "session.rename", "session.quickCompact", "session.export", "session.popup", "session.fork", "session.timeline", "aside.ask", "thinking.toggle", "timestamps.toggle",
   ]) {
     const s = SHORTCUTS.find((x) => x.id === id)!;
     expect(defaultSpec(s, false), id).toBeUndefined();
@@ -139,6 +140,7 @@ it("the docs page generator lists bound shortcuts and skips unbound commands", (
     expect(page).toContain("Commands without a default key");
     expect(page).toContain("- Rollback");
     expect(page).toContain("- Switch Claude account");
+    expect(page).toContain("- Fork session");
   } finally {
     if (before !== undefined) writeFileSync(out, before);
     else rmSync(out, { force: true });

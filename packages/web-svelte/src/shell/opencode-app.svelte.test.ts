@@ -430,6 +430,52 @@ it("Claude /fork forks the whole session into a new tab; /config opens Settings 
   expect(sent.find((m) => m.type === "session.fork")).toEqual({ type: "session.fork", sessionId: CLAUDE });
 });
 
+it("the palette lists a session's slash commands only while they can run, and Fork session forks it (GH-1476)", async () => {
+  const capabilities = { ...ALL_CAPABILITIES, appCommands: CLAUDE_APP_COMMANDS, forkSession: true, forkAt: false };
+  list = { ...list, sessions: [{ ...item(CLAUDE, "claude"), capabilities }] };
+  await mount(tabHash(CLAUDE));
+  const openPalette = async () => {
+    await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", ctrlKey: true, bubbles: true })));
+    await settle();
+  };
+  const row = (title: string) => [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.trim().startsWith(title));
+  await openPalette();
+  for (const t of ["Status", "Instruction files", "Show thinking", "Usage"]) expect.soft(!!row(t), t).toBe(t !== "Usage");
+  for (const t of ["Fork session", "Export transcript"]) expect.soft(row(t), t).toBeUndefined();
+  await act(async () => void document.querySelector('[data-testid="palette-input"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  await settle();
+  await act(async () => (opts as { onEvents?: (es: unknown[]) => void }).onEvents!([{ type: "event", sessionId: CLAUDE, seq: 1, part: { type: "user_text", id: "u1", text: "make it blue", images: [] } }]));
+  await settle();
+  await openPalette();
+  for (const t of ["Fork session", "Export transcript", "Status", "Instruction files", "Show thinking", "Rename session", "Quick compact"]) expect.soft(row(t), t).toBeDefined();
+  await act(async () => row("Fork session")!.click());
+  await settle();
+  expect(sent.find((m) => m.type === "session.fork")).toEqual({ type: "session.fork", sessionId: CLAUDE });
+});
+
+it("the palette's Usage row of an Engine without a plan meter shows only while the context meter is there (GH-1476)", { tags: ["regression"] }, async () => {
+  await mount(tabHash(OC));
+  const event = async (seq: number, part: object) => {
+    await act(async () => (opts as { onEvents?: (es: unknown[]) => void }).onEvents!([{ type: "event", sessionId: OC, seq, part }]));
+    await settle();
+  };
+  const press = async (target: EventTarget, init: KeyboardEventInit) => {
+    await act(async () => void target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...init })));
+    await settle();
+  };
+  const openPalette = () => press(window, { key: "k", code: "KeyK", ctrlKey: true });
+  const usageRow = () => [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.trim().startsWith("Usage"));
+  await event(1, { type: "user_text", id: "u1", text: "x", images: [] });
+  await event(2, { type: "context_usage", id: "context_usage", usage: { totalTokens: 5000, maxTokens: 100000, percentage: 5, categories: [] } });
+  await openPalette();
+  expect(usageRow()).toBeDefined();
+  await press(document.querySelector('[data-testid="palette-input"]')!, { key: "Escape" });
+  await event(3, { type: "session_state", id: "st", state: "needs_input" });
+  await event(4, { type: "permission_request", id: "perm1", requestId: "r1", toolUseId: "t1", tool: "Bash", input: { command: "ls" }, suggestions: [], settled: false });
+  await openPalette();
+  expect(usageRow()).toBeUndefined();
+});
+
 it("/memory of a session of another computer opens no file of this one and says so", async () => {
   const capabilities = { ...ALL_CAPABILITIES, appCommands: CLAUDE_APP_COMMANDS };
   list = { sessions: [{ ...item(CLAUDE, "claude"), cwd: "/p/side", capabilities }], projects: ["/p/side"], engines: [claude], sideEngines: { "ssh:box": [claude] }, cwdSides: { "/p/side": "ssh:box" }, sides: [{ id: "local", label: "Local", state: "ready" }, { id: "ssh:box", label: "Box", state: "ready" }] };

@@ -4,7 +4,7 @@ Tác vụ nội tuyến (inline task) là một công việc cỡ vừa mà Clau
 
 Tác vụ nội tuyến không phải là một phiên: nó không có mục trong danh sách phiên và không có transcript riêng. Nó hiện dưới dạng một thẻ ngay dưới lần gọi tool `inline_task`. Tác vụ nội tuyến chạy được trong phiên Claude Code, OpenCode và [Codex](codex) (thử nghiệm).
 
-## Khi nào dùng {#when-to-use}
+## Khi nào dùng {#when-to-use-it}
 
 Chỉ trong phiên Claude Code, tool này luôn được nạp sẵn (phiên OpenCode không có hành vi này): mô tả của nó nằm trong prompt đầu tiên của mỗi lượt, agent thấy nó mà không cần tìm tool. Agent đọc các quy tắc sau (cùng một văn bản với hướng dẫn của agent):
 
@@ -20,7 +20,7 @@ Chỉ trong phiên Claude Code, tool này luôn được nạp sẵn (phiên Ope
 >
 > Set run_in_background for runs of minutes (tests, build, e2e) when you have other work: the result arrives as a notice, do not poll. inline_task_output reads progress, inline_task_stop stops it.
 
-Tóm tắt: dùng thay cho Agent (haiku, Explore, general-purpose) khi việc mang tính cơ học (tìm kiếm, đọc log, chạy test, trích xuất, tóm tắt, sửa nhỏ), không cần phán đoán hay thiết kế, không cần ngữ cảnh hội thoại, và chỉ cần kết quả. Dùng subagent khi cần phán đoán, thiết kế, khám phá dài, chạy song song hoặc ngữ cảnh của phiên. Tự làm trực tiếp khi 1-2 lần gọi tool là đủ, hoặc khi bước tiếp theo cần đầu ra thô. Với việc chạy vài phút (test, build, e2e) khi còn việc khác, đặt `run_in_background`: kết quả đến dưới dạng thông báo, không cần hỏi lại liên tục; `inline_task_output` đọc tiến độ, `inline_task_stop` dừng tác vụ.
+Tóm tắt: dùng thay cho Agent (haiku, Explore, general-purpose) khi việc mang tính cơ học (tìm kiếm, đọc log, chạy test, trích xuất, tóm tắt, sửa nhỏ), không cần phán đoán hay thiết kế, không cần ngữ cảnh hội thoại ngoài những gì đưa được vào prompt và tệp, và chỉ cần kết quả. Dùng subagent khi cần phán đoán, thiết kế, khám phá dài, chạy song song hoặc ngữ cảnh của phiên. Tự làm trực tiếp khi 1-2 lần gọi tool là đủ, hoặc khi bước tiếp theo cần đầu ra thô. Với việc chạy vài phút (test, build, e2e) khi còn việc khác, đặt `run_in_background`: kết quả đến dưới dạng thông báo, không cần hỏi lại liên tục; `inline_task_output` đọc tiến độ, `inline_task_stop` dừng tác vụ.
 
 ## Các tình huống {#scenarios}
 
@@ -43,7 +43,7 @@ Tóm tắt: dùng thay cho Agent (haiku, Explore, general-purpose) khi việc ma
 
 ## Thẻ tác vụ {#the-card}
 
-Thẻ nằm dưới lần gọi tool. Thẻ hiển thị trạng thái, nội dung tác vụ và `model · lượt · token`. Khi tác vụ đang chạy, **Stop** hủy tác vụ; kết quả khi đó trả về với trạng thái stopped, kèm phần đã làm.
+Thẻ nằm dưới lần gọi tool. Thẻ hiển thị trạng thái, nội dung tác vụ và `model · lượt · token`. Khi tác vụ đang chạy, **Dừng** hủy tác vụ; kết quả khi đó trả về với trạng thái stopped, kèm phần đã làm.
 
 - **Các bước** (những tool tác vụ đã gọi) được thu gọn. Mở ra để theo dõi công việc.
 - **Kết quả** hiển thị dạng văn bản, kèm danh sách tệp đã đổi.
@@ -55,8 +55,8 @@ Agent có thể chạy tác vụ nội tuyến ở nền (`run_in_background`), 
 
 - Khi tác vụ chạy, thẻ hiện **Nền** và **Đang chạy**. Các bước và yêu cầu quyền hiện như mọi tác vụ nội tuyến; một yêu cầu khi phiên đang rảnh chuyển phiên sang trạng thái cần bạn trả lời.
 - Khi tác vụ kết thúc, thẻ hiện kết quả và agent nhận kết quả dưới dạng thông báo, thông báo này bắt đầu một lượt mới.
-- **Stop** trên thẻ hỏi xác nhận trước. Tác vụ bị dừng không bắt đầu lượt nào: agent được báo ở tin nhắn tiếp theo của bạn.
-- Dừng lượt của phiên (Esc hoặc Stop) không dừng tác vụ nền. Đóng hoặc xóa phiên, `/clear` và khởi động lại daemon thì dừng. Sau khi khởi động lại, thẻ hiện **Đã dừng** với ghi chú "Daemon đã dừng khi tác vụ này đang chạy." (sau khi đóng phiên hoặc `/clear`: "Phiên đã đóng khi tác vụ này đang chạy." hoặc "Cuộc hội thoại đã bị xóa khi tác vụ này đang chạy."), và agent được báo ở tin nhắn tiếp theo của bạn.
+- **Dừng** trên thẻ hỏi xác nhận trước. Tác vụ bị dừng không bắt đầu lượt nào: agent được báo ở tin nhắn tiếp theo của bạn.
+- Dừng lượt của phiên (Esc hoặc Dừng) không dừng tác vụ nền. Đóng hoặc xóa phiên, `/clear` và khởi động lại daemon thì dừng. Sau khi khởi động lại, thẻ hiện **Đã dừng** với ghi chú "Daemon đã dừng khi tác vụ này đang chạy." (sau khi đóng phiên hoặc `/clear`: "Phiên đã đóng khi tác vụ này đang chạy." hoặc "Cuộc hội thoại đã bị xóa khi tác vụ này đang chạy."), và agent được báo ở tin nhắn tiếp theo của bạn.
 - Agent có thể đọc tiến độ của tác vụ đang chạy (`inline_task_output`) và dừng nó (`inline_task_stop`); agent không cần hỏi lại liên tục, kết quả đến dưới dạng thông báo.
 - Không thể rewind phiên khi một tác vụ nền đang chạy: dừng tác vụ trước.
 - Trong phiên Claude, tác vụ chạy thường (không ở nền) đang chạy có thể chuyển sang nền: nút **Chạy ở nền** trên thẻ, hoặc Ctrl+Shift+B. Lần gọi trả về ngay và tác vụ chạy tiếp như tác vụ nền. Tác vụ chạy thường chạm mốc 10 phút cũng chuyển sang nền như vậy thay vì dừng; khi đó giới hạn tổng là 30 phút.
@@ -64,7 +64,7 @@ Agent có thể chạy tác vụ nội tuyến ở nền (`run_in_background`), 
 - Phiên OpenCode (OpenCode 1 và 2) hỗ trợ chạy nền giống vậy. Khác biệt: thông báo kết quả đến model dưới dạng tin nhắn ẩn; sau khi đóng phiên hoặc `/clear`, lần khôi phục sau ghi "Daemon đã dừng khi tác vụ này đang chạy." thay cho nguyên nhân.
 - Phiên Codex cũng hỗ trợ chạy nền. Khác biệt: thông báo kết quả không hiện thành tin nhắn; đổi sang chế độ chặt hơn sẽ dừng tác vụ có `Bash`; phiên tạo trước bản cập nhật này không có `inline_task_output` và `inline_task_stop`.
 
-## Tác vụ được dùng gì {#what-it-can-use}
+## Tác vụ được dùng gì {#what-the-task-can-use}
 
 - Tool: mặc định `Read`, `Grep`, `Glob`. `Bash`, `Write`, `Edit` và các MCP server của phiên (ví dụ Playwright) chỉ khi agent cấp.
 - Quyền: chế độ và quy tắc của phiên áp dụng cho mọi lần gọi tool. Tác vụ không bao giờ có nhiều quyền hơn phiên.
@@ -99,7 +99,7 @@ Trong **Cài đặt › Phiên › Tính năng**:
 
 ## Cần biết {#good-to-know}
 
-- Trong phiên Claude Code, các bước được lưu cùng phiên như các bước của một lần chạy subagent, nên sau khi daemon khởi động lại hoặc tải lại, thẻ vẫn hiển thị chúng. Chúng không xuất hiện trong `claude --resume`. Lần chạy từ trước khi có tính năng lưu này, và lần chạy trong phiên OpenCode, hiển thị kết quả, model, lượt, token và tệp, kèm ghi chú "The steps of this run were not kept."
+- Trong phiên Claude Code, các bước được lưu cùng phiên như các bước của một lần chạy subagent, nên sau khi daemon khởi động lại hoặc tải lại, thẻ vẫn hiển thị chúng. Chúng không xuất hiện trong `claude --resume`. Lần chạy từ trước khi có tính năng lưu này, và lần chạy trong phiên OpenCode, hiển thị kết quả, model, lượt, token và tệp, kèm ghi chú "Các bước của lần chạy này không được giữ lại."
 - Rewind code của phiên không hoàn tác các tệp mà tác vụ nội tuyến đã sửa.
 - Danh sách tệp đã đổi lấy từ các bước Edit, Write và từ `git status`. Tệp đã bị sửa trước khi chạy tác vụ và chỉ bị lệnh Bash sửa tiếp thì không được liệt kê. Ngoài repo git chỉ tính các bước Edit và Write.
 
@@ -110,7 +110,7 @@ Tác vụ nội tuyến hoạt động trong phiên OpenCode, với các hạn c
 - OpenCode giữ prompt gốc và `AGENTS.md`, nên ngữ cảnh chỉ nhỏ hơn về tool và lịch sử, không nhỏ hơn về chỉ dẫn.
 - Giới hạn lượt được áp dụng bằng cách dừng tác vụ sau lượt, không phải do model.
 - Nếu không ghép được lần gọi với lần gọi đang chạy, tác vụ vẫn chạy và trả kết quả, nhưng thẻ không có các bước.
-- Ở chế độ **Ask before edits**, tác vụ nội tuyến của phiên OpenCode 1 hỏi trước một bước `Bash` hoặc sửa tệp mà agent đã cấp, như chính phiên sẽ làm. Yêu cầu hiện trong phiên như mọi yêu cầu khác.
+- Ở chế độ **Hỏi trước khi sửa**, tác vụ nội tuyến của phiên OpenCode 1 hỏi trước một bước `Bash` hoặc sửa tệp mà agent đã cấp, như chính phiên sẽ làm. Yêu cầu hiện trong phiên như mọi yêu cầu khác.
 
 ## Phiên Codex {#codex-sessions}
 

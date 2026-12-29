@@ -111,6 +111,11 @@ describe("Scheduled page", () => {
     expect(q("scheduled-row-next")!.textContent).toContain("07:30");
   });
 
+  it("an ask without a task or session opens an empty form (GH-1476)", async () => {
+    await render(daemon([], { features: ["sessionTarget", "endTime"] }), { asked: { n: 1 } });
+    expect(field("schedule-name").value).toBe("");
+  });
+
   it("opens the form for a session and saves it without engine or mode, also in a folder without git", async () => {
     const d = daemon([], { features: ["sessionTarget", "endTime"] });
     d.replies["git.status"] = () => ({});

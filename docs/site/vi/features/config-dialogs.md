@@ -15,7 +15,7 @@ Ba hộp thoại quản lý máy chủ MCP, skill và plugin của Claude Code, 
 - Xem từng máy chủ và trạng thái của nó. Mở một máy chủ để xem các công cụ của nó.
 - Bật hoặc tắt máy chủ, kết nối lại, đăng nhập vào máy chủ, hoặc gỡ nó.
 - **Thêm máy chủ MCP:** đặt tên, chọn **Giao thức** (stdio, SSE hoặc HTTP) và **Phạm vi**, rồi bấm **Thêm máy chủ**.
-- Phiên OpenCode: hộp thoại còn có phạm vi **User**, cấu hình OpenCode toàn cục. Xem [Engine OpenCode](opencode).
+- Phiên OpenCode: hộp thoại còn có phạm vi **Người dùng**, cấu hình OpenCode toàn cục. Xem [Engine OpenCode](opencode).
 - Nếu máy chủ cần đăng nhập qua trình duyệt, hãy hoàn tất rồi dán **URL callback** vào hộp thoại khi được yêu cầu.
 
 ## Lệnh slash {#slash-commands}
@@ -52,9 +52,9 @@ Liệt kê mọi lệnh và skill. Mỗi skill có một **trạng thái**:
 
 Trong phiên [Codex](codex) (thử nghiệm), `/mcp`, `/skills` và `/plugins` mở cùng các hộp thoại đó cho Codex.
 
-- **MCP server:** thêm (stdio hoặc HTTP), bật hoặc tắt, kết nối lại, đăng nhập, xóa. claude-ui chỉ ghi vào `config.toml` của user. Máy chủ trong `.codex/config.toml` của dự án được hiện nhưng không sửa được ở đây. Chỉ đăng nhập được bằng trình duyệt trên máy chạy Codex, và không có chức năng xóa đăng nhập. Mở hộp thoại sẽ khởi động các chương trình MCP của bạn, giống Codex.
+- **MCP server:** thêm (stdio hoặc HTTP), bật hoặc tắt, kết nối lại, đăng nhập, xóa. claude-ui chỉ ghi vào `config.toml` của user. Máy chủ trong `.codex/config.toml` của dự án được hiện nhưng không sửa được ở đây. Chỉ đăng nhập được bằng trình duyệt trên máy chạy Codex, và không có **Xóa xác thực**. Mở hộp thoại sẽ khởi động các chương trình MCP của bạn, giống Codex.
 - **Skill:** bật hoặc tắt từng skill. Skill được đưa vào prompt dưới dạng `$name`.
-- **Plugin:** plugin đã cài (công tắc, gỡ), plugin có thể cài, marketplace từ GitHub, Git hoặc thư mục. Không có gì được cài hay cập nhật khi bạn chưa nhấn. Danh mục trực tuyến của tài khoản không được liệt kê. Không cập nhật được riêng một plugin: cập nhật một marketplace Git sẽ cập nhật các plugin đã cài của nó. Codex cũng tự cập nhật các marketplace Git của nó khi khởi động.
+- **Plugin:** plugin đã cài (công tắc, **Gỡ cài đặt**), plugin có thể cài, marketplace từ GitHub, Git hoặc thư mục. Không có gì được cài hay cập nhật khi bạn chưa nhấn. Danh mục trực tuyến của tài khoản không được liệt kê. Không cập nhật được riêng một plugin: cập nhật một marketplace Git sẽ cập nhật các plugin đã cài của nó. Codex cũng tự cập nhật các marketplace Git của nó khi khởi động.
 
 ## Phạm vi {#scopes}
 

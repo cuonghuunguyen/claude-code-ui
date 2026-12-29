@@ -21,7 +21,7 @@ hero:
 
 features:
   - title: Nhiều phiên, một màn hình
-    details: Các phiên nằm trong tab, nhóm theo dự án. Chúng vẫn chạy khi bạn đóng trình duyệt.
+    details: Các phiên nằm trong tab, nhóm theo dự án. Chúng vẫn chạy khi bạn đóng trình duyệt. Không gian làm việc nhóm các dự án; cửa sổ nổi tận dụng màn hình thứ hai.
   - title: Cùng quy tắc với Claude Code
     details: Cùng yêu cầu quyền, chế độ, model, lệnh slash, skill và /rewind.
   - title: Trả lời từ mọi nơi
@@ -30,6 +30,8 @@ features:
     details: Cây tệp và trình soạn thảo, diff, đồ thị git và terminal thật nằm cạnh khung chat.
   - title: Cả trên điện thoại
     details: Mở qua Tailscale và cài như một ứng dụng trên Android hoặc iOS.
+  - title: Làm việc khi bạn vắng mặt
+    details: Tác vụ theo lịch mở phiên vào giờ bạn đặt. Assistant theo dõi và báo khi có việc cần bạn.
   - title: Riêng tư
     details: Không đám mây, không relay, không telemetry. Mã và cuộc trò chuyện của bạn nằm trên máy bạn.
 ---

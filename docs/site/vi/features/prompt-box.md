@@ -21,7 +21,7 @@ Trong **Cài đặt > Chung > Gửi** bạn có thể hoán đổi hai phím: <k
 1. Gõ `!` làm ký tự đầu tiên. Hộp chuyển thành dấu nhắc shell.
 2. Gõ một lệnh, ví dụ `! npm test`, và nhấn <kbd>Enter</kbd>.
 3. Lệnh chạy trong thư mục của phiên. Kết quả hiện trong dòng thời gian, và Claude thấy nó ở lượt tiếp theo.
-4. **Dừng** kết thúc lệnh bị treo. Để giữ lệnh dài chạy tiếp trong khi bạn làm việc khác, bấm **Chạy nền** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>, xem [Shell nền](/vi/features/background-shells)).
+4. **Dừng** kết thúc lệnh bị treo. Để giữ lệnh dài chạy tiếp trong khi bạn làm việc khác, bấm **Chạy ở nền** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>, xem [Shell nền](/vi/features/background-shells)).
 5. <kbd>Esc</kbd> (hoặc <kbd>Backspace</kbd> trong hộp trống) thoát chế độ bash.
 
 Khi Claude đang làm việc, lệnh `!` chờ trong hàng đợi như một tin nhắn và chạy khi phiên rảnh.

@@ -29,7 +29,7 @@ Tùy chọn của mọi lệnh: `--json` (cho máy đọc; có thể được th
 
 Mã thoát: `0` thành công, `1` daemon từ chối (ví dụ session id không tồn tại), `2` dùng sai, `3` daemon không chạy hoặc thiếu token hoặc token bị từ chối. Chỉ `open --print` ghi token ra terminal.
 
-Sau `claude-ui update`, lệnh `claude-ui` toàn cục vẫn là bản cũ: chạy `npm i -g claude-code-ui` để có launcher mới. Launcher cũ coi một lệnh thất bại trong vòng 10 giây (ví dụ `status` khi không có daemon chạy) là bản mới bị lỗi.
+Sau `claude-ui update`, lệnh `claude-ui` toàn cục vẫn là bản cũ: chạy `npm i -g claude-code-ui` để có launcher mới. Launcher cũ coi một lệnh thất bại trong vòng 10 giây (ví dụ `status` khi không có daemon chạy, hoặc `launcher install` bị lỗi) là bản mới bị lỗi.
 
 ### Lối tắt khởi chạy {#launcher-shortcut}
 
@@ -61,7 +61,7 @@ Chưa có: `new`, `send`, `tail`, `interrupt`, `doctor`, `logs`, `stop` (tên đ
 | `-v`, `--version` | | | In phiên bản |
 | `-h`, `--help` | | | In trợ giúp |
 
-Cờ được ưu tiên hơn biến môi trường tương ứng. Cả hai đều được ưu tiên hơn các tùy chọn lưu trong Cài đặt › Trình khởi chạy (cổng, thư mục gốc, Tailscale, LAN, bypass, kiểm tra cập nhật, thông báo desktop, mở trình duyệt), áp dụng từ lần khởi động sau. Cài đặt › Trình khởi chạy cũng thêm lối tắt vào Applications (macOS), menu ứng dụng (Linux) hoặc menu Start (Windows): nhấp để mở claude-ui trong ứng dụng đã cài (hoặc trình duyệt) khi nó đang chạy, nếu không thì chạy nó trong terminal.
+Cờ được ưu tiên hơn biến môi trường tương ứng. Cả hai đều được ưu tiên hơn các tùy chọn lưu trong Cài đặt › Trình khởi chạy (cổng, thư mục gốc, Tailscale, LAN, bypass, kiểm tra cập nhật, thông báo desktop, mở trình duyệt), áp dụng từ lần khởi động sau. Cài đặt › Trình khởi chạy (hoặc `claude-ui launcher install`) cũng thêm lối tắt vào Applications (macOS), menu ứng dụng (Linux) hoặc menu Start (Windows): nhấp để mở claude-ui trong ứng dụng đã cài (hoặc trình duyệt) khi nó đang chạy, nếu không thì chạy nó trong terminal.
 
 ## Biến môi trường {#environment-variables}
 

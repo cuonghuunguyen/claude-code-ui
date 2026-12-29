@@ -4,7 +4,7 @@ A scheduled task starts a new session with a saved prompt, or continues an exist
 
 ## Create a task
 
-1. Open **Scheduled** in the sidebar (or the command palette: "Open Scheduled").
+1. Open **Scheduled** in the sidebar (or the command palette: "Open Scheduled"), or run **New scheduled task** in the command palette.
 2. Press **New task**. Enter a name and a prompt, and pick a project.
 3. **Run in**: the main checkout, a new worktree for each run (git projects only), or an existing session.
 4. **Schedule**: Hourly, Daily, Weekdays, Weekly, One time, Manual or Custom (a 5-field cron expression). The form shows the next three times.

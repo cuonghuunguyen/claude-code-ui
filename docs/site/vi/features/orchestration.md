@@ -45,7 +45,7 @@ Hoặc dùng hộp thoại Plugin. Reviewer cần skill `pr-review`; nghiệm th
 ## Công cụ worker {#the-worker-tools}
 
 <details>
-<summary>11 công cụ mà coordinator nhận được (một máy chủ MCP bên trong daemon)</summary>
+<summary>12 công cụ mà coordinator nhận được (một máy chủ MCP bên trong daemon)</summary>
 
 | Công cụ | Tác dụng |
 | --- | --- |
@@ -56,6 +56,7 @@ Hoặc dùng hộp thoại Plugin. Reviewer cần skill `pr-review`; nghiệm th
 | `worker_list` | Liệt kê worker và trạng thái của chúng, kèm việc worker đang chờ bạn trả lời (`tree` liệt kê mọi worker bên dưới bạn) |
 | `worker_stop` | Ngắt lượt đang chạy của worker |
 | `worker_close` | Đóng tiến trình Claude của worker (phiên vẫn còn) |
+| `worker_keep_open` | Giữ tiến trình Claude của worker sau các lượt của nó |
 | `worker_remove` | Xóa vĩnh viễn phiên của worker đã xong |
 
 </details>
@@ -74,8 +75,9 @@ Khi [Codex](codex) đang bật (thử nghiệm), một phiên Codex làm coordin
 - Worker ở chế độ cho phép nhiều hơn coordinator của nó cần bạn đồng ý trên thẻ `worker_start`.
 - Sự kiện kết thúc lượt chứa 4000 ký tự đầu của câu trả lời worker. Với câu trả lời dài hơn, coordinator đọc phần còn lại bằng `worker_read` (`part`, `offset`).
 - Sự kiện **treo** (stalled) báo cho coordinator rằng một worker cần được xem. Lý do: tiến trình Claude kết thúc giữa lượt, lượt mới không bao giờ bắt đầu, hoặc worker không gửi gì trong 55 phút. Worker không bị dừng; coordinator quyết định. Trường `stalled` của worker trong `worker_list` mất đi khi nó gửi tin tiếp theo.
+- Worker đã xong sẽ chạy tiếp khi nhận tin nhắn kế tiếp (khoảng 4 giây cộng thời gian khởi động MCP).
 - `worker_close` từ chối worker còn đang chạy worker riêng; `worker_remove` từ chối worker còn bất kỳ worker nào bên dưới (hãy gỡ các worker đó trước).
 - `worker_start` vượt giới hạn không hỏi bạn: worker nhận lỗi ngay.
 - Yêu cầu mức cao luôn thuộc về bạn. Coordinator vẫn có thể dừng hoặc đóng worker.
-- Coordinator ở cửa sổ chính có thể khởi động worker trong dự án của một side đang chạy (WSL, Docker, SSH). Thẻ duyệt ghi tên side (`on WSL: Ubuntu`). Worker chạy trên side đó; hãy trả lời yêu cầu của nó ở cửa sổ chính. Side chạy Claude UI cũ bị từ chối: cập nhật ở Settings > Sides. Coordinator chạy trên một side chỉ khởi động worker trên chính side đó.
+- Coordinator ở cửa sổ chính có thể khởi động worker trong dự án của một side đang chạy (WSL, Docker, SSH). Thẻ duyệt ghi tên side (`on WSL: Ubuntu`). Worker chạy trên side đó; hãy trả lời yêu cầu của nó ở cửa sổ chính. Side chạy Claude UI cũ bị từ chối: cập nhật ở Cài đặt > Môi trường. Coordinator chạy trên một side chỉ khởi động worker trên chính side đó.
 - Worker tính vào mức dùng gói của bạn như mọi phiên.

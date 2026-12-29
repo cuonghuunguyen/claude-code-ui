@@ -66,7 +66,7 @@ Thẻ liệt kê addon xin quyền gì, mỗi quyền một dòng dễ hiểu, c
 | `commandsEntry` | Tệp `.html` xử lý lệnh; mặc định là entry của khung đầu tiên |
 | `renderers` | `[{fence \| tool, entry}]` |
 
-Đường dẫn là tương đối, không có `..`, và phải tồn tại. Khung `pane` cần `ui.pane`, `band` cần `ui.band`, lệnh cần `ui.command`, bộ vẽ cần `render.fence:` hoặc `render.tool:`; lúc cài sẽ báo thiếu quyền nào.
+Đường dẫn là tương đối, không có `..`, và phải tồn tại (ngoại lệ là đường dẫn của `assets`: xem [tài nguyên và ảnh nền](#background)). Khung `pane` cần `ui.pane`, `band` cần `ui.band`, lệnh cần `ui.command`, bộ vẽ cần `render.fence:` hoặc `render.tool:`; lúc cài sẽ báo thiếu quyền nào.
 
 ## Nói chuyện với claude-ui từ một khung {#bridge}
 
@@ -165,11 +165,11 @@ Một giao diện có thể thay bốn thứ nhỏ của ứng dụng. `slots` n
 | `loader` | Một id của asset | Vòng quay của lần gọi công cụ đang chạy, phiên đang chạy ở thanh bên và tab đang chạy. Part là [`loader`](addon-parts) |
 | `done-icon` | Một id của asset | Dấu tích của lần gọi công cụ đã xong. Part là [`done-icon`](addon-parts) |
 | `send-icon` | Một id của asset | Mũi tên của nút gửi. Biểu tượng Stop, Queue và ngoại tuyến giữ nguyên. Nút vẫn giữ tên cho trình đọc màn hình |
-| `thinking-phrases` | `{<ngôn ngữ>: [câu]}` | Chữ "Thinking" của dòng đang làm việc |
+| `thinking-phrases` | `{<ngôn ngữ>: [câu]}` | Chữ "Đang suy nghĩ" ("Thinking") của dòng đang làm việc |
 
 - Slot ảnh ghi một id trong [`assets`](#background); id không có thì manifest không hợp lệ. Tệp có thể chưa tồn tại: ứng dụng giữ biểu tượng của mình và hộp thoại Addons cảnh báo `asset-missing`. Dùng `.svg`, `.png`, `.webp`, `.avif` hoặc `.gif`.
 - Ảnh chỉ để trang trí (`alt` rỗng, ẩn với trình đọc màn hình) và có cỡ như biểu tượng nó thay (16 px). Ảnh không tự quay: hãy tạo chuyển động trong `css` của bạn (`[data-part="loader"] img { animation: ... }`, kèm `@media (prefers-reduced-motion: reduce)` hoặc `:root[data-motion="off"]`), hoặc dùng SVG tự chuyển động.
-- Câu: 1 đến 4 ngôn ngữ, ngôn ngữ là `en`, `vi` hoặc bất kỳ `xx` / `xx-XX` (ứng dụng có `en` và `vi`), mỗi ngôn ngữ 1 đến 12 câu, mỗi câu 1 đến 60 ký tự văn bản thuần (không có `<`, `>` hay xuống dòng). Danh sách của ngôn ngữ giao diện được dùng (`pt-BR` trước `pt`); ngôn ngữ không có danh sách giữ "Thinking". Mỗi lượt chọn một câu trong danh sách và giữ nguyên đến hết lượt, nên không nhấp nháy và không chuyển động.
+- Câu: 1 đến 4 ngôn ngữ, ngôn ngữ là `en`, `vi` hoặc bất kỳ `xx` / `xx-XX` (ứng dụng có `en` và `vi`), mỗi ngôn ngữ 1 đến 12 câu, mỗi câu 1 đến 60 ký tự văn bản thuần (không có `<`, `>` hay xuống dòng). Danh sách của ngôn ngữ giao diện được dùng (`pt-BR` trước `pt`); ngôn ngữ không có danh sách giữ chữ mặc định "Đang suy nghĩ" ("Thinking"). Mỗi lượt chọn một câu trong danh sách và giữ nguyên đến hết lượt, nên không nhấp nháy và không chuyển động.
 - `<html>` có `data-slot-loader`, `data-slot-done-icon`, `data-slot-send-icon` và `data-slot-thinking-phrases` khi slot đó đang có hiệu lực (tệp tồn tại; với câu: có danh sách cho ngôn ngữ giao diện). CSS của bạn có thể thích ứng, ví dụ ẩn vòng mà ảnh đã thay.
 
 ## Kế thừa giao diện khác {#extends}
@@ -186,7 +186,7 @@ Khi không dùng được bản gốc (không có giao diện đó, addon của 
 
 ## Tương thích với Claude UI {#compat}
 
-`claudeUi` cho biết addon chạy được với các phiên bản Claude UI nào: `"claudeUi": ">=1.6"`. Các dạng: `*` (mọi bản), `1.6.0` (đúng bản đó), `>=1.6` hoặc `>=1.6.2` (bản này trở lên), `^1.6` (cùng phiên bản chính, từ 1.6 trở lên), `~1.6` (cùng phiên bản phụ). Bỏ trống thì nhận mọi phiên bản. Ngoài khoảng đó addon có trạng thái **Error** với `needs Claude UI >=1.6 (this is 1.5.0)`, không được bật và không phục vụ tệp nào, nhưng vẫn nằm trong hộp thoại (addon git vẫn kiểm tra được bản cập nhật). Bản chạy từ mã nguồn (phiên bản `dev`) chấp nhận mọi khoảng.
+`claudeUi` cho biết addon chạy được với các phiên bản Claude UI nào: `"claudeUi": ">=1.6"`. Các dạng: `*` (mọi bản), `1.6.0` (đúng bản đó), `>=1.6` hoặc `>=1.6.2` (bản này trở lên), `^1.6` (cùng phiên bản chính, từ 1.6 trở lên), `~1.6` (cùng phiên bản phụ). Bỏ trống thì nhận mọi phiên bản. Ngoài khoảng đó addon có trạng thái **Lỗi** với `needs Claude UI >=1.6 (this is 1.5.0)`, không được bật và không phục vụ tệp nào, nhưng vẫn nằm trong hộp thoại (addon git vẫn kiểm tra được bản cập nhật). Bản chạy từ mã nguồn (phiên bản `dev`) chấp nhận mọi khoảng.
 
 ## Pane, băng và lệnh {#views}
 
