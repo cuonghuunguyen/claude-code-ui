@@ -8,6 +8,9 @@ import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
+import type { Options } from "@anthropic-ai/claude-agent-sdk";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { ScheduledRun, ScheduledTaskInput, ServerMessage } from "@claude-ui/protocol";
 import { scheduledPromptOf, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@claude-ui/protocol";
 import { createDaemon } from "../src/server.ts";
@@ -106,6 +109,30 @@ function hanging(a: Parameters<typeof fakeQuery>[0]) {
   const controls = Object.entries(fakeQuery(a)).filter(([k]) => !["next", "return", "throw"].includes(k));
   return Object.assign(stream, Object.fromEntries(controls), { close });
 }
+/** What a session's CLI got from the daemon: its claude-ui tools (called as the CLI calls them) and whether the scheduled-tasks plugin came with them. */
+async function claudeUi(o: Options) {
+  const server = (o.mcpServers?.["claude-ui"] as { instance?: { connect(t: never): Promise<void> } } | undefined)?.instance;
+  const use = async <T>(fn: (c: Client) => Promise<T>): Promise<T | undefined> => {
+    if (!server) return undefined;
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a as never);
+    const c = new Client({ name: "t", version: "1" });
+    await c.connect(b);
+    try {
+      return await fn(c);
+    } finally {
+      await c.close();
+    }
+  };
+  return {
+    scheduleTools: ((await use(async (c) => (await c.listTools()).tools.map((t) => t.name))) ?? []).filter((n) => n.startsWith("schedule")),
+    plugin: !!o.plugins?.some((p) => p.path.endsWith("scheduled-tasks")),
+    call: async (name: string, args: Record<string, unknown>) => ((await use((c) => c.callTool({ name, arguments: args })))!.content as { text: string }[])[0]!.text,
+  };
+}
+/** The options of the CLI that runs session `id`. */
+const cliOf = (id: string) => [...calls].reverse().find((o) => (o.sessionId === id || o.resume === id) && o.persistSession !== false)!;
+const hourly = { name: "Again", prompt: "again", schedule: { kind: "cron", expr: "0 * * * *" } };
 const promptsSent = () => inputs.map((m) => JSON.stringify(m.message.content));
 
 describe("scheduled tasks in the daemon", { timeout: 30_000 }, () => {
@@ -341,6 +368,59 @@ describe("scheduled tasks in the daemon", { timeout: 30_000 }, () => {
   });
 });
 
+// GH-1465: the tools of normal sessions.
+describe("sessions that a schedule started", { timeout: 30_000 }, () => {
+  const ran = async (h: Awaited<ReturnType<typeof harness>>) => {
+    const t = await h.create();
+    await h.client.request({ type: "schedule.run", taskId: t.id });
+    const [run] = await h.ended(t.id);
+    return run!.sessionId!;
+  };
+
+  it("have no Scheduled task tools, nor do their forks and workers; a normal session has them", async () => {
+    let n = 0;
+    const history = {
+      listSessions: async () => [],
+      getSessionMessages: async () => [],
+      listSubagents: async () => [],
+      getSessionInfo: async (id: string) => ({ sessionId: id, summary: "s", cwd: dir, lastModified: 0 }),
+      forkSession: async () => ({ sessionId: `22222222-3333-4444-8555-66666666666${n++}` }),
+    };
+    const h = await harness({ history: history as never, query: textQuery("done") });
+    const dir = h.dir;
+    h.appSettings.set({ orchestration: { enabled: true } } as never);
+    const normal = (await h.client.request({ type: "session.create", cwd: dir })).result.session.id;
+    await h.client.request({ type: "session.prompt", sessionId: normal, text: "hi", images: [] });
+    const own = await claudeUi(await vi.waitFor(() => cliOf(normal) ?? Promise.reject(new Error("no CLI"))));
+    expect([own.scheduleTools.length, own.plugin]).toEqual([7, true]);
+
+    const scheduled = await ran(h);
+    const run = await claudeUi(cliOf(scheduled));
+    expect([run.scheduleTools, run.plugin]).toEqual([[], false]);
+    const fork = (await h.client.request({ type: "session.fork", sessionId: scheduled })).result.session.id;
+    await h.client.request({ type: "session.prompt", sessionId: fork, text: "hi", images: [] });
+    const forked = await claudeUi(await vi.waitFor(() => cliOf(fork) ?? Promise.reject(new Error("no CLI"))));
+    expect([forked.scheduleTools, forked.plugin]).toEqual([[], false]);
+
+    const orchestration = (cliOf(scheduled).mcpServers!.orchestration as unknown as { instance: never }).instance;
+    const worker = await claudeUi({ mcpServers: { "claude-ui": { instance: orchestration } } } as never);
+    expect(await worker.call("worker_start", { name: "w1", prompt: "work", mode: "default", cwd: dir })).toContain('"w1"');
+    const started = await vi.waitFor(async () => (await h.sessions()).find((s) => s.coordinatorId === scheduled) ?? Promise.reject(new Error("no worker")));
+    const of = await claudeUi(await vi.waitFor(() => cliOf(started.id) ?? Promise.reject(new Error("no CLI"))));
+    expect([of.scheduleTools, of.plugin]).toEqual([[], false]);
+  });
+
+  it("stay refused after /clear, also through the server that runs", async () => {
+    const h = await harness({ query: clearQuery as never });
+    const id = await ran(h);
+    const cli = cliOf(id);
+    await h.client.request({ type: "session.prompt", sessionId: id, text: "/clear", images: [] });
+    await vi.waitFor(async () => expect((await h.sessions()).some((s) => s.id !== id)).toBe(true));
+    // The server was made without the tools: it must not gain them for the heir.
+    expect((await claudeUi(cli)).scheduleTools).toEqual([]);
+  });
+});
+
 // GH-1452: the target of a task is a session of the user's.
 describe("a scheduled task in an existing session", { timeout: 30_000 }, () => {
   const ID = "11111111-2222-4333-8444-555555555555";
@@ -448,6 +528,27 @@ describe("a scheduled task in an existing session", { timeout: 30_000 }, () => {
     const t = await h.make();
     expect(await h.run(t.id)).toMatchObject({ outcome: "failed", reason: { code: "prompt_failed" }, sessionId: ID });
     expect([h.store.deleted, h.store.tagged, h.store.renamed]).toEqual([[], [], []]);
+  });
+
+  it("refuses a change of the tasks in the scheduled turn, and takes it in the user's next one", async () => {
+    let end = () => {};
+    // A turn that ends when the user stops it.
+    const stoppable = (a: Parameters<typeof fakeQuery>[0]) => {
+      const q = hanging(a);
+      return Object.assign(q, { interrupt: async () => (end = () => q.close(), end()) });
+    };
+    const h = await stored({ query: stoppable as never });
+    const t = await h.make();
+    const before = calls.length;
+    expect((await h.client.request({ type: "schedule.run", taskId: t.id })).type).toBe("reply");
+    const cli = await vi.waitFor(() => resumed(before)[0] ?? Promise.reject(new Error("no CLI")));
+    await vi.waitFor(async () => expect((await h.history(t.id))[0]?.startedAt).toBeDefined());
+    const ui = await claudeUi(cli);
+    expect(await ui.call("schedule_create", hourly)).toMatch(/started by a schedule/);
+    const stop = await h.client.request({ type: "session.interrupt", sessionId: ID });
+    expect(stop.type, stop.message).toBe("reply");
+    await h.ended(t.id);
+    expect(await ui.call("schedule_create", hourly)).toContain('"taskId"');
   });
 
   it("moves the task to the session that /clear went on in", async () => {

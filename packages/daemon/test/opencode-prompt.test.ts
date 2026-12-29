@@ -54,6 +54,8 @@ const lastOf = <T,>(a: T[], f: (x: T) => boolean): T | undefined => [...a].rever
 /** The warnings of a turn OpenCode ended on its own (GH-682). */
 const abortNotices = (s: { parts: () => Part[] }) => s.parts().filter((p) => p.type === "notice" && p.id.includes(":aborted:")) as Extract<Part, { type: "notice" }>[];
 const cleanups: (() => void)[] = [];
+/** A rule block without the rules of the session's own claude-ui tools: every session has that server (Scheduled tasks). */
+const noOwnTools = <T extends { permission: string }>(rules: T[]) => rules.filter((r) => !/^claude-ui-\w+_/.test(r.permission));
 afterEach(() => cleanups.splice(0).forEach((c) => c()));
 
 type Boot = Awaited<ReturnType<typeof boot>>;
@@ -732,7 +734,7 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
   it("modes: the plan mode is the plan agent; (without the flag) bypass is refused; leaving plan through OpenCode returns to build", async () => {
     const d = await boot({ script: ["text"] });
     const s = await d.open();
-    const flat = (rules: { permission: string; pattern: string; action: string }[]) => rules.map((r) => `${r.permission}:${r.pattern}:${r.action}`);
+    const flat = (rules: { permission: string; pattern: string; action: string }[]) => noOwnTools(rules).map((r) => `${r.permission}:${r.pattern}:${r.action}`);
     expect(flat(d.requests("POST", "/session")[0]!.body.permission)).toEqual(["claude-ui:mode:config:allow", "claude-ui:agent:build:allow", "claude-ui-*:*:deny", "assistant-*:*:deny", "orchestration-*:*:deny", "claude-ui:always:allow"]);
     expect((await d.ok({ type: "session.subscribe", sessionId: s.id, sinceSeq: 0 })).session).toMatchObject({ permissionMode: "config", permissionModes: ["config", "default", "acceptEdits", "auto", "dontAsk"] });
     for (const mode of ["bypassPermissions"]) expect(await d.request({ type: "session.setPermissionMode", sessionId: s.id, mode })).toMatchObject({ type: "error" });
@@ -766,7 +768,7 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     await d.fake("/__agents", { agents: [{ name: "build", mode: "primary", permission: build }] });
     await d.fake("/__drop");
     await until(() => d.requests("GET", "/agent").length >= 2);
-    const flat = (rules: { permission: string; pattern: string; action: string }[]) => rules.map((r) => `${r.permission}:${r.pattern}:${r.action}`);
+    const flat = (rules: { permission: string; pattern: string; action: string }[]) => noOwnTools(rules).map((r) => `${r.permission}:${r.pattern}:${r.action}`);
     await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "default" });
     expect(flat(d.requests("PATCH", `/session/${s.id}`).at(-1)!.body.permission)).toContain("bash:*:ask");
     await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "config" });
@@ -778,7 +780,7 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     const s = await d.open();
     await until(() => !!s.find("agents"));
     expect(s.find("agents")!.agents).toEqual([{ name: "build" }, { name: "docs", description: "Writes docs" }, { name: "plan" }]);
-    const flat = (rules: { permission: string; pattern: string; action: string }[]) => rules.map((r) => `${r.permission}:${r.pattern}:${r.action}`);
+    const flat = (rules: { permission: string; pattern: string; action: string }[]) => noOwnTools(rules).map((r) => `${r.permission}:${r.pattern}:${r.action}`);
     await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "default" });
     expect((await d.ok({ type: "session.setAgent", sessionId: s.id, agent: "docs" })).session.agent).toBe("docs");
     expect(s.find("session_agent")?.agent).toBe("docs");
@@ -807,8 +809,8 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     await s.prompt("one");
     await until(() => !!s.find("turn_result"));
     expect(d.requests("POST", `/session/${s.id}/prompt_async`)[0]!.body.agent).toBe("docs");
-    // The block was written for docs at create: the first prompt writes no other one.
-    expect(d.requests("PATCH", `/session/${s.id}`)).toHaveLength(patches);
+    // The block was written for docs at create: the first prompt writes one more, with the rules of the claude-ui tools it attached.
+    expect(d.requests("PATCH", `/session/${s.id}`)).toHaveLength(patches + 1);
     await d.ok({ type: "session.setAgent", sessionId: s.id, agent: "plan" });
     await s.prompt("two");
     await until(() => d.requests("POST", `/session/${s.id}/prompt_async`).length === 2);
@@ -928,7 +930,7 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     const s = await d.open();
     await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "bypassPermissions" });
     const block = d.requests("PATCH", `/session/${s.id}`).at(-1)!.body.permission as { permission: string; action: string }[];
-    expect(block.filter((r) => r.action === "allow" && r.permission !== "claude-ui").map((r) => r.permission)).toEqual(["bash", "edit", "webfetch", "websearch", "external_directory", "doom_loop"]);
+    expect(noOwnTools(block).filter((r) => r.action === "allow" && r.permission !== "claude-ui").map((r) => r.permission)).toEqual(["bash", "edit", "webfetch", "websearch", "external_directory", "doom_loop"]);
   });
 
   it("a restored session shows the history with Claude card names and message ids, a busy turn as running, and the pending permission of the folder", async () => {
@@ -2002,7 +2004,7 @@ describe("OpenCode orchestration", { timeout: TEST_MS }, () => {
     const off = await d.open();
     await off.prompt("hi");
     await until(() => d.requests("POST", `/session/${off.id}/prompt_async`).length === 1);
-    expect(d.requests("POST", "/mcp")).toHaveLength(0);
+    expect(d.requests("POST", "/mcp").map((r) => r.body.name)).not.toContain(mcpName(off.id));
     expect(d.requests("PATCH", `/session/${off.id}`).flatMap((r) => r.body.permission ?? []).some((r: Rule) => r.action === "allow" && r.permission.startsWith("orchestration-"))).toBe(false);
     await on(d);
     const s = await d.open();
@@ -2062,6 +2064,7 @@ describe("OpenCode orchestration", { timeout: TEST_MS }, () => {
   });
 });
 
+const SCHEDULE_TOOLS = ["schedules_list", "schedule_read", "schedule_create", "schedule_update", "schedule_pause", "schedule_run", "schedule_delete"];
 describe("OpenCode claude-ui tools (GH-709)", { timeout: TEST_MS }, () => {
   const tools = (d: Boot) => d.ok({ type: "settings.set", patch: { terminalAccess: { enabled: true } } });
   const orchestration = (d: Boot) => d.ok({ type: "settings.set", patch: { orchestration: { enabled: true, workerCap: 20 } } });
@@ -2086,7 +2089,7 @@ describe("OpenCode claude-ui tools (GH-709)", { timeout: TEST_MS }, () => {
     expect(body.config).toMatchObject({ type: "remote", oauth: false, timeout: 150_000 });
     expect(d.requests("POST", "/mcp").map((r) => r.body.name)).not.toContain(mcpName(s.id));
     const c = await mcpClient(body.config.url, body.config.headers.authorization);
-    expect((await c.listTools()).tools.map((t) => t.name)).toEqual(["terminal_list", "terminal_read", "terminal_run", "terminal_open", "terminal_close"]);
+    expect((await c.listTools()).tools.map((t) => t.name)).toEqual(["terminal_list", "terminal_read", "terminal_run", "terminal_open", "terminal_close", ...SCHEDULE_TOOLS]);
     expect(JSON.parse(((await c.callTool({ name: "terminal_list", arguments: {} })) as any).content[0].text)).toEqual([]);
     await s.prompt("hi");
     await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
@@ -2120,6 +2123,37 @@ describe("OpenCode claude-ui tools (GH-709)", { timeout: TEST_MS }, () => {
     expect(await action("bypassPermissions")()).toBe("allow");
   });
 
+  it("schedule_create asks in bypass mode, and its card offers no Always allow", async () => {
+    const d = await boot({ script: ["text"], allowBypass: true });
+    const s = await d.open();
+    const name = mcpName(s.id, "claude-ui");
+    await attached(d, s.id, "claude-ui");
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "bypassPermissions" });
+    const block = d.requests("PATCH", `/session/${s.id}`).at(-1)!.body.permission as Rule[];
+    expect(block.find((r) => r.permission === `${name}_schedule_create`)?.action).toBe("ask");
+    await s.prompt("hi");
+    await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    const call = { id: "prt_sc", sessionID: s.id, messageID: "msg_sc", type: "tool", callID: "call_sc", tool: `${name}_schedule_create`, state: { status: "pending", input: { name: "Triage", prompt: "p", schedule: { kind: "manual" } } } };
+    await d.fake("/__emit", { directory: d.project, events: [{ type: "message.part.updated", properties: { part: call } }, { type: "permission.asked", properties: { id: "per_sc", sessionID: s.id, permission: call.tool, patterns: ["*"], always: ["*"], metadata: {}, tool: { messageID: "msg_sc", callID: "call_sc" } } }] });
+    await until(() => !!s.find("permission_request"));
+    expect(s.find("permission_request")).toMatchObject({ tool: "mcp__claude-ui__schedule_create", suggestions: [], title: 'Create scheduled task "Triage"' });
+  });
+
+  it("writes the block again for a session whose stored block lacks a claude-ui tool", { tags: ["regression"] }, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "ocp-old-")));
+    const project = join(root, "project");
+    mkdirSync(project, { recursive: true });
+    const name = mcpName("ses_old", "claude-ui");
+    const rule = (permission: string, pattern: string, action: string) => ({ permission, pattern, action });
+    const permission = [rule("claude-ui", "mode:default", "allow"), rule("claude-ui", "agent:build", "allow"), rule("claude-ui-*", "*", "deny"), rule(`${name}_terminal_list`, "*", "allow"), rule("claude-ui", "always", "allow")];
+    const row = { id: "ses_old", slug: "old", projectID: "global", directory: project, title: "Old", version: "1.18.34", time: { created: 1, updated: 2 }, permission };
+    const d = await boot({ root, script: ["text"], data: { sessions: [row], messages: { ses_old: [] } } });
+    await d.ok({ type: "settings.set", patch: { sessions: { engine: "opencode" } } });
+    await d.ok({ type: "session.list" });
+    await d.ok({ type: "session.prompt", sessionId: "ses_old", text: "hi", images: [] });
+    await until(() => d.requests("PATCH", "/session/ses_old").some((r) => (r.body.permission as Rule[] | undefined)?.some((x) => x.permission === `${name}_schedule_create`)));
+  });
+
   it("with orchestration on too, both servers attach with their own tokens and the close disconnects both", async () => {
     const d = await boot({ script: ["text"] });
     await tools(d);
@@ -2136,12 +2170,14 @@ describe("OpenCode claude-ui tools (GH-709)", { timeout: TEST_MS }, () => {
     await until(() => d.requests("POST", `/mcp/${mcpName(s.id, "claude-ui")}/disconnect`).length === 1 && d.requests("POST", `/mcp/${mcpName(s.id)}/disconnect`).length === 1);
   });
 
-  it("the setting off: no claude-ui attach", async () => {
+  it("every setting off: the claude-ui server has the Scheduled task tools alone", async () => {
     const d = await boot({ script: ["text"] });
     const off = await d.open();
     await off.prompt("hi");
-    await until(() => d.requests("POST", `/session/${off.id}/prompt_async`).length === 1);
-    expect(d.requests("POST", "/mcp")).toHaveLength(0);
+    const body = await attached(d, off.id, "claude-ui");
+    const c = await mcpClient(body.config.url, body.config.headers.authorization);
+    expect((await c.listTools()).tools.map((t) => t.name)).toEqual(SCHEDULE_TOOLS);
+    expect(d.requests("POST", "/mcp")).toHaveLength(1);
   });
 
   it("inline_task (GH-734): the route maps the call to this session's OpenCode runner; the model is the setting openCodeModel", async () => {
@@ -2281,11 +2317,14 @@ describe("OpenCode broken MCP state (GH-682, GH-681)", { timeout: 30_000 }, () =
   };
 
   it("a turn OpenCode aborts on its own shows a warning notice, ends as an error turn and reloads the broken folder", async () => {
-    const d = await boot();
+    // The folder breaks after the attach of the claude-ui tools (which would repair it): while the rule block is written.
+    const d = await boot({ env: { FAKE_OPENCODE_PATCH_DELAY_MS: "500" } });
     const s = await d.open();
     await until(() => !!s.find("commands"));
+    const sent = s.prompt("hi");
+    await until(() => d.requests("PATCH", `/session/${s.id}`).length > 0);
     await d.fake("/__break", { directory: d.project });
-    await s.prompt("hi");
+    await sent;
     await until(() => abortNotices(s).some((n) => /reloaded the folder in OpenCode\. Send the prompt again/.test(n.text)));
     const [notice] = abortNotices(s);
     expect(notice).toMatchObject({ id: expect.stringMatching(new RegExp(`^${s.id}:aborted:msg_selfabort_`)), level: "warning", text: expect.stringMatching(/ended this turn on its own/) });

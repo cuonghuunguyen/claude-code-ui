@@ -19,14 +19,16 @@ describe("Codex engine", () => {
     expect(d.log()).toEqual([]);
   });
 
-  it("creates an empty session that is listed with its engine; with the daemon's tools off Codex is told nothing of them", async () => {
+  it("creates an empty session that is listed with its engine; with the daemon's settings off Codex gets the Scheduled task tools alone", async () => {
     const d = await boot({ settings: { terminalAccess: { enabled: false }, fork: { enabled: false }, inlineTask: { enabled: false }, chat: { visualize: false } } });
     const created = await d.create();
     const id = created.result.session.id as string;
     expect(id).toMatch(V7);
     expect(created.result.session).toMatchObject({ engine: "codex", state: "idle", permissionMode: "default", permissionModes: ["default", "acceptEdits", "plan", "auto", "dontAsk"] });
-    expect(d.sent("thread/start")).toEqual([{ cwd: d.project, sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user", config: { "features.default_mode_request_user_input": true, "features.wake_on_agent_messages": true, suppress_unstable_features_warning: true } }]);
-    expect(d.sent("config/read")).toEqual([]);
+    const [{ dynamicTools, developerInstructions, ...params }, ...more] = d.sent("thread/start");
+    expect([params, more]).toEqual([{ cwd: d.project, sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user", config: { "features.default_mode_request_user_input": true, "features.wake_on_agent_messages": true, suppress_unstable_features_warning: true } }, []]);
+    expect(dynamicTools.flatMap((n: { name: string; tools: { name: string }[] }) => n.tools.map((t) => `${n.name}.${t.name}`))).toEqual(["schedules_list", "schedule_read", "schedule_create", "schedule_update", "schedule_pause", "schedule_run", "schedule_delete"].map((t) => `claude_ui.${t}`));
+    expect(developerInstructions).toContain("# Scheduled tasks");
     expect((await d.list()).sessions.find((s) => s.id === id)).toMatchObject({ engine: "codex", title: "New session", cwd: d.project });
     expect((await d.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 })).type).toBe("reply");
   });

@@ -37,7 +37,7 @@ describe("Codex permission modes", () => {
 
   it("a daemon tool runs, asks or is declined by the stricter of both modes", () => {
     const width = ["accept", "ask", "decline"];
-    const table = { read: {}, act: { plan: "ask", dontAsk: "decline" }, ask: { default: "ask", acceptEdits: "ask", auto: "ask", plan: "ask", dontAsk: "decline" } } as const;
+    const table = { read: {}, act: { plan: "ask", dontAsk: "decline" }, ask: { default: "ask", acceptEdits: "ask", auto: "ask", plan: "ask", dontAsk: "decline" }, always: { default: "ask", acceptEdits: "ask", auto: "ask", plan: "ask", dontAsk: "decline", bypassPermissions: "ask" } } as const;
     for (const [cls, row] of Object.entries(table) as [keyof typeof table, Partial<Record<PermissionMode, string>>][])
       for (const turn of CODEX_MODES)
         for (const now of CODEX_MODES) expect(toolVerdict(cls, turn, now), `${cls} ${turn}/${now}`).toBe(width[Math.max(...[turn, now].map((m) => width.indexOf(row[m] ?? "accept")))]);

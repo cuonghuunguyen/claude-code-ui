@@ -44,11 +44,15 @@ export type DaemonTool<S extends z.ZodRawShape = z.ZodRawShape> = {
   alwaysLoad?: boolean;
   /** Claude: words that help tool search find a deferred tool. */
   searchHint?: string;
+  /** An "ask" tool whose card shows in every mode, with no "don't ask again". */
+  alwaysAsk?: true;
+  /** Why this call is refused: the tool returns it and no card shows. */
+  refuse?: (ctx: Pick<DaemonToolCtx, "sessionId" | "cwd">) => string | undefined;
 };
 export type DaemonToolGroup = {
   id: string;
-  /** Read at each query start (a setting change applies to the next one). */
-  enabled: () => boolean;
+  /** Read at each query start (a setting change applies to the next one). No `sessionId`: the question is not about one session. */
+  enabled: (sessionId?: string) => boolean;
   instructions: string;
   tools: (Omit<DaemonTool, "run"> & { run: (ctx: DaemonToolCtx, args: any) => Promise<unknown> })[];
   /** OpenCode's MCP client timeout for this group's calls. */
@@ -64,20 +68,26 @@ const ok = (v: unknown) => ({ content: [{ type: "text" as const, text: JSON.stri
 const fail = (message: string) => ({ content: [{ type: "text" as const, text: message }], isError: true });
 
 export function createDaemonMcp(deps: { /** The MCP server name (tools show as `mcp__<name>__<tool>`); default `claude-ui`. */ name?: string; groups: DaemonToolGroup[]; session: (id: string) => { cwd: string } | undefined }) {
-  const active = () => deps.groups.filter((g) => g.enabled());
-  const find = (name: string) => active().flatMap((g) => g.tools).find((t) => t.name === name);
+  const active = (id?: string) => deps.groups.filter((g) => g.enabled(id));
+  const find = (name: string, id?: string) => active(id).flatMap((g) => g.tools).find((t) => t.name === name);
+  const ownTool = (toolName: string, mcpServer?: Source, id?: string) => (own(mcpServer) && toolName.startsWith(prefix) ? find(toolName.slice(prefix.length), id) : undefined);
+  /** The session each live Claude server calls as: `/clear` moves it to the heir (handOver). */
+  const bindings = new Map<string, { id: string }>();
   const serverName = deps.name ?? DAEMON_SERVER;
   const own = (s?: Source) => s?.source === "sdk" && s.name === serverName;
   const prefix = `mcp__${serverName}__`;
 
-  function tools(id: string, groups: DaemonToolGroup[]) {
+  function tools(who: { id: string }, groups: DaemonToolGroup[]) {
     return groups.flatMap((g) =>
-      g.tools.map((t) =>
-        tool(t.name, t.description, t.shape, async (args, extra) => {
+      g.tools.map((t) => {
+        const def = tool(t.name, t.description, t.shape, async (args, extra) => {
           const parsed = z.object(t.shape).safeParse(args);
           if (!parsed.success) return fail(`Invalid input: ${z.prettifyError(parsed.error)}`);
+          const id = who.id;
           const s = deps.session(id);
           if (!s) return fail("This session is gone.");
+          const no = t.refuse?.({ sessionId: id, cwd: s.cwd });
+          if (no) return fail(no);
           try {
             const e = extra as { signal?: AbortSignal; _meta?: Record<string, unknown> } | undefined;
             const toolUseId = e?._meta?.["claudecode/toolUseId"];
@@ -87,36 +97,57 @@ export function createDaemonMcp(deps: { /** The MCP server name (tools show as `
             console.error(`${serverName}: ${t.name} failed:`, err);
             return fail(`${t.name} failed: ${(err as Error).message}`);
           }
-        }, { ...(t.alwaysLoad !== undefined && { alwaysLoad: t.alwaysLoad }), ...(t.searchHint !== undefined && { searchHint: t.searchHint }) }),
-      ),
+        }, { ...(t.alwaysLoad !== undefined && { alwaysLoad: t.alwaysLoad }), ...(t.searchHint !== undefined && { searchHint: t.searchHint }) });
+        // Undocumented (proven with SDK 0.3.358): Claude then asks in every mode, also auto and bypass, past any allow rule.
+        return t.alwaysAsk ? { ...def, _meta: { ...def._meta, "anthropic/requiresUserInteraction": true } } : def;
+      }),
     );
   }
-  const groupsOf = (engine: McpEngine) => active().filter((g) => forEngine(g, engine));
-  const build = (id: string, engine: McpEngine) => {
-    const groups = groupsOf(engine);
+  const groupsOf = (engine: McpEngine, id?: string) => active(id).filter((g) => forEngine(g, engine));
+  const build = (who: { id: string }, engine: McpEngine) => {
+    const groups = groupsOf(engine, who.id);
     if (!groups.length) return undefined;
-    return createSdkMcpServer({ name: serverName, version: "1.0.0", instructions: groups.map((g) => g.instructions).join("\n\n"), tools: tools(id, groups) });
+    return createSdkMcpServer({ name: serverName, version: "1.0.0", instructions: groups.map((g) => g.instructions).join("\n\n"), tools: tools(who, groups) });
   };
 
   return {
     /** The server for a new query of session `id` (`engine`: whose groups; OpenCode only asks whether to attach); undefined while no group of that engine is enabled. */
     mcpServers(id: string, engine: McpEngine = "claude"): Record<string, McpSdkServerConfigWithInstance> | undefined {
-      const server = build(id, engine);
+      const who = { id };
+      const server = build(who, engine);
+      // OpenCode drops its route on /clear and Codex passes the id with each call.
+      if (server && engine === "claude") {
+        bindings.set(id, who);
+        if (bindings.size > 1000) bindings.delete(bindings.keys().next().value!);
+      }
       return server && { [serverName]: server };
     },
     /** A new server instance for session `id`: one per MCP client session of its OpenCode route. */
-    mcpServerFor: (id: string, engine: McpEngine = "opencode") => build(id, engine)?.instance,
+    mcpServerFor: (id: string, engine: McpEngine = "opencode") => build({ id }, engine)?.instance,
     /** The tools of session `id` without a server, for a caller that needs the result of a call it stopped: MCP drops that one. */
-    toolsFor: (id: string, engine: McpEngine) => tools(id, groupsOf(engine)),
+    toolsFor: (id: string, engine: McpEngine) => tools({ id }, groupsOf(engine, id)),
+    /** `/clear`: the live server of `from` now calls as `to`. */
+    handOver(from: string, to: string) {
+      const who = bindings.get(from);
+      if (!who) return;
+      who.id = to;
+      bindings.delete(from);
+      bindings.set(to, who);
+    },
     /** "allow" for a tool that needs no permission; keyed on the server's source: a configured server of the same name never gets it. */
-    toolPolicy(toolName: string, mcpServer?: Source): "allow" | undefined {
-      if (!own(mcpServer) || !toolName.startsWith(prefix)) return undefined;
-      return find(toolName.slice(prefix.length))?.permission === "allow" ? "allow" : undefined;
+    toolPolicy(toolName: string, mcpServer?: Source): "allow" | "no_rules" | undefined {
+      const t = ownTool(toolName, mcpServer);
+      return t?.permission === "allow" ? "allow" : t?.alwaysAsk ? "no_rules" : undefined;
+    },
+    alwaysAsks: (toolName: string, mcpServer?: Source) => !!ownTool(toolName, mcpServer)?.alwaysAsk,
+    /** Why the call is refused before any card (the tool returns the same). */
+    preflight(id: string, toolName: string, mcpServer?: Source): string | undefined {
+      const s = deps.session(id);
+      return s && ownTool(toolName, mcpServer, id)?.refuse?.({ sessionId: id, cwd: s.cwd });
     },
     /** The card of an "ask" tool: its title (the input stays). */
     async permissionCard(id: string, toolName: string, input: Record<string, unknown>, mcpServer?: Source): Promise<{ input: Record<string, unknown>; title: string; batch?: PermissionBatch; details?: PermissionDetails; onAllow?: () => void } | undefined> {
-      if (!own(mcpServer) || !toolName.startsWith(prefix)) return undefined;
-      const t = find(toolName.slice(prefix.length));
+      const t = ownTool(toolName, mcpServer, id);
       const s = deps.session(id);
       if (!t?.title || !s) return undefined;
       const title = await t.title({ sessionId: id, cwd: s.cwd }, input);
@@ -127,7 +158,7 @@ export function createDaemonMcp(deps: { /** The MCP server name (tools show as `
     },
     /** OpenCode's rules for the session's own server `name` (its tool keys are `<name>_<tool>`): allow-tools allow, ask-tools take the mode's action. */
     openCodeRules(name: string, askAction: "ask" | "allow" | "deny"): Rule[] {
-      return deps.groups.filter((g) => forEngine(g, "opencode")).flatMap((g) => g.tools).map((t) => ({ permission: `${name}_${t.name}`, pattern: "*", action: t.permission === "allow" ? ("allow" as const) : askAction }));
+      return deps.groups.filter((g) => forEngine(g, "opencode")).flatMap((g) => g.tools).map((t) => ({ permission: `${name}_${t.name}`, pattern: "*", action: t.permission === "allow" ? ("allow" as const) : t.alwaysAsk && askAction === "allow" ? ("ask" as const) : askAction }));
     },
     /** The longest timeout of the enabled groups (OpenCode's MCP client). */
     timeoutMs: () => Math.max(60_000, ...active().map((g) => g.timeoutMs)),

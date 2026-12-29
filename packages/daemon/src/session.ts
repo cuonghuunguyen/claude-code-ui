@@ -116,6 +116,10 @@ export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
   fork?: () => boolean;
   /** The visualize plugin folder to load into the CLI (GH-690), or undefined while the setting is off; read at every query start. */
   visualizePlugin?: () => string | undefined;
+  /** The scheduled-tasks plugin's folder; undefined: this session has no Scheduled task tools. */
+  schedulePlugin?: (id: string) => string | undefined;
+  /** A tool that asks in every mode, with no "don't ask again" (daemon-mcp.ts). */
+  alwaysAsks?: (tool: string, mcpServer?: { name: string; source: string }) => boolean;
   /** The markdown-style plugin folder (GH-1052): always on, so the server gives it unconditionally; the Claude CLI loads it, OpenCode gets its text as `system`. */
   markdownStylePlugin?: () => string | undefined;
   /**

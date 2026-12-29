@@ -12,6 +12,16 @@ A scheduled task starts a new session with a saved prompt, or continues an exist
 
 A cron schedule can have an end time (**Ends**): no run starts at or after it.
 
+## Ask in a session
+
+Say it in any session, for example "Every weekday at 9 triage new issues". The agent writes the task and shows it on a card: project, schedule, next run, permission mode and the whole prompt. Nothing is saved until you allow it. The card appears for every change, also in bypass mode.
+
+- Only tasks of the session's own project.
+- The permission mode of the task is never above the session's.
+- A session that a schedule started cannot change tasks.
+- Not on a Side (WSL, Docker, SSH).
+- This is not `/loop` (stops with the conversation) and not `/schedule` (runs in the cloud).
+
 ## Continue an existing session
 
 Pick **Existing session**, or use **Schedule in this session** in the session's menu. Each run adds a turn to that session with its own engine, model, effort and permission mode, so it keeps the earlier context. A run is skipped while the session works or waits for you. Deleting or archiving the session pauses the task and shows why.

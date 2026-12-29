@@ -735,6 +735,7 @@ describe("Session", () => {
       ["sets no plugins when the setting is off", { visualizePlugin: () => undefined }, undefined],
       ["always loads the markdown-style plugin, before visualize", { markdownStylePlugin: () => "/x/plugins/markdown-style", visualizePlugin: () => "/x/plugins/visualize" }, [{ type: "local", path: "/x/plugins/markdown-style" }, { type: "local", path: "/x/plugins/visualize" }]],
       ["loads markdown-style alone while visualize is off", { markdownStylePlugin: () => "/x/plugins/markdown-style", visualizePlugin: () => undefined }, [{ type: "local", path: "/x/plugins/markdown-style" }]],
+      ["appends the scheduled-tasks plugin of this session", { visualizePlugin: () => "/x/plugins/visualize", schedulePlugin: () => "/x/plugins/scheduled-tasks" }, [{ type: "local", path: "/x/plugins/visualize" }, { type: "local", path: "/x/plugins/scheduled-tasks" }]],
       ["sets no plugins when the option is absent", {}, undefined],
     ])("%s", (_name, opts, plugins) => {
       started({ query: fakeQuery as never, ...opts });

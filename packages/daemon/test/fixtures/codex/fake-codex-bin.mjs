@@ -360,6 +360,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return;
   }
   if (method && method === env.FAKE_CODEX_HANG_ON) return;
+  // The first `config/read` is the one of `thread/start`.
+  if (method === "config/read" && env.FAKE_CODEX_CONFIG === "hang-turn" && ++configs > 1) return;
   if (method && method === env.FAKE_CODEX_FAIL_ON) return send({ id, error: { code: -32600, message: "failed" } });
   if (ready && played(msg)) return;
   if (id === undefined || !method) return;

@@ -48,7 +48,7 @@ const viewOf = (t: ScheduledTaskRow, project: string): View => ({ name: t.name, 
 
 type Ctx = Pick<DaemonToolCtx, "sessionId" | "cwd">;
 type ScheduleTool = DaemonToolGroup["tools"][number];
-export type ScheduleToolDeps = Pick<AssistantDeps, "scheduler" | "appSettings" | "sessions" | "models" | "catalogues">;
+export type ScheduleToolDeps = Pick<AssistantDeps, "scheduler" | "appSettings" | "sessions" | "models"> & { catalogues: Pick<AssistantDeps["catalogues"], "byName"> };
 export type ResolveArgs = Parameters<ReturnType<typeof runSettings>["resolve"]>[1];
 
 /** Who calls: the Assistant, or a normal session (schedule-session.ts). */

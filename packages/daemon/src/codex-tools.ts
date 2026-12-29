@@ -22,7 +22,7 @@ type Json = Record<string, any>;
 /** Codex's tool groups and the daemon's server behind each. The key is the name Codex knows: it takes no `-` and reserves `mcp__`. */
 const NAMESPACES = {
   orchestration: { key: "orchestration", description: "Tools of claude-ui to start and drive worker sessions." },
-  claude_ui: { key: DAEMON_SERVER, description: "Tools of claude-ui: the terminals of this project, inline tasks and a fork of this conversation." },
+  claude_ui: { key: DAEMON_SERVER, description: "Tools of claude-ui: the terminals of this project, inline tasks, a fork of this conversation and scheduled tasks." },
 } as const;
 export type ToolKey = (typeof NAMESPACES)[keyof typeof NAMESPACES]["key"];
 export type ToolServers = Partial<Record<ToolKey, McpServer>>;
@@ -31,7 +31,7 @@ export type ToolList = SdkMcpToolDefinition<any>[] | undefined;
 type ToolAnswer = { contentItems: { type: "inputText"; text: string }[]; success: boolean };
 
 /** The tools that change nothing beyond the caller's own workers and inline tasks. A tool that is not here is at least `act`. */
-const READ_CLASS = new Set([...READ_TOOLS, ...["terminal_list", "terminal_read", "inline_task_output", "inline_task_stop"].map((t) => `mcp__${DAEMON_SERVER}__${t}`)]);
+const READ_CLASS = new Set([...READ_TOOLS, ...["terminal_list", "terminal_read", "inline_task_output", "inline_task_stop", "schedules_list", "schedule_read"].map((t) => `mcp__${DAEMON_SERVER}__${t}`)]);
 
 /** A group has tools of several settings: a missing one is not told from an unknown one. */
 const OFF = "This tool is turned off or unknown in this session.";
@@ -172,7 +172,7 @@ export class ToolCalls {
     const turn = this.open.get(call.id) === call ? this.o.turnMode(call.turn) : undefined;
     if (!turn) return void this.end(call.id);
     const allowed = this.o.opts.toolPolicy?.(call.name, { name: call.key, source: "sdk" }) === "allow";
-    const cls: ToolClass = !allowed ? "ask" : READ_CLASS.has(call.name) ? "read" : "act";
+    const cls: ToolClass = this.o.opts.alwaysAsks?.(call.name, { name: call.key, source: "sdk" }) ? "always" : !allowed ? "ask" : READ_CLASS.has(call.name) ? "read" : "act";
     const verdict = toolVerdict(cls, turn, this.o.mode());
     if (verdict === "decline") this.deny(call, `The permission mode does not allow ${call.name}.`);
     return verdict;

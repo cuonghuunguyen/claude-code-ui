@@ -169,3 +169,50 @@ describe("createDaemonMcp", () => {
     });
   });
 });
+
+// GH-1465: the Scheduled task tools of a normal session.
+describe("a group per session and tools that always ask", () => {
+  const run = vi.fn(async (ctx: { sessionId: string }) => ({ session: ctx.sessionId }));
+  const make2 = () =>
+    make([group({ enabled: (id) => id !== "barred", tools: [{ name: "demo_add", description: "add", shape: {}, permission: "ask", alwaysAsk: true, title: () => "Add", refuse: ({ sessionId }) => (sessionId === "side" ? "Not on a Side." : undefined), run }] })]);
+  const linked = async (mcp: ReturnType<typeof make2>, id: string) => {
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await (mcp.mcpServers(id)![DAEMON_SERVER]!.instance as unknown as { connect(t: never): Promise<void> }).connect(a as never);
+    const c = new Client({ name: "t", version: "1" });
+    await c.connect(b);
+    const call = async () => ((await c.callTool({ name: "demo_add", arguments: {} })).content as { text: string }[])[0]!.text;
+    return { c, call };
+  };
+
+  it("has no server, card or rule for a session without the group", async () => {
+    const mcp = make2();
+    expect(mcp.mcpServers("barred")).toBeUndefined();
+    expect(mcp.toolsFor("barred", "claude")).toEqual([]);
+    expect(await mcp.permissionCard("barred", "mcp__claude-ui__demo_add", {}, SDK)).toBeUndefined();
+  });
+
+  it("marks the tool for the CLI, saves no rule and asks OpenCode in bypass", { tags: ["contract"] }, async () => {
+    const mcp = make2();
+    const { c } = await linked(mcp, "s");
+    expect((await c.listTools()).tools[0]!._meta).toMatchObject({ "anthropic/requiresUserInteraction": true });
+    expect(mcp.toolPolicy("mcp__claude-ui__demo_add", SDK)).toBe("no_rules");
+    expect(mcp.alwaysAsks("mcp__claude-ui__demo_add", SDK)).toBe(true);
+    expect((["ask", "allow", "deny"] as const).map((a) => mcp.openCodeRules("s", a)[0]!.action)).toEqual(["ask", "ask", "deny"]);
+  });
+
+  it("returns a refused call as a tool error and gives its text before the card", async () => {
+    const mcp = make2();
+    run.mockClear();
+    expect(await (await linked(mcp, "side")).call()).toBe("Not on a Side.");
+    expect(run).not.toHaveBeenCalled();
+    expect(mcp.preflight("side", "mcp__claude-ui__demo_add", SDK)).toBe("Not on a Side.");
+    expect(mcp.preflight("s", "mcp__claude-ui__demo_add", SDK)).toBeUndefined();
+  });
+
+  it("calls as the new session once /clear moved the running server", { tags: ["regression"] }, async () => {
+    const mcp = make2();
+    const { call } = await linked(mcp, "old");
+    mcp.handOver("old", "new");
+    expect(await call()).toContain('"new"');
+  });
+});

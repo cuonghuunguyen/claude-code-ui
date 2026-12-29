@@ -50,13 +50,13 @@ export function verdictOf(kind: "command" | "file" | "mcp", turn: PermissionMode
   return kind === "mcp" && turn === "bypassPermissions" && now === "bypassPermissions" ? "accept" : "ask";
 }
 
-/** What a daemon tool does: `read` changes nothing, `act` does what the daemon lets a session do unasked, `ask` needs the user. */
-export type ToolClass = "read" | "act" | "ask";
+/** What a daemon tool does: `read` changes nothing, `act` does what the daemon lets a session do unasked, `ask` needs the user, `always` also in bypass. */
+export type ToolClass = "read" | "act" | "ask" | "always";
 
 /** What the daemon does with a call of one of its tools: Codex never asks for these. The stricter of both modes, as above. */
 export function toolVerdict(cls: ToolClass, turn: PermissionMode, now: PermissionMode): "ask" | "decline" | "accept" {
   const one = (m: PermissionMode) => {
-    if (cls === "read" || m === "bypassPermissions") return "accept";
+    if (cls === "read" || (m === "bypassPermissions" && cls !== "always")) return "accept";
     if (m === "dontAsk") return "decline";
     // A worker can write and a terminal is a shell: a read-only mode asks for both.
     return cls === "act" && (m === "default" || m === "acceptEdits" || m === "auto") ? "accept" : "ask";

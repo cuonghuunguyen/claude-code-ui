@@ -15,7 +15,7 @@ import type { OneShotRequest } from "./opencode-oneshot.ts";
 import { DeniedRetryError, NO_AUTO_MODE } from "./denied-retry.ts";
 import { type CompactPlan, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { ASSISTANT_SERVER, DAEMON_SERVER, ToolError } from "./daemon-mcp.ts";
-import { findCall, isDaemonCardTool, MCP_KEYS, mcpKeys, mcpName, mcpTimeoutMs, showDaemonCard, WORKER_START, wild, type McpServerKey } from "./opencode-shared.ts";
+import { findCall, isDaemonCardTool, MCP_KEYS, mcpKeys, mcpName, mcpTimeoutMs, noAlways, showDaemonCard, WORKER_START, wild, type McpServerKey } from "./opencode-shared.ts";
 import { errorKey, errorText, firstLine } from "./opencode-errors.ts";
 import { ascending } from "./opencode-id.ts";
 import { INLINE_SYSTEM, InlineCollector, clip, inlinePermission, lastAssistantText } from "./opencode-inline.ts";
@@ -464,7 +464,13 @@ class OpenCodeSession implements EngineSession {
     this.revertAt = history?.revert;
     this.writtenMcp = new Set(
       history
-        ? MCP_KEYS.filter((k) => lastBlock(history.permission).some((r) => (k === "orchestration" ? r.permission === `${mcpName(session.id)}_*` && r.action === "allow" : r.permission.startsWith(`${mcpName(session.id, k)}_`))))
+        ? MCP_KEYS.filter((k) => {
+            const block = lastBlock(history.permission);
+            if (k === "orchestration") return block.some((r) => r.permission === `${mcpName(session.id)}_*` && r.action === "allow");
+            // A block from before a tool came: the wildcard deny would hold for it until the mode changes.
+            const tools = k === DAEMON_SERVER ? this.opts.daemonMcp?.openCodeRules(mcpName(session.id, k), "ask") : undefined;
+            return block.some((r) => r.permission.startsWith(`${mcpName(session.id, k)}_`)) && (tools ?? []).every((t) => block.some((r) => r.permission === t.permission));
+          })
         : [],
     );
   }
@@ -1623,8 +1629,8 @@ class OpenCodeSession implements EngineSession {
     const tool = mapped?.tool ?? fallback.tool;
     // In config, "all edits" is a saved edit rule: acceptEdits would add asks the OpenCode config does not have (GH-705).
     const edit = e.permission === "edit" && !!e.always?.includes("*") && this.permissionMode !== "config" && this.permissionMode !== "auto";
-    // worker_start: no "always" rule, the card is the user's only gate on new workers (as for Claude).
-    const start = tool === WORKER_START;
+    // worker_start and the tools that always ask: no "always" rule, the card is the user's only gate (as for Claude).
+    const start = noAlways(this.opts, tool);
     const suggestions: PermissionUpdate[] = edit
       ? [{ type: "setMode", mode: "acceptEdits", destination: "session" }]
       : e.always?.length && !start
