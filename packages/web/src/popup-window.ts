@@ -189,3 +189,6 @@ export function parsePopupDrag(raw: string | undefined): PopupDrag | undefined {
     return undefined;
   }
 }
+
+/** The user opened a Popup window before (an Aside opens its own). */
+export const popupUsed = (): boolean => Object.keys(loadGeometry()).some((k) => k !== "aside");

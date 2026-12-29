@@ -989,6 +989,12 @@ export default {
   "rec.openInFileManager": "Mở tệp hoặc thư mục này trong trình quản lý tệp hoặc trình soạn thảo.",
   "rec.expandChip": "Mở rộng biến chip trở lại thành văn bản.",
   "rec.filePaste": "Sao chép tệp trong Finder hoặc Explorer rồi dán vào ô nhập.",
+  "rec.scheduledTasks": "Bạn hay gửi prompt này. Chạy nó theo lịch?",
+  "rec.workspaces": "Thanh bên có nhiều dự án. Nhóm chúng vào một không gian làm việc?",
+  "rec.discuss": "Nhiều tin nhắn về một câu trả lời. Thảo luận riêng từng điểm?",
+  "rec.popupWindow": "Chuyển qua lại nhiều? Mở khung này trong cửa sổ nổi.",
+  "rec.openCodeAuto": "Phê duyệt nhiều lần liên tiếp. Để chế độ tự động quyết định trong phiên này?",
+  "rec.searchFilters": "Thu hẹp tìm kiếm bằng bộ lọc: gõ @ để chọn dự án, nhánh hoặc trạng thái.",
   // back-marks.ts / back-panel.tsx (GH-622)
   "app.back.mark": "Tôi sẽ quay lại: đánh dấu câu trả lời này để xem lại sau",
   "app.back.marked": "Đã đánh dấu: đi tới dấu",

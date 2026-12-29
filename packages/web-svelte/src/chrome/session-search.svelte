@@ -14,9 +14,11 @@
     onChange: (tags: FilterTag[], text: string) => void;
     inputRef?: HTMLInputElement | null /* bindable: ref -> $bindable element */;
     values: () => ValueInputs;
+    /** The box lost the focus (after a typed filter became a tag). */
+    onLeave?: () => void;
   }
 
-  let { tags, text, onChange, inputRef = $bindable(null), values }: Props = $props();
+  let { tags, text, onChange, inputRef = $bindable(null), values, onLeave }: Props = $props();
 
   /** The tags found in `raw` (complete tokens only unless `complete`) added to `tags`; the text without them. Undefined when there is none. */
   function absorb(current: FilterTag[], raw: string, complete: boolean): { tags: FilterTag[]; text: string } | undefined {
@@ -171,6 +173,7 @@
         focused = false;
         closed = undefined;
         complete();
+        onLeave?.();
       }}
       onkeydown={onKeyDown}
       placeholder={tags.length ? undefined : t("sidebar.searchSessions")}

@@ -10,10 +10,10 @@ import { disablePush, enablePush, pushSupported } from "@web/push.ts";
 import { draggedTab } from "@web/tab-status.ts";
 import { tabGroup } from "@web/tab-grouping.ts";
 import { onDaemonMachine } from "@web/open-external-menu.ts";
-import { ownerOf } from "@web/pane-ref.ts";
+import { isPaneRef, ownerOf } from "@web/pane-ref.ts";
 import { count, offer, offerAfterTurn, promptBusy, setRecommendationHost } from "@web/recommendations.ts";
 import { reopenMenu, sessionRow } from "@web/rec-highlight.ts";
-import { displayTitle, worktreeName } from "@web/sessions.ts";
+import { displayTitle, projectOf, repoOf, worktreeName } from "@web/sessions.ts";
 import { FOCUS_TAB, NEW_TAB, projectName } from "@web/tabs.ts";
 import { keyText } from "@web/shortcuts.ts";
 import { isSession } from "@web/split.ts";
@@ -223,12 +223,25 @@ export function createAlerts(app: App): AlertsSlice {
     else if (f.type === "offerContextBreakdown") offerAfterTurn({ visible: f.visible, percent: f.percent, ...quickCompactFacts(f.sessionId) }, () => showQuickCompact(f.sessionId), () => openContextMeter(f.sessionId));
   }
   $effect(() => {
+    // A Popup window renders no recommendation toast: without a host no rule is marked as shown there.
+    if (app.popup) return;
     setRecommendationHost({
       blocked: () => !!app.guide.guideRun || !!app.docks.drag || draggedTab() !== undefined || promptBusy(),
       show: (message, b) => (rec = { key: ++recKey, message, ...(b && { action: { label: b.label, onClick: b.run } }) }),
     });
     return () => setRecommendationHost(undefined);
   });
+  // GH-1477: the triggers of the newer rules live in a lazy chunk.
+  const tips = (f: (m: typeof import("./feature-tips.ts")) => void) => void (app.popup || import("./feature-tips.ts").then(f, () => {}));
+  let lastTab: string | undefined;
+  watch(
+    () => app.ws.activeId,
+    () => {
+      const from = lastTab;
+      const to = (lastTab = app.ws.activeId);
+      if (from && to && isPaneRef(from) !== isPaneRef(to)) tips((m) => m.switched(app, from, to));
+    },
+  );
   const tabOpened = () => {
     const tabs = app.ws.store.get().tabs.filter((x) => x !== NEW_TAB);
     const el = document.querySelector<HTMLElement>('[data-testid="tab-strip"]');
@@ -239,7 +252,8 @@ export function createAlerts(app: App): AlertsSlice {
       }),
     ).size;
     offer("compactTabs", { compact: app.tabs.compact, overflow: !!el && el.scrollWidth > el.clientWidth, projects }, () => ((app.tabs.compact = true), app.tabs.grouping === "none" && (app.tabs.grouping = "project")))
-      || offer("cleanupTabs", { count: tabs.length }, () => ((app.cmds.paletteOpener = document.activeElement), (app.cmds.palette = { start: "tab.cleanup" })));
+      || offer("cleanupTabs", { count: tabs.length }, () => ((app.cmds.paletteOpener = document.activeElement), (app.cmds.palette = { start: "tab.cleanup" })))
+      || offer("workspaces", { projects: new Set(app.conn.projects.map((p) => repoOf(projectOf(p, app.conn.worktrees), app.conn.worktrees))).size, workspaces: app.workspaces.list.length, ready: app.workspaces.supported && app.workspaces.ready }, () => void (app.workspaces.editing = {}));
   };
   $effect(() => {
     const onVis = () => {
@@ -312,6 +326,8 @@ export function createAlerts(app: App): AlertsSlice {
     },
     effect,
     tabOpened,
+    prompted: (s, text, images) => tips((m) => m.prompted(app, s, text, images)),
+    approved: (sessionId, tool, decision) => tips((m) => m.approved(app, sessionId, tool, decision)),
     offerKeepAwake,
     offerPush,
     noteSlept() {

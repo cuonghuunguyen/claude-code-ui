@@ -987,6 +987,12 @@ export default {
   "rec.openInFileManager": "Open this file or folder in the file manager or an editor.",
   "rec.expandChip": "Expand turns a chip back into text.",
   "rec.filePaste": "Copy a file in Finder or Explorer and paste it in the prompt.",
+  "rec.scheduledTasks": "You send this prompt often. Run it on a schedule?",
+  "rec.workspaces": "Many projects in the sidebar. Group them in a workspace?",
+  "rec.discuss": "Several messages about one reply. Discuss its points separately?",
+  "rec.popupWindow": "Switching back and forth? Open this pane in its own window.",
+  "rec.openCodeAuto": "Many approvals in a row. Let Auto mode decide in this session?",
+  "rec.searchFilters": "Narrow the search with filters: type @ for project, branch or status.",
   // back-marks.ts / back-panel.tsx (GH-622)
   "app.back.mark": "I'll be back: mark this reply to come back to",
   "app.back.marked": "Marked: go to the mark",

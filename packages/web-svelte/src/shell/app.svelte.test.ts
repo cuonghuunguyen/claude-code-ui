@@ -10,6 +10,7 @@ import type { SessionListItem } from "@claude-ui/protocol";
 import { saveDiffMode } from "@web/diff-mode.ts";
 import { popupUrl } from "@web/popup-window.ts";
 import { resetPageForTests } from "@web/recommendations.ts";
+import { prompted, resetForTests as resetTipsForTests } from "./feature-tips.ts";
 
 Element.prototype.scrollIntoView ??= () => {};
 let width = 1440;
@@ -6642,6 +6643,157 @@ describe("recommendations hooks (GH-518)", () => {
     } finally {
       restore();
     }
+  });
+
+  describe("GH-1477 rules", () => {
+    beforeEach(() => resetTipsForTests());
+    const shownRules = () => (JSON.parse(localStorage.getItem("claude-ui.recommendations") ?? "{}") as { shown?: string[] }).shown ?? [];
+    const toastButton = (label: string) => [...document.querySelectorAll<HTMLElement>('[data-testid="toast"] button')].find((b) => b.textContent?.trim() === label)!;
+    const send = async (text: string) => {
+      await typeInto(promptBox(), text);
+      await press({ key: "Enter" }, promptBox());
+      await settle();
+    };
+    const PROMPT = "please run the nightly report";
+
+    it("scheduledTasks: the same prompt four times offers the Scheduled page; Show me opens it", async () => {
+      const restore = await remount({ "schedule.list": { tasks: [] } });
+      try {
+        for (let i = 0; i < 3; i++) await send(PROMPT);
+        expect(toastText()).not.toContain("Run it on a schedule");
+        await send(`  ${PROMPT.toUpperCase()} `);
+        await vi.waitFor(() => expect(toastText()).toContain("You send this prompt often. Run it on a schedule?"));
+        await act(async () => toastButton("Show me").click()); await settle();
+        expect(location.hash).toBe("#scheduled");
+      } finally {
+        restore();
+      }
+    });
+
+    it.each([
+      ["a task exists", () => ({ tasks: [{ id: "t" }] })],
+      ["an older daemon refuses schedule.list", () => Promise.reject(new Error("unknown request"))],
+    ])("scheduledTasks: nothing is offered or marked when %s", async (_name, reply) => {
+      const restore = await remount({ "schedule.list": reply });
+      try {
+        sent.length = 0;
+        for (let i = 0; i < 4; i++) await send(PROMPT);
+        await vi.waitFor(() => expect(sent.some((m) => m.type === "schedule.list")).toBe(true));
+        await settle();
+        expect(toastText()).not.toContain("Run it on a schedule");
+        expect(shownRules()).toEqual([]);
+      } finally {
+        restore();
+      }
+    });
+
+    it("scheduledTasks: the same prompt with a large paste counts as one, whatever the paste's id is", () => {
+      // Typed text is escaped, so a sent paste block cannot be typed into the box: call the trigger itself.
+      for (const id of ["aaaa", "bbbb", "cccc"]) prompted({} as never, { id: ID, cwd: "/p/demo" }, `${PROMPT}\n\n<pasted_content id="${id}">\nlong text\n</pasted_content id="${id}">\n`, []);
+      const stored = JSON.parse(localStorage.getItem("claude-ui.recommendations")!) as { prompts: { n: number }[] };
+      expect(stored.prompts.map((x) => x.n)).toEqual([3]);
+    });
+
+    const PROJECTS = Array.from({ length: 8 }, (_, i) => `/p/repo${i}`);
+    const openAnotherTab = async () => {
+      await press({ key: "t", code: "KeyT", altKey: true });
+      await settle();
+    };
+    it.each([
+      ["no Workspace", [], true],
+      ["a Workspace", [{ id: "w1", name: "Work", projects: ["/p/demo"] }], false],
+    ])("workspaces: 8 projects and %s", async (_name, workspaces, offered) => {
+      const restore = await remount({ "session.list": { sessions: [session], projects: PROJECTS }, "settings.get": { settings: { orchestration: {}, notifications: { desktop: false }, workspaces: { list: workspaces } } } });
+      try {
+        await openNewTab();
+        await settle();
+        if (!offered) return void expect(toastText()).not.toContain("Group them in a workspace");
+        await vi.waitFor(() => expect(toastText()).toContain("Many projects in the sidebar. Group them in a workspace?"));
+        await act(async () => toastButton("Show me").click()); await settle();
+        await vi.waitFor(() => expect(document.querySelector('[data-testid="workspace-dialog"]')).not.toBeNull());
+      } finally {
+        restore();
+      }
+    });
+
+    it.each([
+      ["three messages that quote one reply offer Discuss with the reply's Markdown", false],
+      ["a message without a quote resets the run", true],
+    ])("discuss: %s", async (_name, unquoted) => {
+      await emit({ type: "event", sessionId: ID, seq: 1, part: { type: "user_text", id: "u1", text: "go", images: [] } });
+      const REPLY = "Alpha beta\n\n- gamma\n- delta";
+      await emit({ type: "event", sessionId: ID, seq: 2, part: { type: "assistant_text", id: "m1:0", text: REPLY, streaming: false } });
+      await emit({ type: "event", sessionId: ID, seq: 3, part: { type: "turn_result", id: "r1", durationMs: 1, usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0 }, isError: false } });
+      await vi.waitFor(() => expect(el.querySelector("[data-discuss-part]")).not.toBeNull());
+      const sendQuoted = async (question: string) => {
+        await act(async () => [...el.querySelectorAll<HTMLElement>("[data-discuss-part] button")].find((b) => b.textContent?.trim() === "Quote in prompt")!.click()); await settle();
+        await typeInto(promptBox(), `${promptBox().value}${question}`);
+        await press({ key: "Enter" }, promptBox());
+        await settle();
+      };
+      await sendQuoted("why?");
+      await sendQuoted("and how?");
+      expect(toastText()).not.toContain("Discuss its points");
+      if (unquoted) await send("unrelated");
+      await sendQuoted("what else?");
+      if (unquoted) return void expect(toastText()).not.toContain("Discuss its points");
+      await vi.waitFor(() => expect(toastText()).toContain("Several messages about one reply. Discuss its points separately?"));
+      sent.length = 0;
+      await act(async () => toastButton("Show me").click()); await settle();
+      await vi.waitFor(() => expect(document.querySelector("[data-aside-overlay]")).not.toBeNull());
+      expect(sent.some((m) => m.type === "session.prompt" || m.type === "discussion.point")).toBe(false);
+      const ask1 = () => document.querySelector<HTMLTextAreaElement>("[data-aside-overlay] textarea");
+      await vi.waitFor(() => expect(ask1()).not.toBeNull());
+      await typeInto(ask1()!, "why?");
+      await press({ key: "Enter" }, ask1()!);
+      await settle();
+      expect(sent).toContainEqual(expect.objectContaining({ type: "discussion.point", reply: REPLY }));
+    });
+
+    const ask = async (seq: number, decision: "allow" | "deny", tool = "bash") => {
+      const part = { type: "permission_request", id: `p${seq}`, requestId: `r${seq}`, toolUseId: `t${seq}`, tool, input: { command: "ls" }, suggestions: [], settled: false };
+      await emit({ type: "event", sessionId: ID, seq: seq * 2, part }); await settleDom();
+      const label = decision === "allow" ? /^Allow( once)?$/ : /^(Deny|No)/;
+      await act(async () => [...el.querySelectorAll<HTMLElement>('[data-testid="permission-panel"] button')].find((b) => label.test(b.textContent!.trim()))!.click());
+      await emit({ type: "event", sessionId: ID, seq: seq * 2 + 1, part: { ...part, settled: true, decision } }); await settle();
+    };
+    const asEngine = (engine: string, extra: Partial<SessionListItem> = {}) => {
+      const s = { ...session, engine, permissionModes: ["default", "auto"], ...extra };
+      const opencode = { engine: "opencode", capabilities: { permissionModes: ["default"] }, permissionModes: ["default", "auto"] };
+      // The default permission mode `auto` is Claude's: it says nothing about OpenCode.
+      return remount({ "settings.get": { settings: { orchestration: {}, notifications: { desktop: false }, sessions: { defaultMode: "auto" } } }, "session.list": { sessions: [s], projects: ["/p/demo"], engines: [opencode] }, "session.subscribe": { logEpoch: "e1", session: s }, "models.list": { models: [{ value: "default", displayName: "Default", supportsAutoMode: true }] }, "permission.respond": { settled: true }, "session.setPermissionMode": { session: { ...s, permissionMode: "auto" } } });
+    };
+
+    it("openCodeAuto: four allows in a row offer Auto mode; Turn on sets it for the session", async () => {
+      const restore = await asEngine("opencode");
+      try {
+        for (let i = 1; i <= 3; i++) await ask(i, "allow");
+        expect(toastText()).not.toContain("Let Auto mode decide");
+        await ask(4, "allow");
+        await vi.waitFor(() => expect(toastText()).toContain("Many approvals in a row. Let Auto mode decide in this session?"));
+        sent.length = 0;
+        await act(async () => toastButton("Turn on").click()); await settle();
+        expect(sent).toContainEqual({ type: "session.setPermissionMode", sessionId: ID, mode: "auto" });
+      } finally {
+        restore();
+      }
+    });
+
+    it.each([
+      ["a deny resets the count", "opencode", ["allow", "allow", "allow", "deny", "allow"]],
+      ["a Claude session", "claude", ["allow", "allow", "allow", "allow"]],
+      ["a worker", "opencode", ["allow", "allow", "allow", "allow"], { coordinatorId: "c1" }],
+      ["the app's own tools", "opencode", ["allow", "allow", "allow", "allow"], {}, "mcp__claude-ui__inline_task"],
+    ] as const)("openCodeAuto: not offered: %s", async (_name, engine, decisions, extra = {}, tool: string = "bash") => {
+      const restore = await asEngine(engine, extra);
+      try {
+        for (const [i, d] of decisions.entries()) await ask(i + 1, d, tool);
+        await settle();
+        expect(toastText()).not.toContain("Let Auto mode decide");
+      } finally {
+        restore();
+      }
+    });
   });
 
   describe("GH-722 rules", () => {

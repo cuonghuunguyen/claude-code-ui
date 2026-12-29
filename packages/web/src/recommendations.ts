@@ -5,7 +5,8 @@ import { t } from "./i18n.ts";
 import type { AutoClose } from "./tab-cleanup.ts";
 
 export type RuleId = "jira" | "compactTabs" | "cleanupTabs" | "autoClose" | "diffMode" | "searchSessions" | "artifactsPane" | "contextBreakdown" | "quickCompact" | "runInTerminal" | "push" | "keepAwake" | "middleClick" | "phoneSwipe"
-  | "commitInChanges" | "sendSelection" | "findInFiles" | "localHistory" | "defaultMode" | "switchAccount" | "openInFileManager" | "expandChip" | "filePaste";
+  | "commitInChanges" | "sendSelection" | "findInFiles" | "localHistory" | "defaultMode" | "switchAccount" | "openInFileManager" | "expandChip" | "filePaste"
+  | "scheduledTasks" | "workspaces" | "discuss" | "popupWindow" | "openCodeAuto" | "searchFilters";
 type Facts = {
   jira: { ready: boolean };
   compactTabs: { compact: boolean; overflow: boolean; projects: number };
@@ -32,6 +33,13 @@ type Facts = {
   openInFileManager: { n: number };
   expandChip: { n: number };
   filePaste: { n: number };
+  // GH-1477: features since 1.9.0.
+  scheduledTasks: { n: number; days: number; available: boolean; tasks: number };
+  workspaces: { projects: number; workspaces: number; ready: boolean };
+  discuss: { n: number; used: boolean };
+  popupWindow: { n: number; wide: boolean; used: boolean };
+  openCodeAuto: { n: number; available: boolean; used: boolean };
+  searchFilters: { n: number; used: boolean; narrow: boolean };
 };
 export type Rule<K extends RuleId> = {
   id: K;
@@ -71,12 +79,22 @@ export const RULES: { [K in RuleId]: Rule<K> } = {
   openInFileManager: { id: "openInFileManager", trigger: "file tree or Changes: Copy path", surface: "toast", button: "showMe", when: (f) => f.n >= 3, text: () => t("rec.openInFileManager") },
   expandChip: { id: "expandChip", trigger: "prompt box: a pasted-text chip created", surface: "toast", button: "none", when: (f) => f.n >= 3, text: () => t("rec.expandChip") },
   filePaste: { id: "filePaste", trigger: "toolbar: Attach button", surface: "toast", button: "none", when: (f) => f.n >= 3, text: () => t("rec.filePaste") },
+  // GH-1477
+  scheduledTasks: { id: "scheduledTasks", trigger: "App: the daemon took a prompt", surface: "toast", button: "showMe", when: (f) => f.available && f.tasks === 0 && (f.n >= 4 || f.days >= 3), text: () => t("rec.scheduledTasks") },
+  workspaces: { id: "workspaces", trigger: "App: a tab opens", surface: "toast", button: "showMe", when: (f) => f.ready && f.workspaces === 0 && f.projects >= 8, text: () => t("rec.workspaces") },
+  discuss: { id: "discuss", trigger: "App: the daemon took a prompt", surface: "toast", button: "showMe", when: (f) => !f.used && f.n >= 3, text: () => t("rec.discuss") },
+  popupWindow: { id: "popupWindow", trigger: "App: the active main tab changes", surface: "toast", button: "showMe", when: (f) => f.wide && !f.used && f.n >= 6, text: () => t("rec.popupWindow") },
+  openCodeAuto: { id: "openCodeAuto", trigger: "App: a permission request was allowed", surface: "toast", button: "turnOn", when: (f) => f.available && !f.used && f.n >= 4, text: () => t("rec.openCodeAuto") },
+  searchFilters: { id: "searchFilters", trigger: "sidebar: the search box loses the focus with plain text", surface: "toast", button: "showMe", when: (f) => !f.narrow && !f.used && f.n >= 5, text: () => t("rec.searchFilters") },
 };
 
 export const KEY = "claude-ui.recommendations";
 export const PER_DAY = 5;
 export const GAP_MS = 30 * 60_000;
-export type RecState = { v: 1; off?: true; shown: RuleId[]; day?: string; dayCount: number; lastAt?: number; counts: Record<string, number>; streaks?: Record<string, { mode: string; n: number }> };
+export type RecState = { v: 1; off?: true; shown: RuleId[]; day?: string; dayCount: number; lastAt?: number; counts: Record<string, number>; streaks?: Record<string, { mode: string; n: number }>; /** GH-1477: newest first. */ prompts?: PromptUse[] };
+/** Sends of one prompt: `h` is a hash of its text, `day` the local day of the last send. */
+export type PromptUse = { h: string; n: number; days: number; day: string };
+const MAX_PROMPTS = 50;
 const fresh = (): RecState => ({ v: 1, shown: [], dayCount: 0, counts: {} });
 const MAX_COUNT = 99;
 
@@ -96,6 +114,9 @@ export function parseRec(raw: string | null): RecState {
     if (legacy && typeof legacy.mode === "string" && Number.isInteger(legacy.n)) streaks.diffMode = { mode: legacy.mode, n: legacy.n as number };
     if (o.streaks && typeof o.streaks === "object") for (const [k, v] of Object.entries(o.streaks)) if (v && typeof v.mode === "string" && Number.isInteger(v.n)) streaks[k] = { mode: v.mode, n: v.n };
     if (Object.keys(streaks).length) s.streaks = streaks;
+    const num = (n: unknown) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= MAX_COUNT;
+    const prompts = Array.isArray(o.prompts) ? o.prompts.filter((x) => !!x && typeof x.h === "string" && /^[0-9a-z]{1,16}$/.test(x.h) && num(x.n) && num(x.days) && typeof x.day === "string").slice(0, MAX_PROMPTS) : [];
+    if (prompts.length) s.prompts = prompts;
     return s;
   } catch {
     return fresh();
@@ -121,7 +142,9 @@ export function gate(s: RecState, id: RuleId, now: number, c: { pageShown: boole
 }
 export function markShown(s: RecState, id: RuleId, now: number): RecState {
   const day = localDay(now);
-  return { ...s, shown: [...s.shown, id], day, dayCount: s.day === day ? s.dayCount + 1 : 1, lastAt: now };
+  const { prompts, ...rest } = s;
+  // Once shown, the prompt counts are of no use.
+  return { ...rest, ...(id !== "scheduledTasks" && prompts && { prompts }), shown: [...s.shown, id], day, dayCount: s.day === day ? s.dayCount + 1 : 1, lastAt: now };
 }
 export const bump = (s: RecState, key: string): RecState => ({ ...s, counts: { ...s.counts, [key]: Math.min((s.counts[key] ?? 0) + 1, MAX_COUNT) } });
 export const nextStreak = (s: RecState, mode: string, key = "diffMode"): RecState => {
@@ -202,6 +225,19 @@ export function streak(mode: string, key = "diffMode"): number {
   save(s);
   return s.streaks![key]!.n;
 }
+
+/** Counts one send of the prompt with hash `h`; the text itself is never stored. */
+export function promptUse(h: string, now = Date.now()): { n: number; days: number } {
+  const s = load();
+  if (s.shown.includes("scheduledTasks")) return { n: 0, days: 0 };
+  const day = localDay(now);
+  const cur = s.prompts?.find((x) => x.h === h);
+  const use = { h, n: Math.min((cur?.n ?? 0) + 1, MAX_COUNT), days: Math.min((cur?.days ?? 0) + (cur?.day === day ? 0 : 1), MAX_COUNT), day };
+  save({ ...s, prompts: [use, ...(s.prompts ?? []).filter((x) => x.h !== h)].slice(0, MAX_PROMPTS) });
+  return { n: use.n, days: use.days };
+}
+/** The rule never showed and recommendations are on (asked before a request that only serves its facts). */
+export const pending = (id: RuleId): boolean => !load().off && !load().shown.includes(id);
 
 /** The context usage after a turn arrived: one rule at most. Quick compact (over 70 %) goes first; when it shows, the breakdown stays unmarked for a later turn. */
 export function offerAfterTurn(q: Facts["quickCompact"], quickRun: () => void, breakdownRun: () => void, now = Date.now()): boolean {

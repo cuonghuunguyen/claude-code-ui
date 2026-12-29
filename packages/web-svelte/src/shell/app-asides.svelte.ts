@@ -2,6 +2,7 @@
 // (App.tsx 611-613, 646-662, 692-727 (effects), 1112-1260, 1760 (focusList), 4813-4837).
 import { untrack } from "svelte";
 import { capabilitiesOf, type AsideOpenResult, type DiscussionPointResult, type QuickCompactResult } from "@claude-ui/protocol";
+import { noteQuote } from "@web/quote-notes.ts";
 import type { RequestError } from "@web/client.ts";
 import { asideItem, clampRect, raise, setMinimized, type AsideState, type PointDraft, type Rect } from "@web/aside.ts";
 import { getDiscussions, outcomeStale, setPointStale } from "@web/discussions.ts";
@@ -250,6 +251,7 @@ export function createAsides(app: App): AsidesSlice {
   function quoteSelection(q: string) {
     const node = window.getSelection()?.anchorNode;
     const el = node instanceof Element ? node : node?.parentElement;
+    noteQuote(el, q);
     const asideId = el?.closest<HTMLElement>("[data-aside-overlay]")?.dataset.asideId;
     const dockedId = el?.closest<HTMLElement>("[data-docked-session]")?.dataset.dockedSession;
     if (asideId) app.send.dockInsert = { ...app.send.dockInsert, [asideId]: q };
