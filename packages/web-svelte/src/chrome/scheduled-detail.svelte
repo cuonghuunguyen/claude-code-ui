@@ -1,6 +1,7 @@
 <script lang="ts">
   // One Scheduled task: what it does, its actions and its history.
   import type { ScheduledRun, ScheduledTaskRow, SideInfo } from "@claude-ui/protocol";
+  import { tick } from "svelte";
   import Pause from "@lucide/svelte/icons/pause";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import Pencil from "@lucide/svelte/icons/pencil";
@@ -44,6 +45,10 @@
 
   const connecting = $derived(offline?.info?.state === "starting" || offline?.info?.state === "reconnecting");
   const status = $derived(offline && sideStatus(offline.info)?.text);
+  // The connection takes the Connect button away, and the keyboard focus with it: the heading takes it.
+  $effect.pre(() => {
+    if (!offline && document.activeElement?.closest("[data-offline-actions]")) void tick().then(() => heading?.focus());
+  });
 
   // `aria-disabled`, not `disabled`: a disabled button drops the keyboard focus to the page.
   const SIZE = "max-md:h-11 pointer-coarse:h-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
@@ -75,7 +80,7 @@
     </p>
   {/if}
   {#if offline}
-    <div class="flex flex-wrap items-center gap-2">
+    <div data-offline-actions class="flex flex-wrap items-center gap-2">
       <p role="status" class="min-w-0 flex-1 text-sm [overflow-wrap:anywhere]" data-testid="scheduled-offline">
         {t("schedule.side.offline", { time: timeText(offline.asOf, row.timeZone, now) })}
         {#if status}<span class="block text-muted-foreground">{status}</span>{/if}

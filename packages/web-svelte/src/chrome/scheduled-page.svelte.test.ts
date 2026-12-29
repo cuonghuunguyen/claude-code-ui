@@ -326,6 +326,17 @@ describe("Scheduled page", () => {
     expect(connect).toHaveBeenCalledWith("ssh:dev");
   });
 
+  it("keeps the keyboard focus in the task when Connect goes away", { tags: ["regression"] }, async () => {
+    const d = daemon([task("a", { side: "ssh:dev", cwd: "/s/app" })], { sides: [side({ state: "offline", asOf: Date.now() })] });
+    const props = await render(d, onSides);
+    q("scheduled-connect")!.focus();
+    d.replies["schedule.list"] = () => ({ tasks: d.tasks, features: [], sides: [side()] });
+    props.rev = 1;
+    await settle();
+    expect(q("scheduled-run")).not.toBeNull();
+    expect(document.activeElement?.textContent?.trim()).toBe("Task a");
+  });
+
   it("the form creates on the Side of the project and names its idle limit; a too old Side cannot be saved", async () => {
     const d = daemon([], { sides: [side({ attachStarted: true }), side({ side: "ssh:old", label: "SSH: old", state: "old" })] });
     await render(d, { ...onSides, defaultProject: "/s/app" });
