@@ -24,6 +24,7 @@ import { MEDIA_PIECE_TIMEOUT_MS } from "./media.ts";
 import type { Push } from "./push.ts";
 import { logPrefix, MAX_SIDE_LINE_CHARS, parseSideFrame, schemaOverlap, SIDE_SCHEMA, type Schema } from "./side-frame.ts";
 import { routeOf, type Route } from "./side-routes.ts";
+import type { SideSchedules } from "./side-schedules.ts";
 import { knowsCodexCommit, sideSettings } from "./settings.ts";
 import { accountResultOf, codexErrorOf, codexReplyOf, usageOf } from "./side-codex.ts";
 import { marksOk } from "./back-marks.ts";
@@ -1474,6 +1475,8 @@ export function createRouter(opts: {
   /** The user's own name of a Side (Settings `labels.sides`). */
   sideName?: (id: string) => string | undefined;
   media?: (id: string, msg: Extract<ClientMessage, { type: "fs.media" }>, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
+  /** The Scheduled tasks of the Sides (side-schedules.ts). Absent: a Side takes none. */
+  schedules?: Pick<SideSchedules, "list" | "ownerOf" | "refuse">;
   /** artifact.preview of a side's session: the hub forwards it, issues its own URL for the side's page and streams the bytes (server.ts sidePage); `call` asks that side. Absent: refused with side_unsupported. */
   page?: (id: string, msg: ClientMessage, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
   /** mcp.authenticate for a Side: the hub offers its own callback page (server.ts, mcp-callback.ts); `call` asks that side. Absent: forwarded as is. */
@@ -1579,7 +1582,7 @@ export function createRouter(opts: {
     if (m.type === "side.engine_usage" || m.type === "side.codex.account") return;
     // The browser's connection has the Hub's identity and epoch (GH-771); a side's hello would replace it.
     if (m.type === "daemon_hello") return;
-    // Scheduled tasks are the Hub's own (a Side's scheduler runs what its own UI saved).
+    // The Hub's own client (side-schedules.ts) tells the browsers, after it has read the new list.
     if (m.type === "schedule.changed") return;
     // The Side's whole settings never reach the browser (they would replace the Hub's): its Back marks and Discussions join the Hub's view.
     if (m.type === "settings_changed") return sides.setRecords(id, m.settings);
@@ -1904,6 +1907,9 @@ export function createRouter(opts: {
     switch (msg.type) {
       case "session.list":
         return send(await mergedList(msg));
+      case "schedule.list":
+        if (msg.side === LOCAL_SIDE || !opts.schedules) return opts.local(msg);
+        return send({ type: "reply", reqId: msg.reqId, result: await opts.schedules.list() });
       case "push.focus":
         // Each side suppresses pushes for the sessions shown here that it owns, and learns no other ID.
         for (const id of conns.keys()) {
@@ -1932,6 +1938,19 @@ export function createRouter(opts: {
       }
       case "fanOut":
         return fanOut(msg);
+      case "task": {
+        const { task, taskId } = msg as { task?: { cwd?: unknown }; taskId?: unknown };
+        const id =
+          msg.side !== undefined
+            ? msg.side
+            : msg.type === "schedule.create"
+              ? (sides.pathSide(task?.cwd) ?? LOCAL_SIDE)
+              : ((typeof taskId === "string" ? opts.schedules?.ownerOf(taskId) : undefined) ?? LOCAL_SIDE);
+        if (id === LOCAL_SIDE) return opts.local(msg);
+        const no = typeof id === "string" && opts.schedules ? opts.schedules.refuse(id) : { code: "unknown_side", message: `unknown side ${String(id)}` };
+        if (no) return send({ type: "error", reqId: msg.reqId, ...no });
+        return forward(id as string, { ...msg, side: LOCAL_SIDE } as ClientMessage);
+      }
       case "request": {
         // Only the side that raised the request gets the answer; a request no side raised is the local daemon's.
         const owner = typeof msg.requestId === "string" ? requestSide.get(msg.requestId) : undefined;

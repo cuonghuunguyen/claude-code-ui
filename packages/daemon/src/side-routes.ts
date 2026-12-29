@@ -14,15 +14,17 @@ export type OnSide = "forward" | "unsupported" | "media" | "page" | "signIn" | "
  * - `terminal`: the Side that owns `terminalId`, else the Hub.
  * - `named`: only `side`; absent = the Hub.
  * - `request`: the Side that raised `requestId`, else the Hub.
- * - `fanOut`: the router splits the message over the Hub and every ready Side and merges the answers.
+ * - `fanOut`: the router splits the message over the Hub and every ready Side and merges the answers. `schedule.list` with `side: "local"` asks this daemon only.
+ * - `task`: the daemon that owns a Scheduled task: an explicit `side`, else for `schedule.create` the Side that owns the task's folder, else the Side that has `taskId`, else the Hub.
  * The forwardable classes (`session` … `named`) honour an explicit `side` first; `hub`, `request` and `fanOut` never do.
  */
-export type Route = { readonly by: "hub" | "request" | "fanOut" } | { readonly by: "session" | "sessionOrPath" | "path" | "terminal" | "named"; readonly onSide?: OnSide };
+export type Route = { readonly by: "hub" | "request" | "fanOut" | "task" } | { readonly by: "session" | "sessionOrPath" | "path" | "terminal" | "named"; readonly onSide?: OnSide };
 export type RouteClass = Route["by"];
 
 const HUB: Route = { by: "hub" };
 const REQUEST: Route = { by: "request" };
 const FAN_OUT: Route = { by: "fanOut" };
+const TASK: Route = { by: "task" };
 const SESSION: Route = { by: "session" };
 /** `mcp.authenticate`: the sign-in page returns to the Hub, which hands the address to the Side (`opts.signIn`). */
 const SESSION_OR_PATH_SIGN_IN: Route = { by: "sessionOrPath", onSide: "signIn" };
@@ -102,12 +104,12 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "settings.get": NAMED,
   "settings.set": HUB,
   "settings.project": HUB,
-  "schedule.list": HUB,
-  "schedule.create": HUB,
-  "schedule.update": HUB,
-  "schedule.delete": HUB,
-  "schedule.run": HUB,
-  "schedule.history": HUB,
+  "schedule.list": FAN_OUT,
+  "schedule.create": TASK,
+  "schedule.update": TASK,
+  "schedule.delete": TASK,
+  "schedule.run": TASK,
+  "schedule.history": TASK,
   "back.set": SESSION,
   "back.done": SESSION,
   "back.brief": SESSION,

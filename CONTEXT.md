@@ -17,7 +17,7 @@ The Electron shell (`packages/desktop`) that shows the web app of the Daemon of 
 _Avoid_: Electron app, native client
 
 **Routing class**:
-How the Hub finds the destination of one client message type: `hub` (the Hub only), `session`, `sessionOrPath`, `path`, `terminal`, `named` (a Side by its `side` field), `request` (the Side that raised the request) or `fanOut` (every ready Side, answers merged). Every message type has exactly one, declared in `packages/daemon/src/side-routes.ts`; a class reads only its own field.
+How the Hub finds the destination of one client message type: `hub` (the Hub only), `session`, `sessionOrPath`, `path`, `terminal`, `named` (a Side by its `side` field), `task` (the daemon that owns a Scheduled task), `request` (the Side that raised the request) or `fanOut` (every ready Side, answers merged). Every message type has exactly one, declared in `packages/daemon/src/side-routes.ts`; a class reads only its own field.
 _Avoid_: route type, target kind
 
 **Side**:
@@ -29,7 +29,7 @@ A `Host` entry of the user's ssh config, listed as an SSH Side under its alias. 
 _Avoid_: server, remote, machine
 
 **Grace period**:
-How long a Hub that an attach started keeps running with no Hub attached, no browser connected and no turn running (30 min by default, per Side). A Hub the user started never ends by it. A Hub that reattaches within it finds turns and terminals as they were.
+How long a Hub that an attach started keeps running with no Hub attached, no browser connected, no turn running and no scheduled run active (30 min by default, per Side). A Hub the user started never ends by it. A Hub that reattaches within it finds turns and terminals as they were.
 _Avoid_: timeout, keep-alive (the heartbeat that detects a dropped pipe)
 
 **Conflict banner**:
@@ -426,7 +426,7 @@ The turn claude-ui sends to a marked session when the mark is made (or refreshed
 _Avoid_: summary turn, recap
 
 **Scheduled task**:
-A saved prompt, folder and schedule (cron, one time, or manual) with which the daemon starts a new session, or a turn in an existing one, at its due times, with no browser open. Created by the user, or by an agent with the user's approval. It belongs to the Daemon of the machine its folder is on: a task for a project of a Side is kept and run there, not by the Hub (not built yet, ADR 0022).
+A saved prompt, folder and schedule (cron, one time, or manual) with which the daemon starts a new session, or a turn in an existing one, at its due times, with no browser open. Created by the user, or by an agent with the user's approval. It belongs to the Daemon of the machine its folder is on: a task for a project of a Side is kept and run there, not by the Hub (ADR 0022).
 _Avoid_: cron job, routine, automation
 
 **Scheduled run**:

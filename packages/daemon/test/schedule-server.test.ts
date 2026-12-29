@@ -231,10 +231,13 @@ describe("scheduled tasks in the daemon", { timeout: 30_000 }, () => {
     expect((await h.sessions()).find((s) => s.id === run!.sessionId)).toMatchObject({ title: "Nightly check", transcript: false });
   });
 
-  it("refuses a folder on a Side", async () => {
+  it("does not move a task to a folder on a Side", async () => {
     const h = await harness({ sides: new Proxy({ pathSide: () => "ubuntu", list: () => [{ id: "ubuntu", label: "Ubuntu" }], ready: () => [] } as Record<string, unknown>, { get: (o, k) => (k === "then" ? undefined : (o[k as string] ?? (() => undefined))) }) as never });
-    const r = await h.client.request({ type: "schedule.create", task: h.task() });
+    // `side: "local"`: a create without it goes to the Side that has the folder (side-schedules.test.ts).
+    const r = await h.client.request({ type: "schedule.create", side: "local", task: h.task() });
     expect(r).toMatchObject({ code: "side_unsupported", message: expect.stringContaining("Ubuntu") });
+    // A model's create sets no check command, also from a Hub.
+    expect(await h.client.request({ type: "schedule.create", side: "local", author: "agent", task: h.task({ checkCommand: "true" }) })).toMatchObject({ message: expect.stringContaining("Only the user") });
   });
 
   /** Records the pushes; `clock.now` moves with the real time, as the requests are stamped with it. */

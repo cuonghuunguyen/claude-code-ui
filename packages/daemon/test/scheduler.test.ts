@@ -473,6 +473,23 @@ describe("scheduler", () => {
   });
 });
 
+it("counts as active from the claim until the run ends, also while a request waits or a limit continues", async () => {
+  const { dir, clock } = fresh();
+  const d = daemon(dir, clock);
+  const t = await d.create({ kind: "manual" });
+  expect(d.s.active()).toBe(false);
+  await d.run(t.id);
+  const sessionId = d.starts[0]!.sessionId;
+  d.requests.set(sessionId, [{ id: "r", at: clock.now, what: "Bash: ls" }]);
+  expect(d.s.active()).toBe(true);
+  d.limit.set(sessionId, "continues");
+  await d.end(sessionId);
+  expect(d.s.active()).toBe(true);
+  d.limit.delete(sessionId);
+  await d.end(sessionId);
+  expect(d.s.active()).toBe(false);
+});
+
 describe("a task in an existing session", () => {
   const target = { kind: "session", sessionId: "mine" } as const;
 

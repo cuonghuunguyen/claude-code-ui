@@ -436,12 +436,16 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "worker.keepOpen"; sessionId: string; keepOpen: boolean }
   /** Web app Remove worker: as `worker_remove` (session and transcript deleted, link dropped, worktree kept). Reply `{}`; errors not_worker, unknown_worker, held_elsewhere, session_running, has_workers, background_running, delete_failed. Broadcasts `sessions.changed`. */
   | { type: "worker.remove"; sessionId: string }
-  /** Scheduled tasks (docs/spec.md "Scheduled tasks"), of the Hub only. Reply ScheduleListResult: the tasks whose folder is inside this daemon's roots. */
+  /**
+   * Scheduled tasks (docs/spec.md "Scheduled tasks"). The daemon of the machine that has the folder owns the task; a Hub forwards to a
+   * Side (`side`, else the Side of `task.cwd` or of `taskId`), errors unknown_side, side_not_ready, side_unsupported (a Side that is too old).
+   * Reply ScheduleListResult: the tasks whose folder is inside this daemon's roots, and those of its connected Sides; `side: "local"`: its own only.
+   */
   | { type: "schedule.list" }
   /** Reply ScheduleTaskResult; errors bad_request, bad_schedule, cwd_not_allowed, side_unsupported, not_git, unknown_session, session_archived, too_many_tasks, save_failed. Broadcasts `schedule.changed`, as every change below. */
-  | { type: "schedule.create"; task: ScheduledTaskInput }
+  | { type: "schedule.create"; task: ScheduledTaskInput; /** A model wrote it: the rules for the user's own settings apply. */ author?: "agent" }
   /** Reply ScheduleTaskResult; errors as `schedule.create`, and unknown_task. */
-  | { type: "schedule.update"; taskId: string; patch: ScheduledTaskPatch }
+  | { type: "schedule.update"; taskId: string; patch: ScheduledTaskPatch; author?: "agent" }
   /** Removes the task and its history; its sessions stay. Reply `{}`; errors unknown_task, save_failed. */
   | { type: "schedule.delete"; taskId: string }
   /** Run now, also of a paused task. Reply ScheduleRunResult once the run is recorded; errors unknown_task, run_active, save_failed. */
@@ -847,7 +851,7 @@ export type ServerMessage =
   | { type: "daemon_slept"; at: number; gapMs: number }
   /** To every connection after a config write (e.g. `mcp.add`) in `cwd`: an open dialog of that project refreshes (`cwd` "" for addons: Hub-wide). `reloadFailed`: set when plugins were reloaded: the sessions whose reload failed (empty: none; restart banners then clear). */
   | { type: "config.changed"; kind: ConfigKind; cwd: string; reloadFailed?: string[] }
-  /** A Scheduled task or one of its runs changed: refetch `schedule.list`. */
+  /** A Scheduled task or one of its runs changed, of this daemon or of a connected Side: refetch `schedule.list`. */
   | { type: "schedule.changed" }
   /** A newer claude-ui is on npm: on connect and when a check finds it. */
   | { type: "update_available"; version: string; current: string }

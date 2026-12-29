@@ -70,6 +70,7 @@ import type { KeepAwake } from "./keep-awake.ts";
 import { EDITORS, type Launcher, type OpenCommand } from "./open-external.ts";
 import { createRouter, SIDE_GRACE_MINUTES, type Sides } from "./sides.ts";
 import { CALLBACK_PATH, createMcpCallbacks, redirectBase } from "./mcp-callback.ts";
+import { createSideSchedules, SCHEDULES_CAP, type SideSchedules } from "./side-schedules.ts";
 import { createSideWorkers } from "./side-workers.ts";
 import { createListVersions } from "./list-versions.ts";
 import { createSessionSettings } from "./session-settings.ts";
@@ -128,7 +129,7 @@ void ((w: WebSocket): Conn => w);
 export const MAX_FRAME_BYTES = 64 * 1024 * 1024;
 
 /** `daemon_hello.caps` of this build (GH-575): a Hub starts workers on a Side only when it lists remoteWorkers. */
-export const DAEMON_CAPS = ["remoteWorkers"];
+export const DAEMON_CAPS = ["remoteWorkers", SCHEDULES_CAP];
 
 /** Transcript restores running at once. */
 const MAX_RESTORES = 2;
@@ -736,6 +737,8 @@ export function createDaemon(opts: {
     if (m.type === "sessions.changed" || m.type === "settings_changed") (reposCache.clear(), clearSearchCache());
     connections.forEach((ws) => send(ws, m));
   };
+  /** Not to the Hubs that are attached here: two machines that are attached to each other would pass the message on in a loop. */
+  const toBrowsers = (m: ServerMessage) => connections.forEach((ws) => !virtual.has(ws) && send(ws, m));
   // ponytail: side sessions are not counted; a restart ends their running turns too.
   const updater: Updater | undefined =
     opts.update && createUpdater({ ...opts.update, busy: () => ({ sessions: [...sessions.values()].filter((s) => s.restartWaits()).length, working: [...sessions.values()].filter((s) => s.working()).length, terminals: terminals.count() }), broadcast });
@@ -1729,6 +1732,7 @@ export function createDaemon(opts: {
     return s;
   }
   // GH-575: this Hub's coordinators drive workers on its Sides (side-workers.ts). Its events go through orchestration like a local worker's.
+  let sideSchedules: SideSchedules | undefined;
   const sideWorkers = opts.sides
     ? createSideWorkers({
         sides: opts.sides,
@@ -1737,8 +1741,10 @@ export function createDaemon(opts: {
         onEvent: (w, e) => orchestration.observe(w, e),
         onGone: (id) => orchestration.droppedRemote(id),
         onReach: (w, change) => orchestration.remoteState(w, change),
+        onSide: { up: (id, caps) => sideSchedules?.up(id, caps), down: (id) => sideSchedules?.down(id), message: (id) => sideSchedules?.changed(id) },
       })
     : undefined;
+  if (opts.sides && sideWorkers) sideSchedules = createSideSchedules({ sides: opts.sides, call: sideWorkers.call, local: () => scheduler.list(), changed: () => toBrowsers({ type: "schedule.changed" }) });
   const orchestration = createOrchestration({
     links: settings,
     inherit: (id) => lineage.inherit(id),
@@ -3113,6 +3119,7 @@ export function createDaemon(opts: {
       opts.sides &&
       createRouter({
         sides: opts.sides,
+        schedules: sideSchedules,
         send: (m) => send(ws, m),
         local: (msg) => local(msg, (m) => send(ws, m)),
         encodeList: (result, since) => listVersions.encode(result, since),
@@ -3202,8 +3209,8 @@ export function createDaemon(opts: {
     transcriptCaches: () => [...caches.keys()],
     orchestration,
     assistant,
-    /** Attach server (ADR 0009): a turn runs. A turn that waits on a permission prompt or a question is idle (`needs_input`). */
-    busy: () => [...sessions.values()].some((s) => s.info().state === "running"),
+    /** Attach server (ADR 0009): a turn runs, or a scheduled run is active. Any other turn that waits on a permission prompt or a question is idle (`needs_input`). */
+    busy: () => scheduler.active() || [...sessions.values()].some((s) => s.info().state === "running"),
     /** Browser connections: the real WebSocket clients, not the virtual connections of attached Hubs. */
     browsers: () => connections.size - virtual.size,
     /** An attach-started Hub at the end of its Grace period: closes every session (the CLI ends, pending requests are abandoned) and terminal. */

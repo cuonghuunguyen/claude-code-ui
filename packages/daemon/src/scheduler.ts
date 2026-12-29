@@ -516,7 +516,7 @@ export function createScheduler(deps: SchedulerDeps) {
       const path = o.at?.cwd ?? cwd;
       // Before `allowed`: a Side's path is not one of this computer.
       const side = deps.sideOf(path);
-      if (side !== undefined) return fail("side_unsupported", `Scheduled tasks run only in projects on this computer, not on ${side}`);
+      if (side !== undefined) return fail("side_unsupported", `This folder is on ${side}: a task cannot move to another computer. Create it there.`);
       const real = deps.allowed(path);
       if (!real || deps.isAssistantDir(real)) return fail("cwd_not_allowed", `outside the allowlisted roots: ${path}`);
       dir = real;
@@ -557,6 +557,8 @@ export function createScheduler(deps: SchedulerDeps) {
   const tasksOf = (sessionId: string) => Object.values(store.tasks.get().tasks).filter((t) => sessionIdOf(t.target) === sessionId);
 
   return {
+    /** A run started or followed here has not ended: its check command, its turns, a request that waits, background work, a usage limit. */
+    active: () => starting.size > 0 || tracked.size > 0,
     /** A run of a task is under way in this session. Read from the store: it also holds after a restart, before `reconcile`. */
     runsIn: (sessionId: string): boolean => Object.values(store.runs.get().tasks).some((t) => t.runs.some((r) => isActive(r) && r.sessionId === sessionId)),
     /** A session was deleted: its tasks are paused at once. */
