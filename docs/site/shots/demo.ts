@@ -8,6 +8,8 @@ export const MIN = 60_000;
 
 export const DEMO = "/home/demo/demo-shop";
 export const DEMO_API = "/home/demo/demo-api";
+/** The Assistant's folder, as `session.list` names it: with it the sidebar group and the bubble show. */
+export const ASSISTANT = "/home/demo/.claude-ui/assistant";
 
 export const MODELS: ModelInfo[] = [
   { value: "default", displayName: "Default (recommended)", description: "Use the default model" },

@@ -47,6 +47,8 @@ A machine (this computer, a WSL distro, a container or an SSH host) can have a n
 
 A **workspace** is a named set of projects. Use it to see only the projects of one job.
 
+![The workspace menu open at the top of the sidebar: All, two workspaces and New workspace](/screenshots/workspaces.png)
+
 1. Click the button at the top of the sidebar (it shows **All**) and choose **New workspace…**.
 2. Type a name, optionally an emoji, tick the projects and click **Save**.
 3. Switch with the same button, with <kbd>Ctrl/Cmd+Alt+O</kbd>, or with **Switch workspace…** in the [command palette](palette).

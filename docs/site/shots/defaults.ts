@@ -1,12 +1,13 @@
 // The replies every scene shares (a scene's own `replies` win), built from the scene's data. Handed to the fake daemon (packages/web/src/fake-client.ts).
-import type { ArtifactsResult, EditsResult, FsSearchResult, GitDiffResult, ListResult, ModelsResult, SettingsResult } from "@claude-ui/protocol";
+import type { AddonsListResult, ArtifactsResult, EditsResult, FsSearchResult, GitReposResult, GitDiffResult, ListResult, ModelsResult, SettingsResult } from "@claude-ui/protocol";
 import type { FakeDaemon } from "../../../packages/web/src/fake-client.ts";
-import { fileAfter, fileBefore, listDir, MODELS, MODES } from "./demo.ts";
+import { ASSISTANT, fileAfter, fileBefore, listDir, MODELS, MODES } from "./demo.ts";
 import { subscribeReply, type Scene } from "./scene.ts";
 
 type Req = { type: string; [k: string]: unknown };
 
 export const SETTINGS: SettingsResult = {
+  daemon: { host: "demo", keepAwake: { supported: true } },
   settings: { orchestration: { enabled: false, workerCap: 4, workerMode: "default" as never, workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "always" }, opencode: { path: "", autoModel: "", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask", autoModeLog: true, autoModeLogMaxMB: 20 }, codex: { path: "", enabled: false }, usageLimit: { autoContinue: false }, focus: { nextForYou: false }, notifications: { desktop: false }, power: { keepAwake: false }, performance: { monitor: false }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "", codexModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "", commitMessageCodexModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" }, workspaces: { list: [] } },
 };
 
@@ -15,6 +16,7 @@ export function daemonFor(scene: Scene): FakeDaemon {
   const terminals = scene.terminals ?? {};
   const list: ListResult = {
     sessions: scene.sessions.map((s) => s.info),
+    assistant: { cwd: ASSISTANT },
     projects: scene.projects,
     recentProjects: [],
     permissionModes: [...MODES],
@@ -29,6 +31,8 @@ export function daemonFor(scene: Scene): FakeDaemon {
     },
     "models.list": { models: MODELS } satisfies ModelsResult,
     "settings.get": SETTINGS,
+    "addons.list": { addons: [], picks: {} } satisfies AddonsListResult,
+    "git.repos": (req: Req) => ({ repos: [{ path: String(req.cwd), rel: "", kind: "main", branch: "feature/checkout" }] }) satisfies GitReposResult,
     "session.defaultMode": { mode: "default" },
     "session.commands": { commands: [] },
     "git.status": { status: { branch: "feature/checkout", added: 12, removed: 3 } },

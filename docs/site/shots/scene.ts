@@ -14,6 +14,8 @@ export type Scene = {
   scale?: number;
   /** Default ["light"]; each one makes a PNG (`<name>-dark.png` for dark). */
   themes?: Theme[];
+  /** The light PNG is `<name>-light.png`, not `<name>.png`. */
+  namesLight?: boolean;
   /** localStorage seeded before the app boots (the guide and theme keys are added for you). */
   storage?: Record<string, string>;
   /** The URL hash the app opens: `#new`, `#focus` or `#<session id>`. */

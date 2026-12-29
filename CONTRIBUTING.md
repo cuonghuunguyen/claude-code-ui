@@ -52,7 +52,7 @@ npm run docs:preview    # serve that build
 
 - One Markdown page per feature in `docs/site/features/`. Keep it short: one-sentence intro, **How to use** steps, a few **Good to know** bullets.
 - `docs/site/reference/shortcuts.md` is generated from `packages/web/src/shortcuts.ts` and `leader.ts` (`npm run docs:shortcuts`, run by `docs:dev` and `docs:build`). Edit the registry, not the page.
-- Screenshots are generated, not taken by hand: `npm run docs:shots [scene...]` writes `docs/site/public/screenshots/<scene>[-dark].png`.
+- Screenshots are generated, not taken by hand: `npm run docs:shots [scene...]` writes `docs/site/public/screenshots/<scene>[-dark].png` (the `workspace` scene: `workspace-light.png` and `workspace-dark.png`). The social card `docs/site/public/og.png` shows the light one: `npx tsx docs/site/scripts/gen-og.ts`.
 
 ### Screenshot scenes
 
