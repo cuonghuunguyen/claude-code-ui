@@ -1,12 +1,13 @@
 <script lang="ts">
   // The `overlays` part 3: the open-path dialogs (S5), Open project (S3), the config dialogs (S9): MCP, slash commands, shells, addons, plugins, settings (App.tsx 4926-5042).
-  import { capabilitiesOf, DEFAULT_ENGINE, engineOf, type FsListResult, type SideCheck, type SideSetup, type SshAddResult } from "@claude-ui/protocol";
+  import { capabilitiesOf, DEFAULT_ENGINE, engineOf, LOCAL_SIDE, type FsListResult, type SideCheck, type SideSetup, type SshAddResult } from "@claude-ui/protocol";
   import { projectOf } from "@web/sessions.ts";
   import { projectName } from "@web/tabs.ts";
   import { pushSupported } from "@web/push.ts";
   import { sideOfCwd as sideOfCwdOf } from "@web/project-settings.ts";
   import DialogFallback from "@/components/app/lazy-dialog-dialog-fallback.svelte";
   import OnFirstOpen from "@/components/app/lazy-dialog.svelte";
+  import { t } from "@/lib/runes/i18n.svelte";
   import { useApp } from "./app-context.ts";
   import ShellAddonCommands from "./shell-addon-commands.svelte";
 
@@ -140,7 +141,13 @@
       sessionId: cmds.memoryDialog.sessionId,
       engine: cmds.memoryDialog.engine,
       request,
-      onOpen: (path: string) => ((cmds.memoryDialog = { ...cmds.memoryDialog!, open: false }), void pt.openByPath(path)),
+      // `openByPath` reads the local side only: a Side's path would be not found, or name a file of this machine.
+      onOpen: (path: string) => {
+        const { cwd } = cmds.memoryDialog!;
+        cmds.memoryDialog = { ...cmds.memoryDialog!, open: false };
+        if (sideOfCwdOf(app.conn.cwdSides, cwd) !== LOCAL_SIDE) return app.ui.setToast(t("files.openPath.notLocal"));
+        void pt.openByPath(path);
+      },
       onClose: () => (cmds.memoryDialog = { ...cmds.memoryDialog!, open: false }),
     }}
   />

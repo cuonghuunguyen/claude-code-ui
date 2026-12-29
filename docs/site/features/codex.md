@@ -42,7 +42,7 @@ Press **Show account** in **Settings › Engines › Codex (experimental)**. The
 - Permission modes, from **Ask before edits** to **Don't ask**. Bypass needs `--allow-bypass`.
 - The sessions of your Codex CLI in your projects, listed after your first Codex session or when Codex is your default engine. Rename, archive, delete.
 - [Rewind](timeline#rewind) of the conversation, fork (`/fork`, **Fork from message**), [Aside](aside) (`/btw`, starts in **Don't ask**, so it changes nothing).
-- `/compact` and `/clear`.
+- `/compact`, `/clear`, `/review` and `/goal` (below), and the [commands the app runs itself](prompt-box#app-commands).
 - [MCP servers, skills and plugins](config-dialogs#codex-sessions).
 - Subagents as cards, with **Stop agent**. A [fork run](fork-subagents) and an [inline task](inline-tasks), in the foreground or in the background.
 - [Orchestration](orchestration#codex) (as coordinator and as worker), terminals of the project, [inline visualizations](visualize).
@@ -51,6 +51,15 @@ Press **Show account** in **Settings › Engines › Codex (experimental)**. The
 A background subagent that ends after the turn starts a new turn by itself, and its result appears without a prompt from you. No such turn starts after **Stop**, in Plan mode, or with the older multi-agent mode of Codex. With the older mode the model reads the result with your next prompt. After **Stop** and in Plan mode the result waits: the model reads it during your next prompt or only with the one after it. The model never reads it when Codex restarts or closes the idle session first. The card shows the result in all cases.
 
 A background [inline task](inline-tasks#background-runs) starts a turn when it ends. A task that you stop starts none. A change to a stricter mode stops a background task that has `Bash`. A Codex session created before this update has no `inline_task_output` and `inline_task_stop`.
+
+## `/review` and `/goal` {#review-goal}
+
+- `/review` reviews your uncommitted changes. `/review <instructions>` reviews what you ask for. **Stop** ends it.
+- `/goal <objective>` gives Codex a goal. It starts turns by itself until the goal is complete. `/goal` shows the goal; `/goal pause`, `/goal resume` and `/goal clear` control it.
+- **Stop** ends the running turn; Codex starts no other until your next message.
+- Switching to a stricter [permission mode](permissions) while a goal turn runs stops it and pauses the goal. Closing the session pauses it too.
+- In **Plan** mode Codex works on no goal.
+- Neither command appears as your message in the transcript. You see notices and Codex's work.
 
 ## What does not work {#limits}
 

@@ -34,6 +34,20 @@ Lists every command and skill. Each skill has a **state**:
 - **Plugins** tab: installed and available plugins. Install, turn on or off, **Update plugin**, **Uninstall**.
 - **Marketplaces** tab: add or remove plugin catalogs, or refresh one.
 
+## Claude Code settings and instruction files {#claude-settings}
+
+`/config` opens **Settings > Engines** at the session's engine. For Claude, **Claude Code settings** holds: default model, output style, reply language, thinking, automatic compact, workflows (and their size guideline and keyword start), and the base of new worktrees. A setting the Claude CLI does not offer is not shown.
+
+- They are saved in Claude Code's own settings, so the `claude` CLI in a terminal uses them too. **New sessions** use them.
+- **Output style (this project)** is saved per project and shows only with a project open.
+- When Claude Code refuses a value, its message shows under the field and the old value stays.
+
+`/memory` lists the instruction files in effect for the folder (`CLAUDE.md`, `AGENTS.md`), on every engine. Click a file to open it.
+
+- A file inside your allowed folders opens for editing.
+- A file outside them (for example in your user folder) asks first and opens **read-only**. This works only in a browser on the daemon's computer.
+- On a [Side](wsl-docker) the list shows, but its files cannot be opened.
+
 ## Codex sessions {#codex-sessions}
 
 In a [Codex](codex) session (experimental), `/mcp`, `/skills` and `/plugins` open the same dialogs for Codex.

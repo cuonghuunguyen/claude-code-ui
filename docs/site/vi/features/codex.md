@@ -42,7 +42,7 @@ Nhấn **Hiện tài khoản** trong **Cài đặt › Engine › Codex (thử n
 - Các chế độ quyền, từ **Hỏi trước khi sửa** đến **Không hỏi**. Chế độ bỏ qua quyền cần `--allow-bypass`.
 - Các phiên của Codex CLI trong dự án của bạn, hiện sau phiên Codex đầu tiên hoặc khi Codex là engine mặc định. Đổi tên, lưu trữ, xóa.
 - [Tua lại](timeline#rewind) cuộc trò chuyện, fork (`/fork`, **Tách nhánh từ tin nhắn**), [Aside](aside) (`/btw`, bắt đầu ở chế độ **Không hỏi** nên không thay đổi gì).
-- `/compact` và `/clear`.
+- `/compact`, `/clear`, `/review` và `/goal` (bên dưới), cùng các [lệnh do ứng dụng tự chạy](prompt-box#app-commands).
 - [MCP server, skill và plugin](config-dialogs#codex-sessions).
 - Subagent hiện thành thẻ, có **Dừng agent**. [Fork](fork-subagents) và [inline task](inline-tasks), chạy tiền cảnh hoặc chạy nền.
 - [Điều phối](orchestration#codex) (làm coordinator và làm worker), terminal của dự án, [hình minh họa](visualize).
@@ -51,6 +51,15 @@ Nhấn **Hiện tài khoản** trong **Cài đặt › Engine › Codex (thử n
 Subagent chạy nền kết thúc sau lượt sẽ tự bắt đầu một lượt mới, và kết quả hiện ra mà bạn không cần gửi prompt. Không có lượt như vậy sau khi **Dừng**, ở chế độ Kế hoạch, hoặc với chế độ multi-agent cũ của Codex. Với chế độ cũ, model đọc kết quả cùng prompt tiếp theo của bạn. Sau khi **Dừng** và ở chế độ Kế hoạch, kết quả phải chờ: model đọc nó trong prompt tiếp theo, hoặc chỉ cùng prompt sau đó. Model không bao giờ đọc được nó nếu trước đó Codex khởi động lại hoặc đóng phiên đang rảnh. Thẻ hiện kết quả trong mọi trường hợp.
 
 [Inline task](inline-tasks#background-runs) chạy nền bắt đầu một lượt khi kết thúc. Tác vụ bạn dừng thì không bắt đầu lượt nào. Đổi sang chế độ chặt hơn sẽ dừng tác vụ nền có `Bash`. Phiên Codex tạo trước bản cập nhật này không có `inline_task_output` và `inline_task_stop`.
+
+## `/review` và `/goal` {#review-goal}
+
+- `/review` xem xét các thay đổi chưa commit. `/review <chỉ dẫn>` xem xét theo yêu cầu của bạn. **Dừng** kết thúc nó.
+- `/goal <mục tiêu>` giao cho Codex một mục tiêu. Codex tự bắt đầu các lượt cho đến khi hoàn thành. `/goal` hiện mục tiêu; `/goal pause`, `/goal resume` và `/goal clear` điều khiển nó.
+- **Dừng** kết thúc lượt đang chạy; Codex không bắt đầu lượt nào nữa cho đến tin nhắn tiếp theo của bạn.
+- Chuyển sang [chế độ quyền](permissions) chặt hơn khi một lượt của mục tiêu đang chạy sẽ dừng lượt đó và tạm dừng mục tiêu. Đóng phiên cũng tạm dừng mục tiêu.
+- Ở chế độ **Kế hoạch**, Codex không làm mục tiêu nào.
+- Cả hai lệnh đều không hiện thành tin nhắn của bạn trong transcript. Bạn thấy các thông báo và việc Codex làm.
 
 ## Những gì chưa dùng được {#limits}
 

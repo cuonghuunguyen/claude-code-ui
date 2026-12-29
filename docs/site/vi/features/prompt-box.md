@@ -33,9 +33,30 @@ Khi Claude đang làm việc, lệnh `!` chờ trong hàng đợi như một tin
 - Gõ `/` để liệt kê lệnh và skill. Chọn một mục bằng phím mũi tên và <kbd>Enter</kbd>. <kbd>Tab</kbd> chèn nó vào.
 - Lệnh `/command` cũng dùng được giữa tin nhắn, như trong Claude Code.
 - Một số lệnh mở hộp thoại thay vì được gửi: `/mcp`, `/skills` (hoặc `/help`), `/plugins`, `/resume`. Xem [MCP, skill & plugin](/vi/features/config-dialogs).
+- Nhiều lệnh có sẵn mở giao diện riêng của ứng dụng trên mọi engine. Xem [Lệnh do ứng dụng tự chạy](#app-commands).
 - `/clear` bắt đầu một phiên mới trong cùng tab. Trong phiên OpenCode, `/new` và `/reset` cũng vậy; phiên mới giữ model, agent, chế độ quyền và effort.
 - `/btw <question>` đặt một [câu hỏi bên lề](/vi/features/aside) trong cửa sổ nổi, kể cả khi Claude đang làm việc.
 - `/tasks` (hoặc `/bashes`) mở danh sách [Shell nền](/vi/features/background-shells).
+
+## Lệnh do ứng dụng tự chạy {#app-commands}
+
+Các lệnh này không được gửi đến engine. Danh sách `/` hiện mỗi lệnh theo tên của engine trong phiên; tên của engine khác cũng dùng được (`/models` trong Claude, `/model` trong OpenCode).
+
+| Lệnh | Tác dụng |
+| --- | --- |
+| `/model`, `/effort`, `/permissions` (OpenCode: `/models`, `/variants`) | Mở bộ chọn. Kèm giá trị (`/effort high`) thì áp dụng luôn; giá trị không khớp mục nào hoặc khớp nhiều mục thì mở bộ chọn. |
+| `/plan` | Chuyển sang chế độ Kế hoạch. `/plan <text>` sau đó gửi phần văn bản. OpenCode lập kế hoạch bằng agent Plan (`/agents`). |
+| `/usage`, `/context` | Mức dùng gói và đồng hồ ngữ cảnh. Trong OpenCode, `/usage` hiện đồng hồ ngữ cảnh. |
+| `/rename`, `/export`, `/copy`, `/diff`, `/status` | Đổi tên (`/rename Tên mới`), xuất ra Markdown, sao chép, xem thay đổi, xem trạng thái phiên. |
+| `/rewind` | Danh sách [tua lại](timeline#rewind). |
+| `/fork` (hoặc `/branch`) | Phiên mới từ một tin nhắn. Claude tách nhánh cả cuộc trò chuyện. |
+| `/config`, `/memory` | [Cài đặt engine và tệp chỉ dẫn](config-dialogs#claude-settings). |
+| `/theme` (OpenCode: `/themes`), `/timeline`, `/thinking`, `/timestamps` | Cài đặt giao diện, dòng thời gian, hiện suy nghĩ và giờ. |
+
+- Hộp của phiên mới chạy được `/model`, `/effort`, `/permissions`, `/plan`, `/usage`, `/config`, `/memory`, `/theme` và `/sessions`. Các lệnh còn lại cần một phiên.
+- Lệnh chưa chạy được bị làm mờ; <kbd>Enter</kbd> hiện lý do và giữ nguyên văn bản.
+- Lệnh có sẵn chỉ chạy trong terminal hoặc dùng để quản lý đăng nhập (ví dụ `/vim`, `/logout`) không được gửi. Lý do hiện ra và văn bản của bạn được giữ lại.
+- Lệnh tùy chỉnh hoặc skill trùng tên với một lệnh ở trên bị **che**: gõ một mình thì giao diện của ứng dụng mở ra. Với `/model`, `/effort`, `/permissions`, `/plan` và `/rename`, kể cả khi có tham số cũng vậy. Hãy đổi tên lệnh của bạn để chạy nó. Lệnh tùy chỉnh trùng tên với một lệnh không được hỗ trợ (`/vim` của riêng bạn) vẫn chạy.
 
 ## Tệp và ảnh {#files-and-images}
 

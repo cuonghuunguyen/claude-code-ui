@@ -162,6 +162,22 @@ Chọn tài khoản mà các tiến trình Claude CLI của daemon dùng. Danh s
 
 Với hai tài khoản trở lên bạn cũng có thể đổi từ đồng hồ gói (vòng mức dùng) hoặc bằng **Đổi tài khoản Claude…** trong [bảng lệnh](../features/palette). Khi môi trường daemon đặt nhà cung cấp đám mây (Bedrock, Vertex, Foundry), CLI dùng nhà cung cấp đó và tài khoản không có tác dụng.
 
+### Cài đặt Claude Code {#claude-code-settings}
+
+Cài đặt riêng của Claude Code, cũng mở bằng `/config` trong phiên Claude ([chi tiết](../features/config-dialogs#claude-settings)). Lưu cho cả CLI trong terminal; phiên mới dùng chúng.
+
+| Cài đặt | Tác dụng |
+| --- | --- |
+| Mô hình mặc định | Model mà Claude Code dùng khi bắt đầu. |
+| Kiểu trả lời (dự án này) | Kiểu đầu ra (output style) của Claude Code, lưu theo từng dự án. Chỉ hiện khi đang mở một dự án. |
+| Ngôn ngữ trả lời | Ngôn ngữ Claude dùng để trả lời. |
+| Suy luận | Bật hoặc tắt suy nghĩ. |
+| Tự động compact | Compact cuộc trò chuyện khi ngữ cảnh gần đầy. |
+| Workflow | Bật hoặc tắt workflow. |
+| Hướng dẫn về quy mô workflow | Claude Code nên tạo workflow lớn đến mức nào. |
+| Khởi chạy workflow bằng từ khóa | Cho phép một từ khóa trong prompt khởi động workflow. |
+| Gốc của worktree mới | Commit mà worktree mới của Claude Code bắt đầu từ đó. |
+
 ### Claude in Chrome {#claude-in-chrome}
 
 | Cài đặt | Chức năng |
