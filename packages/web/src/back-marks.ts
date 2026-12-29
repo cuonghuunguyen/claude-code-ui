@@ -7,7 +7,8 @@ import { BACK_REMIND_MAX_MS, BACK_REMIND_MIN_MS, BACK_TAG, type BackMark, type P
 type Marks = Settings["back"]["marks"];
 const EMPTY: Marks = {};
 let cur = EMPTY;
-let live = false;
+/** `remindedAt` last received per mark. Kept when a mark leaves the list: a Side's marks are missing until it is connected again. */
+const seen = new Map<string, number | undefined>();
 const subs = new Set<() => void>();
 
 /** Reminders that fired since the last change, newest last: the in-app cards. Only a live change fills it (not the first load or a reconnect). */
@@ -15,14 +16,18 @@ export type Fired = { sessionId: string; mark: BackMark };
 const firedSubs = new Set<(f: Fired[]) => void>();
 export const onFired = (f: (f: Fired[]) => void) => (firedSubs.add(f), () => void firedSubs.delete(f));
 
-/** From settings.get (`first`: no card) and settings_changed; an older daemon has no `back`. */
+/** From settings.get (`first`: no card) and settings_changed; an older daemon has no `back`. A card needs a mark the page knew with another `remindedAt`. */
 export function setBack(b: Settings["back"] | undefined, first = false) {
   const next = b?.marks ?? EMPTY;
   if (JSON.stringify(next) === JSON.stringify(cur)) return;
   const fired: Fired[] = [];
-  if (live && !first) for (const [sessionId, list] of Object.entries(next)) for (const mark of list) if (mark.remindedAt !== undefined && !cur[sessionId]?.find((m) => m.partId === mark.partId && m.remindedAt === mark.remindedAt)) fired.push({ sessionId, mark });
+  for (const [sessionId, list] of Object.entries(next))
+    for (const mark of list) {
+      const key = `${sessionId}\0${mark.partId}`;
+      if (!first && mark.remindedAt !== undefined && seen.has(key) && seen.get(key) !== mark.remindedAt) fired.push({ sessionId, mark });
+      seen.set(key, mark.remindedAt);
+    }
   cur = next;
-  live = true;
   subs.forEach((f) => f());
   if (fired.length) firedSubs.forEach((f) => f(fired));
 }
@@ -30,7 +35,7 @@ export const getBack = () => cur;
 export const subscribeBack = (f: () => void) => (subs.add(f), () => void subs.delete(f));
 export const markOf = (marks: Marks, sessionId: string, partId: string) => marks[sessionId]?.find((m) => m.partId === partId);
 /** Test seam. */
-export const resetBack = () => ((cur = EMPTY), (live = false));
+export const resetBack = () => ((cur = EMPTY), seen.clear());
 
 // ---- interval ----
 export type Interval = { ms: number } | { error: "format" | "min" | "max" };

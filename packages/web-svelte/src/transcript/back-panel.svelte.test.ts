@@ -209,3 +209,22 @@ it("reminder card: only from a live change; Open, Snooze 2h, Dismiss in that ord
   await click(card.querySelector("button"));
   expect(el.querySelector('[data-testid="back-reminder-card"]')).toBeNull();
 });
+
+it("an open reminder card returns after its Side's marks left the list; a removed reminder does not", { tags: ["regression"] }, async () => {
+  const base = { partId: "m1:0", at: 1, title: "Reply title", remindMs: 7_200_000, remindAt: 100 };
+  setBack({ marks: { s: [base] } } as never, true);
+  const el = render(CardsHost, { onOpen: vi.fn(), request: vi.fn(async () => ({})) }).el;
+  const card = () => el.querySelector('[data-testid="back-reminder-card"]');
+  const receive = async (marks: object, first = false) => {
+    setBack({ marks } as never, first);
+    await settle();
+  };
+  await receive({ s: [{ ...base, remindedAt: 200 }] });
+  await receive({}, true);
+  expect(card()).toBeNull();
+  await receive({ s: [{ ...base, remindedAt: 200 }] });
+  expect(card()).not.toBeNull();
+  await receive({ s: [base] });
+  await receive({ s: [{ ...base, remindedAt: 200 }] }, true);
+  expect(card()).toBeNull();
+});

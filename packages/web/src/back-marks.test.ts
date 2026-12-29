@@ -93,3 +93,37 @@ it("the agent's reply and tool calls after an announce or update turn stay in th
   expect(shown([brief, ...turn("2")])).toEqual(["b1", "r2"]);
   expect(shown([outcome, ...turn("3")])).toEqual(["o1", "r3"]);
 });
+
+describe("a reminder is reported once when a mark leaves the list and returns", { tags: ["regression"] }, () => {
+  beforeEach(resetBack);
+  const mark = (partId: string, extra: object = { remindedAt: 5 }) => ({ partId, at: 1, title: "t", ...extra });
+  const list = (...marks: object[]) => ({ marks: { s: marks } }) as never;
+  const watch = () => {
+    const got: string[] = [];
+    return { got, off: onFired((f) => got.push(...f.map((x) => x.mark.partId))) };
+  };
+  // A Side's marks are missing from the Hub's list until the Side is connected again.
+  const load = (...marks: object[]) => setBack(list(...marks), true);
+  const change = (...marks: object[]) => setBack(list(...marks));
+  it.each([
+    ["a settings.get without it", () => (load(mark("p")), load(), change(mark("p")))],
+    ["a settings_changed without it", () => (load(mark("p")), change(), change(mark("p")))],
+    ["a fresh page that never knew it", () => (load(mark("q")), change(mark("q"), mark("p")))],
+  ])("%s", (_, run) => {
+    const { got, off } = watch();
+    run();
+    expect(got).toEqual([]);
+    off();
+  });
+  it("a reminder that fired, or was set again, while the mark was away gives one card", () => {
+    const { got, off } = watch();
+    setBack(list(mark("p", { remindAt: 5 })), true);
+    setBack(list(), true);
+    setBack(list(mark("p")));
+    expect(got).toEqual(["p"]);
+    setBack(list(mark("p", { remindAt: 9 })));
+    setBack(list(mark("p", { remindedAt: 9 })));
+    expect(got).toEqual(["p", "p"]);
+    off();
+  });
+});
