@@ -37,8 +37,12 @@
   const drop = (c: Fired) => (cards = cards.filter((x) => key(x) !== key(c)));
   // A card follows its mark: gone (Done, session deleted) or re-armed (Snooze elsewhere) removes it.
   const live = $derived(cards.filter((c) => !skip?.(c.sessionId) && (key(c) === snoozed?.key || marks[c.sessionId]?.find((m) => m.partId === c.mark.partId)?.remindedAt === c.mark.remindedAt)));
+  // A card whose mark is missing is only hidden: a Side's marks leave the list while it is away and are not reported again.
   $effect(() => {
-    if (live.length !== untrack(() => cards.length)) cards = live;
+    const shownNow = live;
+    const all = untrack(() => cards);
+    const keep = all.filter((c) => shownNow.includes(c) || (!skip?.(c.sessionId) && !marks[c.sessionId]?.some((m) => m.partId === c.mark.partId)));
+    if (keep.length !== all.length) cards = keep;
   });
   $effect(() => {
     if (!snoozed) return;
