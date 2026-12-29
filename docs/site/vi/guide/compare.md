@@ -21,6 +21,7 @@ CLI và claude-code-ui chạy cùng một Claude Code và dùng chung lịch s�
 | Phiên sau khi đóng cửa sổ | Kết thúc cùng terminal | Vẫn chạy trong daemon |
 | Yêu cầu đang chờ ở nhiều phiên | Xem từng terminal | Một [trang Focus](../features/focus) |
 | Tệp, diff, đồ thị git | Công cụ riêng | Các bảng cạnh khung chat |
+| Làm việc theo giờ đặt | cron và `claude -p` | Có sẵn: [Tác vụ theo lịch](../features/scheduled-tasks) |
 | Cài đặt | `npm i -g @anthropic-ai/claude-code` | `npm install -g claude-code-ui` (dùng Claude Code đã đăng nhập của bạn) |
 
 ## So với ứng dụng của Anthropic {#compared-with-anthropics-own-apps}
@@ -31,7 +32,7 @@ Anthropic phát hành Claude Code dưới dạng CLI, extension cho IDE, ứng d
 
 | Dự án | Là gì | Giấy phép | Gói / lệnh |
 | --- | --- | --- | --- |
-| **claude-code-ui** (dự án này) | Daemon cục bộ + ứng dụng web; nhiều phiên, điện thoại, worktree, điều phối, môi trường WSL và Docker; còn chạy OpenCode và, ở mức thử nghiệm, Codex | MIT | npm `claude-code-ui`, lệnh `claude-ui` |
+| **claude-code-ui** (dự án này) | Daemon cục bộ + ứng dụng web; nhiều phiên, điện thoại, worktree, điều phối, tác vụ theo lịch, Assistant, môi trường WSL và Docker; còn chạy OpenCode và, ở mức thử nghiệm, Codex | MIT | npm `claude-code-ui`, lệnh `claude-ui` |
 | [CloudCLI](https://github.com/siteboon/claudecodeui) (còn gọi là "Claude Code UI", repo `claudecodeui`) | Giao diện web và di động cho Claude Code và các CLI lập trình khác (OpenCode, Cursor CLI, Codex) | AGPL-3.0 | xem README của dự án |
 | [opcode](https://github.com/winfunc/opcode) (trước đây là Claudia) | Ứng dụng desktop và bộ công cụ cho Claude Code | AGPL-3.0 | ứng dụng desktop |
 | [claude-code-webui](https://github.com/sugyan/claude-code-webui) | Giao diện chat trên web cho Claude CLI | MIT | xem README của dự án |

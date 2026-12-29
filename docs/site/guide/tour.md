@@ -6,7 +6,7 @@ The screen has four parts. Each links to its own page.
 
 | Part | Where | What it is |
 | --- | --- | --- |
-| **Sidebar** | Left | Your [projects](../features/projects) and their [sessions](../features/sessions). Search, Focus and Settings live here too. |
+| **Sidebar** | Left | Your [projects](../features/projects) and their [sessions](../features/sessions). Search, Focus, [Scheduled](../features/scheduled-tasks), the [Assistant](../features/assistant), [workspaces](../features/projects#workspaces) and Settings live here too. |
 | **Tab bar** | Top | Open sessions as [tabs](../features/sessions#tabs), grouped by project. |
 | **Session** | Middle | The chat with Claude: the [timeline](../features/timeline) and the [prompt box](../features/prompt-box) at the bottom. |
 | **Side panel** | Right | [Files](../features/files), [Changes](../features/changes), [Graph](../features/git-graph) and the [terminal](../features/terminal). |
@@ -31,6 +31,7 @@ The screen has four parts. Each links to its own page.
 
 ## Good to know
 
+- Click ↗ to open a session or pane in its own [popup window](../features/panes#a-popup-window). Click **Discuss** under a reply to [talk about parts of it](../features/discussion).
 - Press <kbd>Ctrl</kbd>+<kbd>/</kbd> to see every [keyboard shortcut](../reference/shortcuts).
 - Restart the guided tour any time: **Settings › Help & diagnostics › Guide**, or "Show guide" in the command palette.
 - On a phone the layout changes: the sidebar becomes a drawer and you see one pane at a time.

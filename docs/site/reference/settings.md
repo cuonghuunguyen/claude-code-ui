@@ -73,10 +73,7 @@ Opens the [Keyboard shortcuts](shortcuts) dialog, where you can rebind every sho
 | --- | --- |
 | Show recommendations | Suggests a setting or feature once, at the moment it helps. At most 5 a day. Kept in this browser. |
 
-Two of the recommendations:
-
-- **Quick compact:** the session you look at has used over 70 % of its context window and has a transcript. **Show me** opens the session menu in the sidebar with **Quick compact** ringed. It does not run it.
-- **Run in terminal:** you copied a shell code block for the 2nd time. **Show me** rings the **Run in terminal** button of that block.
+A recommendation is a short message that names a setting or feature. Most have a button that turns the setting on, opens the feature or shows where it is; some are only a tip. Nothing changes until you click.
 
 ## Layout
 

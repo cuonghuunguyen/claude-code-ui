@@ -21,6 +21,7 @@ The CLI and claude-code-ui run the same Claude Code and share the same history i
 | Sessions after you close the window | End with the terminal | Keep running in the daemon |
 | Waiting requests across sessions | Check each terminal | One [Focus page](../features/focus) |
 | Files, diffs, git graph | Separate tools | Panels next to the chat |
+| Work at set times | cron and `claude -p` | Built in: [Scheduled tasks](../features/scheduled-tasks) |
 | Install | `npm i -g @anthropic-ai/claude-code` | `npm install -g claude-code-ui` (uses your logged-in Claude Code) |
 
 ## Compared with Anthropic's own apps
@@ -31,7 +32,7 @@ Anthropic ships Claude Code as a CLI, IDE extensions, a desktop app and Claude C
 
 | Project | What it is | License | Package / command |
 | --- | --- | --- | --- |
-| **claude-code-ui** (this one) | Local daemon + web app; many sessions, phone, worktrees, orchestration, WSL and Docker sides; also runs OpenCode and, experimentally, Codex | MIT | npm `claude-code-ui`, command `claude-ui` |
+| **claude-code-ui** (this one) | Local daemon + web app; many sessions, phone, worktrees, orchestration, scheduled tasks, Assistant, WSL and Docker sides; also runs OpenCode and, experimentally, Codex | MIT | npm `claude-code-ui`, command `claude-ui` |
 | [CloudCLI](https://github.com/siteboon/claudecodeui) (also called "Claude Code UI", repo `claudecodeui`) | Web and mobile UI for Claude Code and other coding CLIs (OpenCode, Cursor CLI, Codex) | AGPL-3.0 | see its README |
 | [opcode](https://github.com/winfunc/opcode) (formerly Claudia) | Desktop GUI app and toolkit for Claude Code | AGPL-3.0 | desktop app |
 | [claude-code-webui](https://github.com/sugyan/claude-code-webui) | Web chat interface for the Claude CLI | MIT | see its README |

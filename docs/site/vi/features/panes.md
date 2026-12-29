@@ -7,7 +7,7 @@ Thay đổi, Tệp, Đồ thị Git, Terminal, Kế hoạch và Artifact là cá
 ## Cách dùng {#how-to-use}
 
 1. Bấm chuột phải vào tab khung (<kbd>Shift</kbd>+<kbd>F10</kbd> trên bàn phím, nhấn giữ trên màn hình cảm ứng) và chọn **Chuyển sang bảng dưới** hoặc **Chuyển sang bảng bên**.
-2. Hoặc mở menu **⋯** của bảng (**Thao tác bảng bên** hoặc **Thao tác bảng dưới**) và chọn **Chuyển … sang bảng dưới** hoặc **Chuyển … sang bảng bên**.
+2. Hoặc mở menu **⋯** của bảng (**Thao tác của Bảng bên** hoặc **Thao tác của Bảng dưới**) và chọn **Chuyển … sang bảng dưới** hoặc **Chuyển … sang bảng bên**.
 3. Hoặc kéo tab khung thả lên tab khác hoặc lên một bảng. Một dải nét đứt **Bảng bên** hoặc **Bảng dưới** cho biết vị trí của bảng trống. <kbd>Esc</kbd> hủy thao tác kéo.
 4. Để gắn bảng bên sang phía còn lại, dùng **Chuyển bảng bên sang trái** (hoặc **phải**) trong menu **⋯** của nó.
 5. Để hoàn tác tất cả, chọn **Đặt lại bố cục** trong menu tab khung, menu **⋯** của bảng hoặc [bảng lệnh](/vi/features/palette).
@@ -24,7 +24,7 @@ Kéo tab khung thả lên bảng bên hoặc bảng dưới để chuyển nó �
 | --- | --- |
 | [Thay đổi](/vi/features/changes), [Tệp](/vi/features/files), [Đồ thị Git](/vi/features/git-graph), [Terminal](/vi/features/terminal) | Xem trang riêng của từng khung. |
 | **Kế hoạch** | Kế hoạch mới nhất của phiên, với cùng nội dung như thẻ kế hoạch. Chỉ được liệt kê khi phiên có kế hoạch. Khi kế hoạch đang chờ bạn trả lời, khung ghi rõ điều đó, kèm **Đến yêu cầu**. **Mở trong tab** trên thẻ kế hoạch hoặc trên màn hình duyệt kế hoạch sẽ hiện khung ở bất kỳ nơi nào nó đang đặt. |
-| **Artifact** || Các artifact mà phiên đã xuất bản (công cụ Artifact của Claude). Chọn một artifact để xem trước, hoặc bấm **Mở trong tab**. Chỉ được liệt kê khi phiên đã xuất bản artifact. Cũng dùng được cho phiên trên [môi trường](/vi/features/wsl-docker) WSL, Docker và SSH. |
+| **Artifact** | Các artifact mà phiên đã xuất bản (công cụ Artifact của Claude). Chọn một artifact để xem trước, hoặc bấm **Mở trong tab**. Chỉ được liệt kê khi phiên đã xuất bản artifact. Cũng dùng được cho phiên trên [môi trường](/vi/features/wsl-docker) WSL, Docker và SSH. |
 
 ## Một tệp hoặc một artifact dưới dạng tab {#one-file-or-one-artifact-as-a-tab}
 
@@ -42,16 +42,16 @@ Bấm chuột phải vào tab phiên và chọn **Chuyển sang bảng bên** ho
 
 Để giữ terminal ở bảng bên hoặc vùng chính, chuyển tab của nó bằng menu của tab, như tab Tệp hay Đồ thị git.
 
-## Cửa sổ popup {#a-popup-window}
+## Cửa sổ nổi {#a-popup-window}
 
 Một khung, một phiên hoặc một [câu hỏi bên lề](aside) có thể mở trong cửa sổ trình duyệt riêng, không có thanh tab.
 
-- Bấm **↗** ở phần đầu của khung, tab neo, tab chính hoặc câu hỏi bên lề, hoặc bấm chuột phải vào tab và chọn **Open in popup window**. Bạn cũng có thể kéo một tab ra khỏi cửa sổ trình duyệt, hoặc chọn **Popup window** làm nơi ở của một loại (menu vùng, hoặc bảng lệnh).
-- Một popup chứa một khung. Nó có kết nối riêng tới daemon và vẫn còn khi bạn tải lại hoặc đóng cửa sổ chính. Tải lại sẽ khôi phục đúng khung đó. Mở một khung đã nằm trong popup sẽ đưa popup đó lên trước.
-- **↙** trả khung về cửa sổ chính, **X** đóng popup. Với câu hỏi bên lề trong popup, **X** bỏ nó và **Giữ làm phiên** giữ nó lại.
-- Popup nhớ kích thước theo từng loại. Dưới 768 px chiều rộng không có lối vào popup.
-- Popup của một phiên cũng hiện bảng bên và bảng dưới (Thay đổi, Tệp, Đồ thị git, Kế hoạch, Terminal, Artifact) theo phiên đó; trạng thái riêng, tách khỏi cửa sổ chính. Khung được tách ra từ nó hiện "Shown in a popup window" ở đó. Lần đầu nó mở ở 1280×800; popup khác 900×700.
-- [Câu hỏi bên lề](aside) mở ngay trong cửa sổ popup trên màn hình rộng từ 768 px.
+- Bấm **↗** ở phần đầu của khung, tab neo, tab chính hoặc câu hỏi bên lề, hoặc bấm chuột phải vào tab và chọn **Mở trong cửa sổ nổi**. Bạn cũng có thể kéo một tab ra khỏi cửa sổ trình duyệt, hoặc chọn **Cửa sổ nổi** làm nơi ở của một loại (menu vùng, hoặc bảng lệnh), hoặc chạy **Mở phiên trong cửa sổ nổi** trong bảng lệnh.
+- Một cửa sổ nổi chứa một khung. Nó có kết nối riêng tới daemon và vẫn còn khi bạn tải lại hoặc đóng cửa sổ chính. Tải lại sẽ khôi phục đúng khung đó. Mở một khung đã nằm trong cửa sổ nổi sẽ đưa cửa sổ đó lên trước.
+- **↙** trả khung về cửa sổ chính, **X** đóng cửa sổ nổi. Với câu hỏi bên lề trong cửa sổ nổi, **X** bỏ nó và **Giữ làm phiên** giữ nó lại.
+- Cửa sổ nổi nhớ kích thước theo từng loại. Dưới 768 px chiều rộng không có lối vào cửa sổ nổi.
+- Cửa sổ nổi của một phiên cũng hiện bảng bên và bảng dưới (Thay đổi, Tệp, Đồ thị git, Kế hoạch, Terminal, Artifact) theo phiên đó; trạng thái riêng, tách khỏi cửa sổ chính. Khung được tách ra từ nó hiện "Đang hiển thị trong cửa sổ nổi" ở đó. Lần đầu nó mở ở 1280×800; cửa sổ nổi khác 900×700.
+- [Câu hỏi bên lề](aside) mở ngay trong cửa sổ nổi trên màn hình rộng từ 768 px.
 
 ## Cần biết {#good-to-know}
 

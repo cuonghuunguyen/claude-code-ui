@@ -41,9 +41,9 @@ Bạn cũng có thể chạy “Tua lại” từ [bảng lệnh](palette). Khô
 
 ## Tôi sẽ quay lại {#ill-be-back}
 
-**Tôi sẽ quay lại** (nút cạnh **Copy response** dưới câu trả lời đã xong) đánh dấu câu trả lời để quay lại sau.
+**Tôi sẽ quay lại** (nút cạnh **Sao chép phản hồi** dưới câu trả lời đã xong) đánh dấu câu trả lời để quay lại sau.
 
-1. Bấm nút. Phiên viết một bản tóm tắt ngắn về công việc (**Về**, **Tập trung vào**, **Tiếp theo**) dưới dạng một lượt hiện thành một dòng thu gọn, "Brief for your mark". Phiên đang bận viết nó sau lượt hiện tại.
+1. Bấm nút. Phiên viết một bản tóm tắt ngắn về công việc (**Về**, **Tập trung vào**, **Tiếp theo**) dưới dạng một lượt hiện thành một dòng thu gọn, "Tóm tắt cho dấu của bạn". Phiên đang bận viết nó sau lượt hiện tại.
 2. Trong bảng dưới câu trả lời, thêm **Ghi chú** (tối đa 280 ký tự) và **Nhắc tôi sau** (một số kèm m, h hoặc d, từ 1m đến 7d: `30m`, `2h`, `1d`). Lời nhắc chỉ kích hoạt một lần.
 3. Mở bản tóm tắt sau đó: nó cho biết đã qua bao nhiêu lượt kể từ khi viết, và **Làm mới tóm tắt** viết bản mới.
 4. **Xong** xóa dấu đánh dấu. Bấm nút lần nữa chỉ đưa tiêu điểm vào bảng.
@@ -62,7 +62,7 @@ Bạn cũng có thể chạy “Tua lại” từ [bảng lệnh](palette). Khô
 
 ## Suy nghĩ {#thinking}
 
-Claude và OpenCode có thể suy nghĩ trước khi trả lời. Mặc định dòng thời gian ẩn phần này. Bật **Cài đặt › Chung › Dòng thời gian › Hiện suy nghĩ** (chỉ trình duyệt này) và mỗi lần suy nghĩ hiện thành một dòng **Thinking** gập lại, có xem trước một dòng và thời lượng khi biết. Dòng mở trong lúc suy nghĩ đang chạy và đóng khi kết thúc. **Chỉ tín hiệu** cũng ẩn nó. Trong phiên OpenCode, `/thinking` đổi cài đặt này.
+Claude và OpenCode có thể suy nghĩ trước khi trả lời. Mặc định dòng thời gian ẩn phần này. Bật **Cài đặt › Chung › Dòng thời gian › Hiện suy nghĩ** (chỉ trình duyệt này) và mỗi lần suy nghĩ hiện thành một dòng **Đang suy nghĩ** gập lại, có xem trước một dòng và thời lượng khi biết. Dòng mở trong lúc suy nghĩ đang chạy và đóng khi kết thúc. **Chỉ tín hiệu** cũng ẩn nó. Trong phiên OpenCode, `/thinking` đổi cài đặt này.
 
 ## Cần biết {#good-to-know}
 

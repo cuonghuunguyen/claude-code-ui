@@ -2,9 +2,9 @@
 
 Tác vụ theo lịch mở một phiên mới với prompt đã lưu, hoặc tiếp tục một phiên có sẵn, vào giờ bạn đặt, không cần mở trình duyệt. Dùng cho việc lặp lại, ví dụ phân loại issue mới mỗi sáng.
 
-## Tạo tác vụ
+## Tạo tác vụ {#create-a-task}
 
-1. Mở **Lịch chạy** ở thanh bên (hoặc bảng lệnh: "Mở Lịch chạy").
+1. Mở **Lịch chạy** ở thanh bên (hoặc bảng lệnh: "Mở Lịch chạy"), hoặc chạy **Tác vụ theo lịch mới** trong bảng lệnh.
 2. Bấm **Tác vụ mới**. Nhập tên, prompt và chọn dự án.
 3. **Chạy ở**: checkout chính, worktree mới cho mỗi lần chạy (chỉ dự án git), hoặc phiên có sẵn.
 4. **Lịch**: Mỗi giờ, Hằng ngày, Ngày trong tuần, Hằng tuần, Một lần, Thủ công hoặc Tùy chỉnh (biểu thức cron 5 trường). Biểu mẫu hiện ba lần chạy tiếp theo.
@@ -12,7 +12,7 @@ Tác vụ theo lịch mở một phiên mới với prompt đã lưu, hoặc ti�
 
 Lịch cron có thể có thời điểm kết thúc (**Kết thúc**): không lần chạy nào bắt đầu từ lúc đó trở đi.
 
-## Yêu cầu trong một phiên
+## Yêu cầu trong một phiên {#ask-in-a-session}
 
 Nói trong phiên bất kỳ, ví dụ "Mỗi ngày trong tuần lúc 9 giờ phân loại issue mới". Agent viết tác vụ và hiện trên một thẻ: dự án, lịch, lần chạy tiếp theo, chế độ quyền và toàn bộ prompt. Chưa lưu gì cho đến khi bạn cho phép. Mọi thay đổi đều hiện thẻ, kể cả ở chế độ bỏ qua quyền.
 
@@ -22,14 +22,14 @@ Nói trong phiên bất kỳ, ví dụ "Mỗi ngày trong tuần lúc 9 giờ ph
 - Không hỗ trợ trên Side (WSL, Docker, SSH).
 - Khác `/loop` (dừng cùng cuộc trò chuyện) và `/schedule` (chạy trên đám mây).
 
-## Tiếp tục một phiên có sẵn
+## Tiếp tục một phiên có sẵn {#continue-an-existing-session}
 
 Chọn **Phiên có sẵn**, hoặc dùng **Lên lịch trong phiên này** trong menu của phiên. Mỗi lần chạy thêm một lượt vào phiên đó với engine, mô hình, mức suy luận và chế độ quyền của chính phiên, nên giữ được ngữ cảnh trước đó. Lần chạy bị bỏ qua khi phiên đang làm việc hoặc chờ bạn. Xóa hoặc lưu trữ phiên sẽ tạm dừng tác vụ và hiện lý do.
 
-## Theo dõi các lần chạy
+## Theo dõi các lần chạy {#follow-the-runs}
 
 Mỗi tác vụ có lịch sử: thời điểm, cách kích hoạt, kết quả và, với lần bị bỏ qua, thất bại hoặc chạy bù, lý do. Lần chạy có phiên thì mở được phiên đó. **Chạy ngay** chạy tức thì; **Tạm dừng** ngừng lịch đến khi **Tiếp tục**. Lần chạy cần xin quyền làm tác vụ hiện **Cần bạn**. Không có trả lời thì yêu cầu bị từ chối sau thời hạn chờ quyền (**Nâng cao**; mặc định 30 phút, 0 là chờ không giới hạn).
 
-## Máy phải thức
+## Máy phải thức {#the-computer-must-be-awake}
 
 Tác vụ chỉ chạy khi máy này đang bật và thức. Lần bị lỡ sẽ chạy một lần sau khi máy thức (trễ tối đa 7 ngày). **Giữ máy thức** chỉ giữ máy thức trong lúc có phiên đang chạy.

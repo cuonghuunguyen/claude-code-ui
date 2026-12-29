@@ -10,7 +10,7 @@ Một trang cho thấy, theo từng phiên, phiên nào cần phản hồi, phi�
 2. **Cần phản hồi** liệt kê các yêu cầu, rồi đến các phiên cần xem qua. Chọn một dòng (bấm hoặc dùng phím mũi tên).
 3. Trả lời yêu cầu ngay tại chỗ, giống như trong phiên: **Cho phép một lần**, **Luôn cho phép**, **Từ chối**, hoặc trả lời câu hỏi.
 4. Bấm **Yêu cầu chờ kế tiếp** (hoặc <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>↓</kbd> từ mọi nơi) để nhảy đến yêu cầu kế tiếp.
-5. **Đang chạy** cho thấy mỗi phiên đang chạy làm gì và, nếu có danh sách tác vụ, tiến độ của nó ("2 trên 5"). Bấm một dòng để mở phiên.
+5. **Đang chạy** cho thấy mỗi phiên đang chạy làm gì và, nếu có danh sách tác vụ, tiến độ của nó ("2/5"). Bấm một dòng để mở phiên.
 6. **Đã xong khi bạn vắng mặt** liệt kê các phiên đã kết thúc một lượt kể từ lần bạn xem gần nhất, với dòng cuối của câu trả lời và tóm tắt tác vụ.
 7. Các dòng lỗi, im lặng, đã xong và đạt giới hạn mức dùng có một nút bên cạnh: **Mở phiên**, hoặc **Hủy tiếp tục** trên dòng đạt giới hạn mức dùng để dừng lần tiếp tục đã lên lịch.
 
