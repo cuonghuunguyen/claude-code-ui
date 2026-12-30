@@ -268,7 +268,7 @@ describe("scheduler", () => {
       link: () => {},
       storedSession: async () => undefined,
       openSession: async () => ({}) as never,
-      sessionBusy: () => undefined,
+      sessionBusy: () => undefined, isAssistantDir: () => false,
     });
     const task = { id: "t", name: "t", prompt: "p", cwd: dir, target: { kind: "main" }, schedule: { kind: "manual" }, mode: "plan" } as never;
     await expect(start(task, { id: "r" }, { session: async () => {}, wanted: () => true, signal: new AbortController().signal })).rejects.toMatchObject({ code: "set_failed" });
@@ -465,7 +465,7 @@ describe("scheduler", () => {
       link: () => {},
       storedSession: async () => undefined,
       openSession: async () => ({}) as never,
-      sessionBusy: () => undefined,
+      sessionBusy: () => undefined, isAssistantDir: () => false,
     });
     const task = { id: "t", name: "t", prompt: "p", cwd: dir, target: { kind: "main" }, schedule: { kind: "manual" }, mode: "bypassPermissions" } as never;
     await expect(start(task, { id: "r" }, { session: async () => {}, wanted: () => true, signal: new AbortController().signal })).rejects.toMatchObject({ code: "bypass_not_allowed" });

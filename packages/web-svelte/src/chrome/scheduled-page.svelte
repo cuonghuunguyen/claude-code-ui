@@ -29,6 +29,8 @@
     sessions: (cwd: string) => { id: string; title: string }[];
     sessionTitle: (id: string) => string | undefined;
     projects: string[];
+    /** The Assistant's folder: a task there runs in a new Assistant session. */
+    assistantCwd?: string;
     defaultProject: string | undefined;
     sessionState: (id: string) => SessionState | undefined;
     onOpenSession: (id: string) => void;
@@ -45,7 +47,7 @@
     sideName?: (id: string) => string | undefined;
     connect?: (id: string) => void;
   };
-  let { active, rev, connected, request, asked, sessions, sessionTitle, projects, defaultProject, sessionState, onOpenSession, awake, onAwakeSettings, onOpenProject, toast, run, sideOf = () => LOCAL_SIDE, sideInfo = () => undefined, sideName = () => undefined, connect = () => {} }: Props = $props();
+  let { active, rev, connected, request, asked, sessions, sessionTitle, projects, assistantCwd, defaultProject, sessionState, onOpenSession, awake, onAwakeSettings, onOpenProject, toast, run, sideOf = () => LOCAL_SIDE, sideInfo = () => undefined, sideName = () => undefined, connect = () => {} }: Props = $props();
 
   const clock = ticker(15_000);
   const now = $derived(clock.current);
@@ -272,13 +274,14 @@
       {/if}
       {#if editing}
         {#key editing.n}
-          <ScheduledForm task={editing.task} session={editing.session} {sessions} current={tasks?.find((x) => x.id === editing?.task?.id)} {features} {sides} {sideOf} sideName={nameOf} {projects} {defaultProject} {request} {run} {now} bind:dirty onSaved={saved} onCancel={() => guard(() => void cancel())} {onOpenProject} />
+          <ScheduledForm task={editing.task} session={editing.session} {sessions} current={tasks?.find((x) => x.id === editing?.task?.id)} {features} {sides} {sideOf} sideName={nameOf} {projects} {assistantCwd} {defaultProject} {request} {run} {now} bind:dirty onSaved={saved} onCancel={() => guard(() => void cancel())} {onOpenProject} />
         {/key}
       {:else if gone}
         <p class="text-muted-foreground text-sm" data-testid="scheduled-gone">{t("schedule.gone")}</p>
       {:else if selected}
         {@const side = sideOfRow(selected)}
         <ScheduledDetail
+          inAssistant={!!assistantCwd && selected.cwd === assistantCwd}
           sideName={selected.side ? nameOf(selected.side) : undefined}
           offline={side?.state === "offline" ? { asOf: side.asOf ?? 0, info: sideInfo(side.side) } : undefined}
           attachStarted={side?.attachStarted}

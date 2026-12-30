@@ -102,6 +102,9 @@ export const driveTools: AssistantToolSet = (deps, access) => {
         if (off) throw new ToolError(off);
         const { model, mode, note } = resolve(ctx.sessionId, { engine, model: a.model, mode: a.mode, prompt: a.prompt });
         const s = await deps.createSession(dir.cwd, { model, permissionMode: mode, effort: a.effort }, engine);
+        // Before the prompt: its CLI reads which tools it has at the start.
+        const inherited = deps.inheritSchedule?.(ctx.sessionId);
+        if (inherited?.fromScheduled) deps.links.set(s.id, inherited);
         const watched = a.watch !== false;
         const err = await deps.sendPrompt(s, ASSISTANT_ORIGIN + a.prompt);
         if (err) throw new ToolError(`Session ${s.id} was created but its first prompt failed: ${err.message}`);

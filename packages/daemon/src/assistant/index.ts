@@ -69,6 +69,8 @@ export function createAssistant(deps: AssistantDeps) {
     },
     openCodeRules: (name: string, ask: "ask" | "allow" | "deny") => mcp.openCodeRules(name, ask),
     timeoutMs: () => mcp.timeoutMs(),
+    /** Why the call is refused before any card. */
+    preflight: (id: string, tool: string, src?: Source) => (isAssistant(id) ? mcp.preflight(id, tool, src) : undefined),
     toolPolicy: (tool: string, src?: Source) => mcp.toolPolicy(tool, src),
     // Sync undefined for any other server: the caller chains `??` with orchestration's and the daemon server's cards.
     permissionCard: (id: string, tool: string, input: Record<string, unknown>, src?: Source) => (src?.source === "sdk" && src.name === ASSISTANT_SERVER ? mcp.permissionCard(id, tool, input, src) : undefined),

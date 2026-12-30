@@ -1,7 +1,7 @@
 <script lang="ts">
   // The Scheduled page in the work area: a lazy chunk, mounted on the first open and then kept, so a half-filled form survives a look into a session.
   // Neither this file nor its static imports may import `@claude-ui/protocol/schedule` or `@web/schedule-form.ts`: croner stays out of the first load.
-  import { LOCAL_SIDE, type Engine } from "@claude-ui/protocol";
+  import { DEFAULT_ENGINE, LOCAL_SIDE, type Engine } from "@claude-ui/protocol";
   import { projectEngines } from "@web/new-session.ts";
   import { sideTitle } from "@web/side-info.ts";
   import { overridesOf, sideOfCwd } from "@web/project-settings.ts";
@@ -25,8 +25,12 @@
   };
   const defaultProject = $derived(app.send.draftProject && projects.includes(app.send.draftProject) ? app.send.draftProject : projects[0]);
   const run = {
-    engines: (cwd: string) => projectEngines(app.conn.enginesOf(cwd)),
-    defaultEngine: (cwd: string) => overridesOf(app.conn.settingsView?.projectOverrides, app.conn.cwdSides, cwd, app.conn.worktrees).engine ?? app.conn.lastEngine,
+    engines: (cwd: string) => projectEngines(app.conn.enginesOf(cwd)).filter((e) => e !== "codex" || !isAssistantCwd(cwd)),
+    // The Assistant does not run on Codex: its runs take Claude then, as the daemon does.
+    defaultEngine: (cwd: string) => {
+      const engine = overridesOf(app.conn.settingsView?.projectOverrides, app.conn.cwdSides, cwd, app.conn.worktrees).engine ?? app.conn.lastEngine;
+      return engine === "codex" && isAssistantCwd(cwd) ? DEFAULT_ENGINE : engine;
+    },
     models: (engine: Engine, cwd: string) => app.conn.modelsOf(engine, cwd),
     loadModels: (engine: Engine, cwd: string) => app.conn.catalogue.load(app.conn.sourceOf(engine, cwd)),
     modes: (engine: Engine, model: string, cwd: string) => app.send.modesFor(engine, model, cwd),
@@ -72,6 +76,9 @@
     },
     get projects() {
       return projects;
+    },
+    get assistantCwd() {
+      return app.conn.assistantCwd;
     },
     get defaultProject() {
       return defaultProject;

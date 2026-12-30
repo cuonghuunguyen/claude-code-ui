@@ -32,12 +32,13 @@ export type ScheduleStartDeps = {
   settings: () => Settings;
   catalogue: (engine: Engine) => EngineCatalogue | undefined;
   allowed(path: string): string | undefined;
+  isAssistantDir(path: string): boolean;
   allowBypass?: boolean;
   createSession(cwd: string, initial: Parameters<EngineCatalogue["create"]>[1], engine: Engine): Promise<Session>;
   sendPrompt(s: Session, text: string, images: string[], stillWanted: () => boolean, out: { local?: true }): Promise<{ code: string; message: string } | undefined>;
   createWorktree(cwd: string, o: { onCreated: (r: { path: string }) => Promise<void> }): Promise<unknown>;
   deleteSession(id: string): Promise<unknown>;
-  link(id: string, link: Pick<Link, "scheduled">): void;
+  link(id: string, link: Pick<Link, "scheduled" | "assistant">): void;
   /** The session as stored; undefined: deleted. Throws when that is unknown. */
   storedSession(id: string): Promise<{ cwd: string; archived: boolean } | undefined>;
   /** Opens the session; throws the reason it cannot. */
@@ -117,7 +118,10 @@ export function createScheduleStart(deps: ScheduleStartDeps): Start {
     if (nothing) return { nothing };
     const settings = deps.settings();
     const project = projectOverrides(settings, cwd);
-    const projectEngine = project.engine ?? settings.sessions.engine ?? DEFAULT_ENGINE;
+    const assistant = deps.isAssistantDir(cwd);
+    const configured = project.engine ?? settings.sessions.engine ?? DEFAULT_ENGINE;
+    // The Assistant has no tools on Codex.
+    const projectEngine = assistant && configured === "codex" ? DEFAULT_ENGINE : configured;
     const engine = task.engine ?? projectEngine;
     const catalogue = deps.catalogue(engine);
     const off = catalogue ? catalogue.off?.() : { message: `no engine ${engine}` };
@@ -134,7 +138,7 @@ export function createScheduleStart(deps: ScheduleStartDeps): Start {
       const s = await deps.createSession(dir, { model, permissionMode: mode, ...(effort !== undefined && { effort }), title: task.name }, engine);
       try {
         // Before any await: OpenCode attaches its tool server with the first request, and reads this.
-        deps.link(s.id, { scheduled: { taskId: task.id, runId: run.id } });
+        deps.link(s.id, { scheduled: { taskId: task.id, runId: run.id }, ...(assistant && { assistant: true as const }) });
         // Claude takes the title with the session; the other Engines rename. Codex names a thread only after its first turn.
         if (engine !== "claude") await catalogue.rename(s.id, dir, task.name).catch((e) => console.warn(`scheduled run ${run.id}: naming session ${s.id} failed:`, (e as Error).message));
         await hooks.session(s.id, dir);

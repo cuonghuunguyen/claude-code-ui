@@ -7,8 +7,10 @@ import { gitDirsOf } from "./git.ts";
 import { projectOverrides } from "./project-overrides.ts";
 import type { AssistantDeps } from "./assistant/deps.ts";
 import { ENGINE_NAMES, MODES, runSettings } from "./assistant/run-settings.ts";
+import { ASSISTANT_NO_CODEX } from "./scheduler.ts";
 import { scheduleWords, timeWords } from "./schedule-words.ts";
 
+export const BARRED = "A session that a schedule started cannot change scheduled tasks. Tell the user in your last message what you wanted to change.";
 const PROMPT_CUT = 16_000;
 const SHOWN_MAX = 200;
 const MODE_NAMES: Record<PermissionMode, string> = {
@@ -21,6 +23,9 @@ const MODE_NAMES: Record<PermissionMode, string> = {
   dontAsk: "Don't ask (deny unapproved)",
 };
 const UNSET = "project default";
+const ASSISTANT = "Assistant";
+/** What changes the text, place or settings of the runs. */
+const RUN_FIELDS = ["prompt", "project", "assistant", "newWorktree", "engine", "model", "effort", "mode"] as const;
 const OWN = "the session's own";
 const SESSION_ONLY_USER = "This task continues an existing session. Only the user can change what runs there.";
 
@@ -29,6 +34,7 @@ type Args = {
   name?: string;
   prompt?: string;
   project?: string;
+  assistant?: boolean;
   schedule?: ScheduleSpec;
   timeZone?: string;
   newWorktree?: boolean;
@@ -103,6 +109,8 @@ export type ScheduleScope = {
   /** Why a task that is not listed cannot be read now; undefined: it is as unknown as a made-up id. */
   missing?(ctx: Ctx, taskId: string): Promise<string | undefined>;
   engine(ctx: Ctx): Engine;
+  /** The caller can place a task in the Assistant: its folder, and the Engine and model of the calling one. */
+  assistant?: { cwd(): string; host: ScheduleHost; own(ctx: Ctx): { engine: Engine; model?: string } };
   /** Session scope: `project` is optional on create and absent on list. */
   ownProject?: true;
   /** Why this call is refused before any card. */
@@ -138,17 +146,34 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
     if (v.target.kind === "worktree" && host.isRepo(v.cwd) === false) throw new ToolError("A new worktree needs a git repository");
   };
 
+  const inAssistant = (cwd: string) => !!scope.assistant && cwd === scope.assistant.cwd();
+  /** The folder the call names: a project, or the Assistant's. */
+  async function placeOf(ctx: Ctx, a: Args) {
+    if (!a.assistant) return scope.folder(ctx, a.project, a.side);
+    if (a.project !== undefined || a.side !== undefined) throw new ToolError("Give either `project` or `assistant: true`.");
+    return { cwd: scope.assistant!.cwd(), project: ASSISTANT, host: scope.assistant!.host };
+  }
+  const checkAssistant = (v: View) => {
+    if (!inAssistant(v.cwd)) return;
+    if (v.target.kind === "worktree") throw new ToolError("The Assistant has no worktrees.");
+    if (v.engine === "codex") throw new ToolError(`${ASSISTANT_NO_CODEX}.`);
+  };
+
   /** Every check and the task as it will be, without a write: the card and the run use the same, so they cannot differ. */
   async function plan(ctx: Ctx, op: Op, a: Args): Promise<Plan> {
     const from = ctx.sessionId;
     if (op === "create") {
-      const dir = await scope.folder(ctx, a.project, a.side);
+      if (scope.assistant && !a.assistant && a.project === undefined) throw new ToolError("Give `project` or `assistant: true`.");
+      const dir = await placeOf(ctx, a);
       const host = dir.host;
-      const engine = a.engine ?? scope.engine(ctx);
+      // Access is per Engine and provider: an Assistant run on another one would reach other projects.
+      const own = a.assistant ? scope.assistant!.own(ctx) : { engine: scope.engine(ctx) };
+      const engine = a.engine ?? own.engine;
+      const model = a.model ?? (engine === own.engine ? own.model : undefined);
       await host.load?.(dir.cwd);
       checkEngine(host, engine);
       const project = host.projectDefaults(dir.cwd);
-      const r = host.resolve(from, { engine, model: a.model, mode: a.mode, prompt: a.prompt, autoModel: project.engine === engine ? project.model : undefined });
+      const r = host.resolve(from, { engine, model, mode: a.mode, prompt: a.prompt, autoModel: project.engine === engine ? project.model : undefined });
       const input: ScheduledTaskInput = {
         name: a.name!,
         prompt: a.prompt!,
@@ -164,6 +189,7 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
       };
       const after: View = { ...input, project: dir.project, timeZone: input.timeZone!, enabled: true };
       checkSchedule(after);
+      checkAssistant(after);
       checkWorktree(host, after);
       return { host, input, after, note: r.note, resolved: r.mode };
     }
@@ -181,7 +207,7 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
     const { taskId: _, side: _side, ...changes } = a;
     if (!Object.values(changes).some((v) => v !== undefined)) throw new ToolError("Give at least one field to change.");
     // That session can have any mode: no text of the Assistant runs there.
-    if (task.target?.kind === "session" && (["prompt", "project", "newWorktree", "engine", "model", "effort", "mode"] as const).some((k) => a[k] !== undefined)) throw new ToolError(SESSION_ONLY_USER);
+    if (task.target?.kind === "session" && RUN_FIELDS.some((k) => a[k] !== undefined)) throw new ToolError(SESSION_ONLY_USER);
     const patch: ScheduledTaskPatch = {};
     const after: View = { ...before };
     const set = <K extends keyof ScheduledTaskPatch & keyof View>(k: K, v: View[K]) => {
@@ -189,18 +215,20 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
       after[k] = v;
     };
     for (const k of ["name", "prompt", "schedule", "timeZone", "effort", "model"] as const) if (a[k] !== undefined) set(k, a[k]);
-    if (a.project !== undefined) {
-      const dir = await scope.folder(ctx, a.project, a.side);
+    const moves = a.project !== undefined || !!a.assistant;
+    if (moves) {
+      const dir = await placeOf(ctx, a);
       if (dir.host.side !== host.side) throw new ToolError("A task cannot move to another computer. Create it there and delete this one.");
       // An unchanged folder stays out of the patch: the scheduler refuses a folder change of a task with a check command.
       if (dir.cwd !== before.cwd) {
         if (task.checkCommand !== undefined) throw new ToolError("This task has a check command. Only the user can move it to another project.");
         set("cwd", dir.cwd);
+        if (a.assistant && a.newWorktree === undefined && before.target.kind === "worktree") set("target", { kind: "main" });
       }
       after.project = dir.project;
     }
     if (a.newWorktree !== undefined) set("target", { kind: a.newWorktree ? "worktree" : "main" });
-    const runsChange = (["prompt", "project", "newWorktree", "engine", "model", "effort", "mode"] as const).some((k) => a[k] !== undefined);
+    const runsChange = RUN_FIELDS.some((k) => a[k] !== undefined);
     if (runsChange) await host.load?.(after.cwd);
     if (a.engine !== undefined) {
       checkEngine(host, a.engine);
@@ -233,7 +261,8 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
       if (mode !== task.mode) set("mode", mode);
     }
     if (a.schedule !== undefined || a.timeZone !== undefined) checkSchedule(after);
-    if (a.project !== undefined || a.newWorktree !== undefined) checkWorktree(host, after);
+    checkAssistant(after);
+    if (moves || a.newWorktree !== undefined) checkWorktree(host, after);
     return { host, before, after, patch, note, resolved };
   }
 
@@ -253,9 +282,9 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
   const own = (v: View) => v.target.kind === "session";
   const modeWords = (v: View) => (own(v) ? "The session's own" : v.mode ? MODE_NAMES[v.mode] : v.engine === "opencode" ? MODE_NAMES.config : "Project default");
   const engineWords = (v: View) => own(v) ? "The session's own" : [v.engine ? ENGINE_NAMES[v.engine] : "Project default", v.model && `model ${v.model}`, v.effort && `effort ${v.effort}`].filter(Boolean).join(", ");
-  const projectWords = (v: View) => `${v.project} (${v.cwd})`;
+  const projectWords = (v: View) => (inAssistant(v.cwd) ? "None: the Assistant, with the projects it has access to" : `${v.project} (${v.cwd})`);
   const whenWords = (v: View) => `${scheduleWords(v.schedule)} (${v.timeZone})`;
-  const runInWords = (v: View) => ({ session: "Existing session", worktree: "New worktree", main: "Project folder" })[v.target.kind];
+  const runInWords = (v: View) => inAssistant(v.cwd) ? "New Assistant session" : ({ session: "Existing session", worktree: "New worktree", main: "Project folder" })[v.target.kind];
   function nextWords(op: Op, v: View) {
     if (op === "run") return "Now";
     if (op === "delete" || !v.enabled) return "None";
@@ -293,6 +322,7 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
         ["Name", "name"],
         ["Side", "side"],
         ["Project", "project"],
+        ["Assistant", "assistant"],
         ["Schedule", "schedule"],
         ["Time zone", "timeZone"],
         ["Permission mode", "mode"],
@@ -349,7 +379,7 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
       timeZone: t.timeZone,
       nextRuns: t.nextRuns.map((n) => timeWords(n, t.timeZone)),
       state: t.active ? "running" : t.enabled ? "active" : "paused",
-      runIn: { session: "existing session", worktree: "new worktree", main: "project" }[t.target.kind],
+      runIn: inAssistant(t.cwd) ? "assistant" : { session: "existing session", worktree: "new worktree", main: "project" }[t.target.kind],
       ...(t.target.kind === "session" && { targetSessionId: t.target.sessionId }),
       engine: t.engine ?? (t.target.kind === "session" ? OWN : UNSET),
       model: t.model ?? (t.target.kind === "session" ? OWN : UNSET),
@@ -384,8 +414,9 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
     mode: z.enum(MODES).optional(),
   };
   const side = (scope.sideArg ? { side: z.string().min(1).max(200).optional() } : {}) as { side: z.ZodOptional<z.ZodString> };
-  const createShape = scope.ownProject ? { ...fields, project: project.optional() } : { ...fields, ...side };
-  const updateShape = { taskId, ...side, ...fields, name: fields.name.optional(), prompt: fields.prompt.optional(), project: project.optional(), schedule: fields.schedule.optional() };
+  const assistant = (scope.assistant ? { assistant: z.literal(true).optional() } : {}) as { assistant: z.ZodOptional<z.ZodLiteral<true>> };
+  const createShape = { ...fields, project: project.optional(), ...side, ...assistant };
+  const updateShape = { taskId, ...side, ...assistant, ...fields, name: fields.name.optional(), prompt: fields.prompt.optional(), project: project.optional(), schedule: fields.schedule.optional() };
   const pauseShape = { taskId, paused: z.boolean() };
   const idShape = { taskId };
   const searchHint = "scheduled task cron recurring repeat every day automation";
@@ -436,7 +467,7 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
     },
     {
       name: "schedule_update",
-      description: `Change a Scheduled task: only the fields you give. ${SCHEDULE} A change of what runs (prompt, project, newWorktree, engine, model, effort, mode) sets the mode again: never bypass and never unset; a task in another mode keeps it unless you give \`mode\`. The user approves this call.`,
+      description: `Change a Scheduled task: only the fields you give. ${SCHEDULE} A change of what runs (prompt, project${scope.assistant ? ", assistant" : ""}, newWorktree, engine, model, effort, mode) sets the mode again: never bypass and never unset; a task in another mode keeps it unless you give \`mode\`. The user approves this call.`,
       shape: updateShape,
       permission: "ask",
       searchHint,

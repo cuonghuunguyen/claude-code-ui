@@ -590,3 +590,39 @@ describe("a scheduled task in an existing session", { timeout: 30_000 }, () => {
     });
   });
 });
+
+describe("a scheduled task in the Assistant", { timeout: 30_000 }, () => {
+  it("starts a new Assistant session with the Assistant's tools; neither it nor a session it started changes tasks", async () => {
+    const assistantDir = join(realpathSync(mkdtempSync(join(tmpdir(), "sched-asst-"))), "assistant");
+    const h = await harness({ assistantDir, query: textQuery("done") });
+    const list = (await h.client.request({ type: "session.list" })).result;
+    // The default Engine is one the Assistant cannot run on.
+    h.appSettings.set({ sessions: { engine: "codex" } } as never);
+    const t = await h.create({ cwd: list.assistant.cwd, mode: "acceptEdits" });
+    await h.client.request({ type: "schedule.run", taskId: t.id });
+    const [run] = await h.ended(t.id);
+    expect(run).toMatchObject({ outcome: "finished", cwd: assistantDir });
+    const id = run!.sessionId!;
+    expect((await h.sessions()).find((s) => s.id === id)).toMatchObject({ assistant: true, scheduledTaskId: t.id });
+    const cli = cliOf(id);
+    expect(cli).toMatchObject({ permissionMode: "acceptEdits", settingSources: ["user"], title: "Nightly check" });
+
+    // Its tools: the Assistant's, with the access of each project.
+    const project = (await h.client.request({ type: "session.create", cwd: h.dir })).result.session.id as string;
+    const own = await claudeUi({ mcpServers: { "claude-ui": cli.mcpServers!.assistant } } as never);
+    expect(own.scheduleTools).toHaveLength(7);
+    expect(await own.call("session_start", { project: h.dir, prompt: "fix it" })).toContain("request_access");
+    expect(await own.call("schedule_delete", { taskId: t.id })).toContain("cannot change scheduled tasks");
+    await h.client.request({ type: "settings.project", side: "local", cwd: h.dir, overrides: { assistantAccess: "full" } });
+    const child = JSON.parse(await own.call("session_start", { project: h.dir, prompt: "fix it" })).sessionId as string;
+    expect(child).not.toBe(project);
+    expect((await claudeUi(cliOf(child))).scheduleTools).toEqual([]);
+  });
+
+  it("refuses a worktree and Codex", async () => {
+    const assistantDir = join(realpathSync(mkdtempSync(join(tmpdir(), "sched-asst-"))), "assistant");
+    const h = await harness({ assistantDir });
+    for (const o of [{ target: { kind: "worktree" } }, { engine: "codex" }] as const)
+      expect(await h.client.request({ type: "schedule.create", task: h.task({ cwd: assistantDir, ...o }) })).toMatchObject({ type: "error" });
+  });
+});

@@ -5,7 +5,7 @@ import { basename, posix } from "node:path";
 import { DEFAULT_ENGINE, LOCAL_SIDE, type ModelInfo, type ScheduledRun, type ScheduledTaskRow, type ScheduleHistoryResult, type SettingsResult } from "@claude-ui/protocol";
 import { ToolError } from "../daemon-mcp.ts";
 import { projectOverrides } from "../project-overrides.ts";
-import { createScheduleTools, localHost, type ScheduleHost, type ScheduleScope } from "../schedule-tools.ts";
+import { BARRED, createScheduleTools, localHost, type ScheduleHost, type ScheduleScope } from "../schedule-tools.ts";
 import { localProjects, UNKNOWN } from "./local-projects.ts";
 import { runSettings } from "./run-settings.ts";
 import { noAccessOn, sideNotRunning, sideOwner, sideScopeOf, type SideProject, type SideRef } from "./side-scope.ts";
@@ -13,7 +13,16 @@ import type { AssistantToolSet } from "./tools.ts";
 
 export const scheduleTools: AssistantToolSet = (deps, access) => {
   const { projectsOf, scopeOf, startDir } = localProjects(deps, access);
-  const local = localHost(deps, runSettings(deps).resolve);
+  const base = localHost(deps, runSettings(deps).resolve);
+  const assistantDir = () => deps.real(deps.assistantDir) ?? deps.assistantDir;
+  const local: ScheduleHost = {
+    ...base,
+    projectDefaults(cwd) {
+      const d = base.projectDefaults(cwd);
+      // As a run does (schedule-start.ts): the Assistant has no tools on Codex.
+      return cwd === assistantDir() && d.engine === "codex" ? { engine: DEFAULT_ENGINE } : d;
+    },
+  };
 
   /** Why `ref` takes no task now; throws it. */
   function usable(ref: SideRef) {
@@ -128,6 +137,7 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
         .scheduler()
         .list()
         .tasks.flatMap((task) => {
+          if (task.cwd === assistantDir()) return [{ task, project: "Assistant", dirs: [task.cwd], side: undefined as string | undefined, host: async () => local }];
           const scope = scopeOf(projects, task.cwd);
           const seen = existsSync(task.cwd) ? !!scope && access.levelOf(scope.dir) === "full" : access.storedHasAccess(task.cwd);
           return seen ? [{ task, project: scope?.project.name ?? basename(task.cwd), dirs: scope ? [scope.dir, scope.project.path] : [task.cwd], side: undefined as string | undefined, host: async () => local }] : [];
@@ -149,11 +159,22 @@ export const scheduleTools: AssistantToolSet = (deps, access) => {
     },
     folder: (_ctx, project, side) => folder(project!, side),
     engine: () => "claude",
+    assistant: {
+      cwd: assistantDir,
+      host: local,
+      own({ sessionId }) {
+        const info = deps.sessions.get(sessionId)?.info();
+        const engine = info?.engine ?? DEFAULT_ENGINE;
+        // OpenCode: the model names the provider.
+        return { engine, ...(engine === "opencode" && info?.model && info.model !== "default" && { model: info.model }) };
+      },
+    },
+    refuse: ({ sessionId }, changing) => (changing && deps.inheritSchedule?.(sessionId).fromScheduled ? BARRED : undefined),
     words: {
-      list: "The Scheduled tasks of the projects you have access to, also of projects on Sides (`project`: only that one, with `side` when the name is not clear), with the present time and time zone. Read one task with schedule_read.",
-      createWhere: "`project` (name or path of a project, or the path of a linked worktree; `side`: the Side it is on, when the name or path is not clear)",
+      list: "The Scheduled tasks of the projects you have access to, also of projects on Sides (`project`: only that one, with `side` when the name is not clear), with the present time and time zone. Tasks that run in the Assistant are listed too. Read one task with schedule_read.",
+      createWhere: "`project` (name or path of a project, or the path of a linked worktree; `side`: the Side it is on, when the name or path is not clear), or with `assistant: true` in place of `project` a new Assistant session, for work over several projects: it has your tools and reaches the projects you have access to,",
       mode: "absent = your own mode; never bypass",
-      engine: "claude (default), opencode or codex",
+      engine: "claude (default; with `assistant` your own), opencode or codex (not with `assistant`)",
     },
   });
 };

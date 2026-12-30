@@ -131,6 +131,18 @@ describe("Scheduled page", () => {
     expect(Object.keys(changes(d)[0]!.task!)).not.toContain("mode");
   });
 
+  it("creates a task that runs in the Assistant without a project, and says so", async () => {
+    const d = daemon([], { features: ["sessionTarget"] });
+    await render(d, { projects: [], defaultProject: undefined, assistantCwd: "/cfg/assistant", asked: { n: 1 } });
+    expect(document.getElementById("schedule-project")!.textContent).toContain("Assistant");
+    expect(document.querySelector('[data-testid="schedule-target-worktree"]')).toBeNull();
+    await type("schedule-name", "PR check");
+    await type("schedule-prompt", "Check the open pull requests of shop and billing");
+    await click("scheduled-save");
+    expect(changes(d)).toMatchObject([{ type: "schedule.create", task: { cwd: "/cfg/assistant", target: { kind: "main" } } }]);
+    expect(q("scheduled-task")!.textContent).toContain("New Assistant session");
+  });
+
   it("shows why a task was paused, and its session", async () => {
     await render(daemon([task("a", { enabled: false, target: { kind: "session", sessionId: "s1" }, pauseReason: { code: "session_archived", message: "x" } })]));
     expect(q("scheduled-pause-reason")!.textContent).toContain("Paused: The session is archived");

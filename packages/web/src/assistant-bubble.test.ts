@@ -18,6 +18,15 @@ describe("assistant bubble", () => {
     expect(pickTarget([s("proj")])).toBeUndefined();
   });
 
+  it("a scheduled run neither takes the place of the user's own Assistant session nor counts in the badge", () => {
+    const own = { id: "own", assistant: true, archived: false, lastActivity: 1 };
+    const run = { id: "run", assistant: true, archived: false, lastActivity: 9, scheduledTaskId: "t1" };
+    expect(pickTarget([own, run] as never)).toBe("own");
+    expect(pickTarget([run] as never)).toBeUndefined();
+    expect(pickTarget([own, run] as never, "run")).toBe("run");
+    expect(bubbleBadge([own, run] as never, [], new Set(["own", "run"]))).toBe(1);
+  });
+
   it("the badge counts watched sessions' requests and unread Assistant sessions", () => {
     const list = [s("A", { assistant: true }), s("W", { watchedBy: "A" }), s("X"), s("Z", { watchedBy: "A", archived: true })];
     expect(bubbleBadge(list, [w("W"), w("X"), w("Z")], new Set())).toBe(1);
