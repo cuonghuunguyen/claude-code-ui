@@ -528,6 +528,8 @@ export default {
   "side.mismatch": "Claude UI {remote} ở đó, {local} ở đây: hai bên không dùng chung được.",
   "side.mismatchNewer": "Claude UI {remote} ở đó, {local} ở đây: hãy cập nhật Claude UI này.",
   "side.updatePending": "Chờ cập nhật: cập nhật khi không có gì chạy",
+  "side.updateDownloading": "Đang cập nhật: đang tải xuống…",
+  "side.updating": "Đang cập nhật…",
   "side.couldNotStart": "Không khởi động được",
   "side.needsUpdate": "Cần cập nhật",
   "side.notRunning": "Không chạy",

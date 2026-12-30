@@ -78,6 +78,9 @@ describe("sideStatus", () => {
   });
   it("an SSH Side whose remote Daemon runs another build says update pending, with no action; a Side with a message shows it with Retry", () => {
     expect(sideStatus(side({ id: "ssh:box", state: "ready", updatePending: true }))).toEqual({ text: "Update pending: updates when nothing runs" });
+    // Not "updates when nothing runs" while this machine still downloads or installs the build.
+    expect(sideStatus(side({ state: "ready", updatePending: true, phase: "downloading" }))).toEqual({ text: "Updating: downloading…" });
+    expect(sideStatus(side({ state: "ready", updatePending: true, phase: "installing" }))).toEqual({ text: "Updating…" });
     expect(sideStatus(side({ id: "ssh:box", state: "ready" }))).toBeUndefined();
     const msg = "SSH: box stopped. Retry to start it again.";
     expect(sideStatus(side({ id: "ssh:box", state: "off", message: msg }))).toEqual({ text: msg, action: "retry" });

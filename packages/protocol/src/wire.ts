@@ -1083,7 +1083,7 @@ export type SideInfo = {
   autoStart?: true;
   /** Only `false`: the hub does not update this side's claude-ui by itself. */
   autoUpdate?: false;
-  /** Ready: the Hub there was started by an attach and runs another build; it is replaced by this build once nothing runs there. */
+  /** Ready: the Hub there was started by an attach and runs another build; it is replaced by this build once nothing runs there. With `phase`: this hub still downloads or installs the build. */
   updatePending?: true;
   /** `error`: the Hub there speaks no frame schema of ours (ADR 0009). `remoteOlder`: Update (side.updateRemote) can fix it; else this claude-ui must be updated. `remoteSchema` absent: a Hub without an attach socket. */
   mismatch?: { local: string; remote: string; localSchema: [number, number]; remoteSchema?: [number, number]; remoteOlder: boolean };
@@ -1092,7 +1092,7 @@ export type SideInfo = {
   /** A saved side the hub does not list now (a Docker container that is not running); named for Settings and the sidebar. */
   missing?: true;
 };
-/** What a starting side is doing (`SideInfo.phase`, only while `state` is `starting`). `downloading`: the hub fetches bundle parts. */
+/** What a starting side is doing (`SideInfo.phase`, only while `state` is `starting`, or `ready` with `updatePending`). `downloading`: the hub fetches bundle parts. */
 export type SidePhase = "downloading" | "packing" | "copying" | "installing" | "starting";
 /** The Docker engine as the hub sees it (`ListResult.docker`). */
 export type DockerState = "ok" | "down" | "empty";

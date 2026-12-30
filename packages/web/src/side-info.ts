@@ -36,7 +36,7 @@ const sideMessage = (m: string): Pick<SideStatus, "text" | "details"> => {
 };
 export function sideStatus(side: SideInfo | undefined): SideStatus | undefined {
   if (!side || side.id === LOCAL_SIDE) return undefined;
-  if (side.state === "ready") return side.updatePending ? { text: t("side.updatePending") } : undefined;
+  if (side.state === "ready") return side.updatePending ? { text: t(side.phase === "downloading" ? "side.updateDownloading" : side.phase ? "side.updating" : "side.updatePending") } : undefined;
   if (side.state === "starting") return { text: t("side.starting") };
   if (side.state === "reconnecting") return { text: t("side.reconnecting") };
   // The Hub there cannot work with this one (ADR 0009): both versions; Update only when the one there is older.

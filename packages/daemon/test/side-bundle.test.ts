@@ -249,6 +249,36 @@ describe("parts", () => {
     expect(log).toContain("https://r/claude.tgz");
   });
 
+  it("a new version takes an equal part from another version's cache; a different or corrupted one is downloaded", { tags: ["regression"] }, async () => {
+    const root = join(tmp("reuse-"), "claude-ui", "side");
+    const old = join(root, "1.0.0", "linux-x64");
+    mkdirSync(old, { recursive: true });
+    const [same, changed, bad] = ["same", "new", "bad"].map((x) => Buffer.from(x));
+    writeFileSync(join(old, "same.tgz"), same!);
+    writeFileSync(join(old, "same.tgz.integrity"), sha512(same!));
+    writeFileSync(join(old, "changed.tgz"), "old");
+    writeFileSync(join(old, "changed.tgz.integrity"), sha512("old"));
+    writeFileSync(join(old, "bad.tgz"), "corrupted");
+    writeFileSync(join(old, "bad.tgz.integrity"), sha512(bad!));
+    const tarballs: string[] = [];
+    let announced = 0;
+    const bodies: Record<string, Buffer> = { same: same!, changed: changed!, bad: bad! };
+    const f = (async (u: string) => {
+      const name = Object.keys(bodies).find((n) => u.includes(n))!;
+      if (!u.endsWith(".tgz")) return new Response(JSON.stringify({ dist: { tarball: `https://registry.example.com/${name}.tgz`, integrity: sha512(bodies[name]!) } }));
+      tarballs.push(name);
+      return new Response(new Uint8Array(bodies[name]!));
+    }) as typeof fetch;
+    const part = (name: string) => ({ file: `${name}.tgz`, label: name, registryPackage: { name, version: "1.0.0" } });
+    const dir = join(root, "1.1.0", "linux-x64");
+    await ensureParts({ dir, parts: [part("same")], fetch: f, onDownload: () => announced++ });
+    expect({ tarballs, announced }).toEqual({ tarballs: [], announced: 0 });
+    await ensureParts({ dir, parts: ["same", "changed", "bad"].map(part), fetch: f, onDownload: () => announced++ });
+    expect({ tarballs, announced }).toEqual({ tarballs: ["changed", "bad"], announced: 1 });
+    for (const n of Object.keys(bodies)) expect(readFileSync(join(dir, `${n}.tgz`))).toEqual(bodies[n]);
+    expect(readdirSync(dir).filter((n) => n.includes(".partial"))).toEqual([]);
+  });
+
   it("a download that does not match its checksum is refused and not kept", async () => {
     const dir = tmp("parts-");
     await expect(ensureParts({ dir, parts: parts(), registry: "https://r", fetch: fakeFetch({ ...files, "https://n/node.tgz": "evil" }) })).rejects.toThrow(/Node\.js.*checksum/);

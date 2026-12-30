@@ -7,8 +7,9 @@
 // inlined packages' license texts. Nothing is re-hosted: the hub downloads, the container gets a copy.
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { NODE_MIN } from "@claude-ui/protocol";
@@ -164,7 +165,7 @@ async function download(f: typeof fetch, url: string, to: string) {
 
 /**
  * Makes every part present and verified in `dir`: a cached part that matches is used as it is; a missing or mismatching one is
- * downloaded (`onDownload` once, before the first download) into a `.partial` file, checked, then renamed. A registry part's
+ * copied from another version's folder when that has an equal one (`reuse`), else downloaded (`onDownload` once, before the first download) into a `.partial` file, checked, then renamed. A registry part's
  * integrity comes from the pin or from the registry (kept as `<file>.integrity` so a cached part is checked offline too).
  * Rejects with a full sentence naming the cause (could not download, checksum mismatch, could not keep it in the cache); a bad file is never kept.
  * Concurrent calls for the same `dir` and the same parts (two distros, a distro and a container) share one run: each caller's `onDownload` is
@@ -195,6 +196,33 @@ export function removeStale(dir: string, prefix: string, ageMs: number) {
   }
 }
 
+/**
+ * Copies an equal part from another version's folder (`<side cache>/<version>/<target>`) to `to`: most releases keep Node.js, node-pty and
+ * the 160 MB Claude Code package. Only a copy that matches `check` counts; any failure means a download.
+ */
+async function reuse(dir: string, name: string, check: { sha256?: string; integrity?: string }, to: string): Promise<boolean> {
+  const root = dirname(dirname(resolve(dir)));
+  if (!isSideCache(root)) return false;
+  let versions: string[] = [];
+  try {
+    versions = readdirSync(root);
+  } catch {}
+  for (const v of versions) {
+    const from = join(root, v, basename(dir), name);
+    if (v === basename(dirname(resolve(dir))) || !existsSync(from)) continue;
+    try {
+      // Another package version: no need to hash it.
+      if (check.integrity && existsSync(`${from}.integrity`) && readFileSync(`${from}.integrity`, "utf8").trim() !== check.integrity) continue;
+      await copyFile(from, to);
+      if (await matches(to, check)) return true;
+    } catch {
+      // Pruned meanwhile or not readable: the next one, else a download.
+    }
+    rmSync(to, { force: true });
+  }
+  return false;
+}
+
 const NO_COPY = "has no verified copy of it";
 async function ensureOnce(o: { dir: string; parts: Part[]; registry?: string; fetch?: typeof fetch; onDownload?: () => void }): Promise<Record<string, string>> {
   const f = o.fetch ?? fetch;
@@ -214,7 +242,6 @@ async function ensureOnce(o: { dir: string; parts: Part[]; registry?: string; fe
         out[p.file] = file;
         continue;
       }
-      if (!announced) (announced = true), o.onDownload?.();
       removeStale(o.dir, `${p.file}.partial-`, 3_600_000);
       let url = p.url;
       let check = known && (p.sha256 || p.integrity) ? known : undefined;
@@ -231,7 +258,10 @@ async function ensureOnce(o: { dir: string; parts: Part[]; registry?: string; fe
             check = { integrity: meta.dist.integrity };
           }
         }
-        await download(f, url!, partial);
+        if (!check || !(await reuse(o.dir, p.file, check, partial))) {
+          if (!announced) (announced = true), o.onDownload?.();
+          await download(f, url!, partial);
+        }
       } catch (e) {
         rmSync(partial, { force: true });
         if (isFsError(e)) throw e;
