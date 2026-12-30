@@ -591,6 +591,8 @@ it("a ready Side shows the download and install of its update; it waits for idle
   await done;
   expect(state(s, "wsl:A")).toMatchObject({ state: "ready", updatePending: true });
   expect(state(s, "wsl:A")!.phase).toBeUndefined();
+  // The message of a starting row must not stay on a ready one.
+  expect(state(s, "wsl:A")!.message).toBeUndefined();
   s.close();
 });
 

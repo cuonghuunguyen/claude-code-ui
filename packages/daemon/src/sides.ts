@@ -896,7 +896,7 @@ export function createSides(opts: {
     }
     const last = out.split("\n").map((l) => l.replace(/^claude-ui: /, "").trim()).filter((l) => l && !l.startsWith("CLAUDE_UI_")).at(-1);
     if (code !== 0) throw fail(last ?? `the update ended with exit code ${code}`);
-    s.message = updateText(s.label);
+    if (s.state === "starting") s.message = updateText(s.label);
     phase(undefined);
     // The Hub there installs and restarts (or retires) when idle: attach again when its pipe is gone; a Hub of this build replaces it.
     void (async () => {
