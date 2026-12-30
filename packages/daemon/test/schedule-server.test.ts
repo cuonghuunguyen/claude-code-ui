@@ -594,7 +594,16 @@ describe("a scheduled task in an existing session", { timeout: 30_000 }, () => {
 describe("a scheduled task in the Assistant", { timeout: 30_000 }, () => {
   it("starts a new Assistant session with the Assistant's tools; neither it nor a session it started changes tasks", async () => {
     const assistantDir = join(realpathSync(mkdtempSync(join(tmpdir(), "sched-asst-"))), "assistant");
-    const h = await harness({ assistantDir, query: textQuery("done") });
+    let cwd = "";
+    const history = {
+      listSessions: async () => [],
+      getSessionMessages: async () => [],
+      listSubagents: async () => [],
+      getSessionInfo: async (id: string) => ({ sessionId: id, summary: "s", cwd, lastModified: 0 }),
+      forkSession: async () => ({ sessionId: "33333333-3333-4444-8555-666666666666" }),
+    };
+    const h = await harness({ assistantDir, query: textQuery("done"), history: history as never });
+    cwd = h.dir;
     const list = (await h.client.request({ type: "session.list" })).result;
     // The default Engine is one the Assistant cannot run on.
     h.appSettings.set({ sessions: { engine: "codex" } } as never);
@@ -617,6 +626,12 @@ describe("a scheduled task in the Assistant", { timeout: 30_000 }, () => {
     const child = JSON.parse(await own.call("session_start", { project: h.dir, prompt: "fix it" })).sessionId as string;
     expect(child).not.toBe(project);
     expect((await claudeUi(cliOf(child))).scheduleTools).toEqual([]);
+    // A fork it makes of the user's session descends from the run too.
+    await h.client.request({ type: "session.prompt", sessionId: project, text: "hi", images: [] });
+    await vi.waitFor(async () => expect((await h.sessions()).find((s) => s.id === project)?.state).toBe("idle"));
+    const fork = JSON.parse(await own.call("session_fork", { sessionId: project })).sessionId as string;
+    await h.client.request({ type: "session.prompt", sessionId: fork, text: "hi", images: [] });
+    expect((await claudeUi(await vi.waitFor(() => cliOf(fork) ?? Promise.reject(new Error("no CLI"))))).scheduleTools).toEqual([]);
   });
 
   it("refuses a worktree and Codex", async () => {

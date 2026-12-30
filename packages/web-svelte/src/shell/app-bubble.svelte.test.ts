@@ -110,6 +110,17 @@ describe("assistant bubble", () => {
     });
   });
 
+  it("a look into a scheduled run leaves the bubble on the user's own Assistant session", async () => {
+    await start([item(A, "Alpha"), asst(), item(W, "Morning check", { cwd: "/cfg/assistant", assistant: true, scheduledTaskId: "t1", lastActivity: 9 })]);
+    for (const id of [W, A]) {
+      location.hash = `#${id}`;
+      await settle(250);
+    }
+    bubble()!.click();
+    await settle(250);
+    expect(overlay()?.getAttribute("data-aside-id")).toBe(ASST);
+  });
+
   it("the badge shows a watched session's request", async () => {
     await start([item(A, "Alpha"), asst(), item(W, "Watched", { watchedBy: ASST })]);
     expect(bubble()!.getAttribute("aria-label")).toBe("Assistant");

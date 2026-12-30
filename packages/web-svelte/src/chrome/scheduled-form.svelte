@@ -99,6 +99,7 @@
     form.cwd = v ?? "";
     // Always a new Assistant session.
     if (inAssistant) form.target = "main";
+    if (inAssistant && form.engine === "codex") changeEngine(undefined);
     if (form.sessionId && !sessions(form.cwd).some((s) => s.id === form.sessionId)) form.sessionId = undefined;
     errors = { ...errors, project: undefined, target: undefined, session: undefined };
   }
@@ -234,20 +235,20 @@
   </ScheduledField>
 
   {#if !inAssistant}
-  <fieldset class="flex flex-col gap-1" aria-describedby={gitless ? "schedule-target-reason" : undefined}>
-    <legend class="mb-1 font-medium text-sm">{t("schedule.form.target")}</legend>
-    <div class="flex flex-wrap gap-2">
-      {#each targets as kind (kind)}
-        {@const off = kind === "worktree" && gitless}
-        <label class="flex min-h-8 cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring max-md:min-h-11 pointer-coarse:min-h-11 {off ? 'cursor-not-allowed text-muted-foreground' : ''}">
-          <input id="schedule-target-{kind}" type="radio" name="schedule-target" value={kind} disabled={off} bind:group={form.target} onchange={() => (errors = { ...errors, target: undefined, session: undefined })} data-testid="schedule-target-{kind}" />
-          {t(`schedule.target.${kind}`)}
-        </label>
-      {/each}
-    </div>
-    {#if gitless}<p id="schedule-target-reason" class="text-muted-foreground text-xs" data-testid="schedule-target-reason">{t("schedule.target.notGit")}</p>{/if}
-    {#if errors.target}<p class="text-destructive text-xs" role="alert" data-testid="schedule-target-error">{errors.target}</p>{/if}
-  </fieldset>
+    <fieldset class="flex flex-col gap-1" aria-describedby={gitless ? "schedule-target-reason" : undefined}>
+      <legend class="mb-1 font-medium text-sm">{t("schedule.form.target")}</legend>
+      <div class="flex flex-wrap gap-2">
+        {#each targets as kind (kind)}
+          {@const off = kind === "worktree" && gitless}
+          <label class="flex min-h-8 cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring max-md:min-h-11 pointer-coarse:min-h-11 {off ? 'cursor-not-allowed text-muted-foreground' : ''}">
+            <input id="schedule-target-{kind}" type="radio" name="schedule-target" value={kind} disabled={off} bind:group={form.target} onchange={() => (errors = { ...errors, target: undefined, session: undefined })} data-testid="schedule-target-{kind}" />
+            {t(`schedule.target.${kind}`)}
+          </label>
+        {/each}
+      </div>
+      {#if gitless}<p id="schedule-target-reason" class="text-muted-foreground text-xs" data-testid="schedule-target-reason">{t("schedule.target.notGit")}</p>{/if}
+      {#if errors.target}<p class="text-destructive text-xs" role="alert" data-testid="schedule-target-error">{errors.target}</p>{/if}
+    </fieldset>
   {/if}
 
   {#if own}

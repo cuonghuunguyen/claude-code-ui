@@ -143,6 +143,21 @@ describe("Scheduled page", () => {
     expect(q("scheduled-task")!.textContent).toContain("New Assistant session");
   });
 
+  it("a move to the Assistant drops what it cannot run with", async () => {
+    const d = daemon([task("a", { target: { kind: "worktree" }, engine: "codex" })]);
+    d.replies["schedule.update"] = () => ({ task: task("a", { cwd: "/cfg/assistant" }) });
+    await render(d, { assistantCwd: "/cfg/assistant" });
+    await click("scheduled-row");
+    await click("scheduled-edit");
+    q("schedule-project-select")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    await settle();
+    const option = q("schedule-project-/cfg/assistant")!;
+    for (const type of ["pointermove", "pointerdown", "pointerup", "click"]) option.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+    await settle();
+    await click("scheduled-save");
+    expect(changes(d)).toMatchObject([{ type: "schedule.update", patch: { cwd: "/cfg/assistant", target: { kind: "main" }, engine: null } }]);
+  });
+
   it("shows why a task was paused, and its session", async () => {
     await render(daemon([task("a", { enabled: false, target: { kind: "session", sessionId: "s1" }, pauseReason: { code: "session_archived", message: "x" } })]));
     expect(q("scheduled-pause-reason")!.textContent).toContain("Paused: The session is archived");

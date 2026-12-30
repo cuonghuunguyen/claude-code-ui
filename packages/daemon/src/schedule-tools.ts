@@ -280,9 +280,10 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
   }
 
   const own = (v: View) => v.target.kind === "session";
-  const modeWords = (v: View) => (own(v) ? "The session's own" : v.mode ? MODE_NAMES[v.mode] : v.engine === "opencode" ? MODE_NAMES.config : "Project default");
-  const engineWords = (v: View) => own(v) ? "The session's own" : [v.engine ? ENGINE_NAMES[v.engine] : "Project default", v.model && `model ${v.model}`, v.effort && `effort ${v.effort}`].filter(Boolean).join(", ");
-  const projectWords = (v: View) => (inAssistant(v.cwd) ? "None: the Assistant, with the projects it has access to" : `${v.project} (${v.cwd})`);
+  const unsetWords = (v: View) => (inAssistant(v.cwd) ? "Default" : "Project default");
+  const modeWords = (v: View) => (own(v) ? "The session's own" : v.mode ? MODE_NAMES[v.mode] : v.engine === "opencode" ? MODE_NAMES.config : unsetWords(v));
+  const engineWords = (v: View) => own(v) ? "The session's own" : [v.engine ? ENGINE_NAMES[v.engine] : unsetWords(v), v.model && `model ${v.model}`, v.effort && `effort ${v.effort}`].filter(Boolean).join(", ");
+  const projectWords = (v: View) => (inAssistant(v.cwd) ? `None: the Assistant, with the projects it has access to on ${v.engine ? ENGINE_NAMES[v.engine] : "its engine"}` : `${v.project} (${v.cwd})`);
   const whenWords = (v: View) => `${scheduleWords(v.schedule)} (${v.timeZone})`;
   const runInWords = (v: View) => inAssistant(v.cwd) ? "New Assistant session" : ({ session: "Existing session", worktree: "New worktree", main: "Project folder" })[v.target.kind];
   function nextWords(op: Op, v: View) {
@@ -368,6 +369,7 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
     ...(r.sessionId && { sessionId: r.sessionId }),
   });
   function row(t: ScheduledTaskRow, project: string, max = 200, side?: string) {
+    const unset = inAssistant(t.cwd) ? "default" : UNSET;
     return {
       taskId: t.id,
       name: t.name,
@@ -381,10 +383,10 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
       state: t.active ? "running" : t.enabled ? "active" : "paused",
       runIn: inAssistant(t.cwd) ? "assistant" : { session: "existing session", worktree: "new worktree", main: "project" }[t.target.kind],
       ...(t.target.kind === "session" && { targetSessionId: t.target.sessionId }),
-      engine: t.engine ?? (t.target.kind === "session" ? OWN : UNSET),
-      model: t.model ?? (t.target.kind === "session" ? OWN : UNSET),
-      effort: t.effort ?? (t.target.kind === "session" ? OWN : UNSET),
-      mode: t.mode ?? (t.target.kind === "session" ? OWN : UNSET),
+      engine: t.engine ?? (t.target.kind === "session" ? OWN : unset),
+      model: t.model ?? (t.target.kind === "session" ? OWN : unset),
+      effort: t.effort ?? (t.target.kind === "session" ? OWN : unset),
+      mode: t.mode ?? (t.target.kind === "session" ? OWN : unset),
       ...(t.endAt && { endAt: t.endAt }),
       ...(t.pauseReason && { pauseReason: t.pauseReason.message }),
       prompt: cut(t.prompt, max),

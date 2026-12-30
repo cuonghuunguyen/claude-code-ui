@@ -265,7 +265,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
         if ("unavailable" in forked) throw new ToolError(forked.unavailable);
         // The fork starts with the settings of its source, as `session.fork` does.
         const src = s.info();
-        deps.links.set(forked.id, { assistantId: ctx.sessionId, model: src.model, permissionMode: src.permissionMode, effort: src.effort, ...(src.agent && { agent: src.agent }), ...deps.inheritSchedule?.(s.id) });
+        deps.links.set(forked.id, { assistantId: ctx.sessionId, model: src.model, permissionMode: src.permissionMode, effort: src.effort, ...(src.agent && { agent: src.agent }), ...deps.inheritSchedule?.(s.id), ...deps.inheritSchedule?.(ctx.sessionId) });
         changed();
         return { sessionId: forked.id };
       },

@@ -23,7 +23,6 @@ describe("assistant bubble", () => {
     const run = { id: "run", assistant: true, archived: false, lastActivity: 9, scheduledTaskId: "t1" };
     expect(pickTarget([own, run] as never)).toBe("own");
     expect(pickTarget([run] as never)).toBeUndefined();
-    expect(pickTarget([own, run] as never, "run")).toBe("run");
     expect(bubbleBadge([own, run] as never, [], new Set(["own", "run"]))).toBe(1);
   });
 
