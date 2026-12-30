@@ -569,6 +569,31 @@ describe("updateRemote", () => {
   });
 });
 
+it("a ready Side shows the download and install of its update; it waits for idle only once the Hub there was asked", { tags: ["regression"] }, async () => {
+  const p = pipe();
+  p.out({ ...READY, startedBy: "attach" });
+  const u = pipe();
+  let downloaded = () => {};
+  const spawn = async (_id: string, o: { run?: string; phase: (p: string) => void }) => {
+    if (!o.run) return p.proc;
+    o.phase("downloading");
+    await new Promise<void>((r) => (downloaded = r));
+    return u.proc;
+  };
+  const s = createSides({ targets: [wslSide("A")], spawn: spawn as never, reconnectMs: [60_000] });
+  await s.start("wsl:A");
+  const done = s.updateRemote("wsl:A");
+  expect(state(s, "wsl:A")).toMatchObject({ state: "ready", updatePending: true, phase: "downloading" });
+  downloaded();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(state(s, "wsl:A")).toMatchObject({ updatePending: true, phase: "installing" });
+  u.exit(0);
+  await done;
+  expect(state(s, "wsl:A")).toMatchObject({ state: "ready", updatePending: true });
+  expect(state(s, "wsl:A")!.phase).toBeUndefined();
+  s.close();
+});
+
 describe("side.updateRemote message", () => {
   it("unknown_side, bad_request (nothing to update), side_failed, and {} on success", async () => {
     const p = pipe();

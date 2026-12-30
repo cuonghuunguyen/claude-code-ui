@@ -872,15 +872,22 @@ export function createSides(opts: {
     if (!s.mismatch?.remoteOlder && !(s.state === "ready" && s.startedBy === "attach")) throw new Error("nothing to update");
     s.updatingRemote = true;
     const from = s.state === "ready" ? s.gen : undefined;
-    Object.assign(s, { state: s.state === "ready" ? "ready" : "starting", message: updateText(s.label) });
+    // Until the Hub there is asked, this machine downloads and installs the build: the row says that (`phase`), not "when nothing runs".
+    Object.assign(s, { state: s.state === "ready" ? "ready" : "starting", message: undefined, phase: "installing" });
     delete s.mismatch;
     if (s.state === "ready") s.updatePending = true;
     changed();
-    const fail = (message: string) => (delete s.updatingRemote, delete s.updatePending, Object.assign(s, { state: "error", message: `${s.label}: ${message}` }), changed(), new Error(message));
+    const phase = (p: SidePhase | undefined) => {
+      if (p) s.phase = p;
+      else delete s.phase;
+      changed();
+    };
+    const fail = (message: string) => (delete s.updatingRemote, delete s.updatePending, delete s.phase, Object.assign(s, { state: "error", message: `${s.label}: ${message}` }), changed(), new Error(message));
     let out = "";
     let code: number | null;
     try {
-      const proc = await opts.spawn(id, { setup: "needed", run: "update", phase: () => {} });
+      const proc = await opts.spawn(id, { setup: "needed", run: "update", phase });
+      phase("installing");
       proc.stdout.on("data", (d: Buffer) => (out = (out + d).slice(-2000)));
       proc.stderr.on("data", (d: Buffer) => (out = (out + d).slice(-2000)));
       code = await new Promise<number | null>((r) => proc.on("exit", r));
@@ -889,6 +896,8 @@ export function createSides(opts: {
     }
     const last = out.split("\n").map((l) => l.replace(/^claude-ui: /, "").trim()).filter((l) => l && !l.startsWith("CLAUDE_UI_")).at(-1);
     if (code !== 0) throw fail(last ?? `the update ended with exit code ${code}`);
+    s.message = updateText(s.label);
+    phase(undefined);
     // The Hub there installs and restarts (or retires) when idle: attach again when its pipe is gone; a Hub of this build replaces it.
     void (async () => {
       let downAt = Date.now();
@@ -1262,7 +1271,7 @@ export function createSides(opts: {
     /** Every side, local first. */
     list: (): SideInfo[] => [
       { id: LOCAL_SIDE, label: opts.localLabel ?? "Windows", state: "ready" },
-      ...[...sides.values()].map(({ id, label, state, message, phase, bundle, fallback, nodeNote, update, updatePending, mismatch }) => ({ id, label, state, ...(message && { message }), ...(mismatch && { mismatch }), ...(phase && state === "starting" && { phase }), ...(bundle && state === "starting" && { bundle }), ...(fallback && (state === "starting" || state === "error" || (state === "off" && update)) && { fallback }), ...(nodeNote && state === "starting" && { nodeNote }), ...(saved.has(id) && { autoStart: true as const }), ...(updatePending && state === "ready" && { updatePending: true as const }), ...(saved.get(id)?.update === false && { autoUpdate: false as const }), ...(update && state === "off" && { update: true as const }) })),
+      ...[...sides.values()].map(({ id, label, state, message, phase, bundle, fallback, nodeNote, update, updatePending, mismatch }) => ({ id, label, state, ...(message && { message }), ...(mismatch && { mismatch }), ...(phase && (state === "starting" || (state === "ready" && updatePending)) && { phase }), ...(bundle && state === "starting" && { bundle }), ...(fallback && (state === "starting" || state === "error" || (state === "off" && update)) && { fallback }), ...(nodeNote && state === "starting" && { nodeNote }), ...(saved.has(id) && { autoStart: true as const }), ...(updatePending && state === "ready" && { updatePending: true as const }), ...(saved.get(id)?.update === false && { autoUpdate: false as const }), ...(update && state === "off" && { update: true as const }) })),
       ...[...saved.keys()].filter((id) => !sides.has(id)).map(missingRow),
     ],
     /** "Start with Claude UI" / "Update automatically" (side.prefs). False: no such side. Turning start on starts nothing now. */

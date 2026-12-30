@@ -36,7 +36,7 @@
     {@const local = r.id === LOCAL_SIDE}
     {@const title = sideTitle(r, names)}
     {@const st = local ? undefined : sideStatus(r)}
-    {@const status = local ? "" : r.state === "ready" ? (r.updatePending ? t("side.updatePending") : t("settings.sides.running")) : (st?.text ?? "")}
+    {@const status = local ? "" : (st?.text ?? (r.state === "ready" ? t("settings.sides.running") : ""))}
     {@const sub = title !== r.label ? [r.label, status].filter(Boolean).join(" · ") : status}
     {@const icon = names[r.id]?.icon}
     <div class={cn("grid items-center gap-3 border-t py-2 max-md:min-h-11", local && !rows.length ? "grid-cols-1" : "grid-cols-[1fr_5.5rem_5.5rem]")} data-testid="settings-side-{r.id}">

@@ -526,6 +526,8 @@ export default {
   "side.mismatch": "Claude UI {remote} there, {local} here: they cannot work together.",
   "side.mismatchNewer": "Claude UI {remote} there, {local} here: update this Claude UI.",
   "side.updatePending": "Update pending: updates when nothing runs",
+  "side.updateDownloading": "Updating: downloading…",
+  "side.updating": "Updating…",
   "side.couldNotStart": "Could not start",
   "side.needsUpdate": "Needs an update",
   "side.notRunning": "Not running",
