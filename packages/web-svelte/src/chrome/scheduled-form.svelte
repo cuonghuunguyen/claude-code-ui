@@ -42,6 +42,7 @@
     session?: { id: string; cwd: string };
     sessions: (cwd: string) => { id: string; title: string }[];
     projects: string[];
+    assistantCwd?: string;
     defaultProject: string | undefined;
     request: (m: unknown) => Promise<unknown>;
     run: ScheduleRunOptions;
@@ -51,9 +52,9 @@
     onCancel: () => void;
     onOpenProject: () => void;
   };
-  let { task, current, features: hubFeatures, sides, sideOf, sideName, session, sessions, projects, defaultProject, request, run, now, dirty = $bindable(false), onSaved, onCancel, onOpenProject }: Props = $props();
+  let { task, current, features: hubFeatures, sides, sideOf, sideName, session, sessions, projects, assistantCwd, defaultProject, request, run, now, dirty = $bindable(false), onSaved, onCancel, onOpenProject }: Props = $props();
 
-  const first = untrack(() => (task ? formOf(task) : emptyForm({ cwd: defaultProject ?? "", timeZone: browserZone(), now: Date.now(), session })));
+  const first = untrack(() => (task ? formOf(task) : emptyForm({ cwd: defaultProject ?? assistantCwd ?? "", timeZone: browserZone(), now: Date.now(), session })));
   let form = $state<Form>({ ...first, when: { ...first.when } });
   const initial = JSON.stringify(first);
   $effect(() => {
@@ -86,6 +87,8 @@
   const endProblem = $derived(ends ? (errors.end ?? formErrors(form, now, task).end) : undefined);
   const preview = $derived(scheduleProblem || scheduleError(spec, form.timeZone) ? [] : nextRuns(spec, form.timeZone, now, 3, ends && form.endAt ? form.endAt : undefined));
 
+  const inAssistant = $derived(!!assistantCwd && form.cwd === assistantCwd);
+  const unset = $derived(t(inAssistant ? "schedule.form.defaultAssistant" : "schedule.form.default"));
   const own = $derived(form.target === "session");
   const targets = $derived(features.includes("sessionTarget") || own ? (["main", "worktree", "session"] as const) : (["main", "worktree"] as const));
   const listed = $derived(own ? sessions(form.cwd) : []);
@@ -94,12 +97,16 @@
 
   function changeProject(v: string | undefined) {
     form.cwd = v ?? "";
+    // Always a new Assistant session.
+    if (inAssistant) form.target = "main";
+    if (inAssistant && form.engine === "codex") changeEngine(undefined);
     if (form.sessionId && !sessions(form.cwd).some((s) => s.id === form.sessionId)) form.sessionId = undefined;
     errors = { ...errors, project: undefined, target: undefined, session: undefined };
   }
 
   const projectOptions = $derived(
-    [...new Set([...projects.filter((p) => !task || sideOf(p) === side), ...(form.cwd ? [form.cwd] : [])])].map((p) => {
+    [...new Set([...(assistantCwd && (!task || side === LOCAL_SIDE) ? [assistantCwd] : []), ...projects.filter((p) => !task || sideOf(p) === side), ...(form.cwd ? [form.cwd] : [])])].map((p) => {
+      if (p === assistantCwd) return { value: p, label: t("assistant.name"), detail: t("schedule.form.assistantDetail") };
       const id = task ? side : sideOf(p);
       if (id === LOCAL_SIDE) return { value: p, label: projectName(p), detail: p };
       const old = sides.find((s) => s.side === id)?.state === "old";
@@ -126,7 +133,7 @@
   $effect(() => {
     const [cwd, at] = [form.cwd, side];
     gitless = false;
-    if (!cwd) return;
+    if (!cwd || inAssistant) return;
     let stale = false;
     untrack(() =>
       request({ type: "git.status", cwd, ...(at !== LOCAL_SIDE && { side: at }) }).then(
@@ -216,7 +223,7 @@
     {/snippet}
   </ScheduledField>
 
-  <ScheduledField id="schedule-project" label={t("schedule.form.project")} error={errors.project} hint={blocked ?? (machine?.attachStarted ? t("schedule.side.idle", { side: sideName(side) }) : undefined)}>
+  <ScheduledField id="schedule-project" label={t("schedule.form.project")} error={errors.project} hint={blocked ?? (inAssistant ? t("schedule.form.assistantHint") : machine?.attachStarted ? t("schedule.side.idle", { side: sideName(side) }) : undefined)}>
     {#snippet children(c)}
       {#if projectOptions.length}
         <ScheduledSelect {...c} value={form.cwd || undefined} options={projectOptions} onChange={changeProject} />
@@ -227,20 +234,22 @@
     {/snippet}
   </ScheduledField>
 
-  <fieldset class="flex flex-col gap-1" aria-describedby={gitless ? "schedule-target-reason" : undefined}>
-    <legend class="mb-1 font-medium text-sm">{t("schedule.form.target")}</legend>
-    <div class="flex flex-wrap gap-2">
-      {#each targets as kind (kind)}
-        {@const off = kind === "worktree" && gitless}
-        <label class="flex min-h-8 cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring max-md:min-h-11 pointer-coarse:min-h-11 {off ? 'cursor-not-allowed text-muted-foreground' : ''}">
-          <input id="schedule-target-{kind}" type="radio" name="schedule-target" value={kind} disabled={off} bind:group={form.target} onchange={() => (errors = { ...errors, target: undefined, session: undefined })} data-testid="schedule-target-{kind}" />
-          {t(`schedule.target.${kind}`)}
-        </label>
-      {/each}
-    </div>
-    {#if gitless}<p id="schedule-target-reason" class="text-muted-foreground text-xs" data-testid="schedule-target-reason">{t("schedule.target.notGit")}</p>{/if}
-    {#if errors.target}<p class="text-destructive text-xs" role="alert" data-testid="schedule-target-error">{errors.target}</p>{/if}
-  </fieldset>
+  {#if !inAssistant}
+    <fieldset class="flex flex-col gap-1" aria-describedby={gitless ? "schedule-target-reason" : undefined}>
+      <legend class="mb-1 font-medium text-sm">{t("schedule.form.target")}</legend>
+      <div class="flex flex-wrap gap-2">
+        {#each targets as kind (kind)}
+          {@const off = kind === "worktree" && gitless}
+          <label class="flex min-h-8 cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring max-md:min-h-11 pointer-coarse:min-h-11 {off ? 'cursor-not-allowed text-muted-foreground' : ''}">
+            <input id="schedule-target-{kind}" type="radio" name="schedule-target" value={kind} disabled={off} bind:group={form.target} onchange={() => (errors = { ...errors, target: undefined, session: undefined })} data-testid="schedule-target-{kind}" />
+            {t(`schedule.target.${kind}`)}
+          </label>
+        {/each}
+      </div>
+      {#if gitless}<p id="schedule-target-reason" class="text-muted-foreground text-xs" data-testid="schedule-target-reason">{t("schedule.target.notGit")}</p>{/if}
+      {#if errors.target}<p class="text-destructive text-xs" role="alert" data-testid="schedule-target-error">{errors.target}</p>{/if}
+    </fieldset>
+  {/if}
 
   {#if own}
     <ScheduledField id="schedule-session" label={t("schedule.form.session")} hint={t("schedule.form.sessionHint")} error={errors.session}>
@@ -324,24 +333,24 @@
     <div class="grid gap-3 @lg:grid-cols-2">
       <ScheduledField id="schedule-engine" label={t("schedule.form.engine")} optional>
         {#snippet children(c)}
-          <ScheduledSelect {...c} value={form.engine} options={engineOptions} unset={t("schedule.form.defaultValue", { value: ENGINE_NAME[run.defaultEngine(form.cwd)] })} onChange={changeEngine} />
+          <ScheduledSelect {...c} value={form.engine} options={engineOptions} unset={t(inAssistant ? "schedule.form.defaultAssistantValue" : "schedule.form.defaultValue", { value: ENGINE_NAME[run.defaultEngine(form.cwd)] })} onChange={changeEngine} />
         {/snippet}
       </ScheduledField>
       <ScheduledField id="schedule-model" label={t("schedule.form.model")} optional>
         {#snippet children(c)}
-          <ScheduledSelect {...c} value={form.model} options={modelOptions} unset={t("schedule.form.default")} onChange={(v) => (pin(v), (form.model = v))} />
+          <ScheduledSelect {...c} value={form.model} options={modelOptions} {unset} onChange={(v) => (pin(v), (form.model = v))} />
         {/snippet}
       </ScheduledField>
       {#if effortChoices.length}
         <ScheduledField id="schedule-effort" label={t("schedule.form.effort")} optional>
           {#snippet children(c)}
-            <ScheduledSelect {...c} value={form.effort} options={effortChoices} unset={t("schedule.form.default")} onChange={(v) => (pin(v), (form.effort = v as Effort | undefined))} />
+            <ScheduledSelect {...c} value={form.effort} options={effortChoices} {unset} onChange={(v) => (pin(v), (form.effort = v as Effort | undefined))} />
           {/snippet}
         </ScheduledField>
       {/if}
       <ScheduledField id="schedule-mode" label={t("schedule.form.mode")} optional hint={t(features.includes("permissionTimeout") ? "schedule.form.modeHintTimeout" : "schedule.form.modeHint")}>
         {#snippet children(c)}
-          <ScheduledSelect {...c} value={form.mode} options={modeOptions} unset={t("schedule.form.default")} onChange={(v) => (form.mode = v as PermissionMode | undefined)} />
+          <ScheduledSelect {...c} value={form.mode} options={modeOptions} {unset} onChange={(v) => (form.mode = v as PermissionMode | undefined)} />
         {/snippet}
       </ScheduledField>
     </div>

@@ -28,6 +28,15 @@ Say it in any session, for example "Every weekday at 9 triage new issues". The a
 
 Pick **Existing session**, or use **Schedule in this session** in the session's menu. Each run adds a turn to that session with its own engine, model, effort and permission mode, so it keeps the earlier context. A run is skipped while the session works or waits for you. Deleting or archiving the session pauses the task and shows why.
 
+## Work across several projects
+
+Pick **Assistant** as the project. Each run is a new [Assistant](assistant) session, so one task can look at several projects, for example "Check the open pull requests and the last builds of *shop* and *billing*, and tell me what needs me".
+
+- Name the projects in the prompt, and what to do there.
+- The run reaches only projects with **Assistant access** (Project settings).
+- Starting a session in a project asks for permission like any other action. With nobody there it is denied after the permission timeout; choose a permission mode that fits the task.
+- You can also ask the Assistant to create such a task.
+
 ## Follow the runs
 
 Each task lists its history: time, trigger, outcome and, for a skipped, failed or caught-up run, the reason. A run with a session opens it. **Run now** starts a run at once; **Pause** stops the schedule until **Resume**. A run that asks for permission shows **Needs you**. Without an answer, the request is denied after the permission timeout (**Advanced**; default 30 minutes, 0 waits without limit).

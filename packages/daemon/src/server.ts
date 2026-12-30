@@ -525,7 +525,7 @@ export function createDaemon(opts: {
     toolPolicy: (tool: string, mcpServer?: { name: string; source: string }) => assistant.toolPolicy(tool, mcpServer) ?? orchestration.toolPolicy(tool, mcpServer) ?? daemonMcp.toolPolicy(tool, mcpServer),
     settingSources: (id: string) => (assistant.isAssistant(id) ? (["user"] as ("user" | "project" | "local")[]) : undefined),
     promptContext: (id: string) => (assistant.isAssistant(id) ? () => assistant.notesContext(id) : undefined),
-    preflight: (id: string, tool: string, input: Record<string, unknown>, mcp?: { name: string; source: string }) => orchestration.preflight(id, tool, input, mcp) ?? daemonMcp.preflight(id, tool, mcp),
+    preflight: (id: string, tool: string, input: Record<string, unknown>, mcp?: { name: string; source: string }) => orchestration.preflight(id, tool, input, mcp) ?? daemonMcp.preflight(id, tool, mcp) ?? assistant.preflight(id, tool, mcp),
     permissionCard: (id: string, tool: string, input: Record<string, unknown>, mcp?: { name: string; source: string }) => assistant.permissionCard(id, tool, input, mcp) ?? orchestration.permissionCard(id, tool, input, mcp) ?? daemonMcp.permissionCard(id, tool, input, mcp),
   });
   const restoring = new Map<string, Promise<Session | undefined>>();
@@ -1711,6 +1711,7 @@ export function createDaemon(opts: {
           projects,
           real: (p) => real(p),
           allowed: (p) => allowed(p),
+          isAssistantDir: (p) => isAssistantDir(p),
         },
         { lineage, isAssistant: (id) => assistant.isAssistant(id), pluginDir: pluginDir("scheduled-tasks") },
       ),
@@ -2031,6 +2032,7 @@ export function createDaemon(opts: {
         throw new ScheduleError(refused?.code ?? "session_failed", refused?.message ?? "The session could not be opened");
       },
       sessionBusy,
+      isAssistantDir,
       allowBypass: opts.allowBypass,
     }),
     requests: (id) => (sessions.get(id)?.openRequests() ?? []).map((p) => ({ id: p.requestId, at: p.at, what: describeRequest(p).slice(0, 200) })),
@@ -2189,7 +2191,7 @@ export function createDaemon(opts: {
       engines: catalogues.all.filter((c) => !c.off?.()).map((c) => c.entry()),
       projects: open,
       recentProjects: projects.recent(listed.filter((s) => !s.assistant && !isAssistantDir(s.cwd))).filter((r) => !shown.has(r.cwd)),
-      assistant: { cwd: assistantDir },
+      assistant: { cwd: real(assistantDir) ?? assistantDir },
       worktrees,
       origins,
       // A worker of a listed coordinator shows under it, also when the user removed the worker's project.

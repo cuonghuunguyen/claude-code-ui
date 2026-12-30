@@ -28,6 +28,15 @@ Nói trong phiên bất kỳ, ví dụ "Mỗi ngày trong tuần lúc 9 giờ ph
 
 Chọn **Phiên có sẵn**, hoặc dùng **Lên lịch trong phiên này** trong menu của phiên. Mỗi lần chạy thêm một lượt vào phiên đó với engine, mô hình, mức suy luận và chế độ quyền của chính phiên, nên giữ được ngữ cảnh trước đó. Lần chạy bị bỏ qua khi phiên đang làm việc hoặc chờ bạn. Xóa hoặc lưu trữ phiên sẽ tạm dừng tác vụ và hiện lý do.
 
+## Làm việc trên nhiều dự án {#work-across-several-projects}
+
+Chọn **Trợ lý** ở ô dự án. Mỗi lần chạy là một phiên [Trợ lý](assistant) mới, nên một tác vụ xem được nhiều dự án, ví dụ "Kiểm tra các pull request đang mở và bản build gần nhất của *shop* và *billing*, cho tôi biết việc nào cần tôi".
+
+- Ghi tên các dự án và việc cần làm trong prompt.
+- Lần chạy chỉ vào được dự án đã bật quyền truy cập cho Trợ lý (Cài đặt dự án).
+- Mở phiên trong một dự án cũng xin quyền như mọi thao tác khác. Không có ai trả lời thì yêu cầu bị từ chối sau thời hạn chờ quyền; hãy chọn chế độ quyền hợp với tác vụ.
+- Bạn cũng có thể nhờ Trợ lý tạo tác vụ này.
+
 ## Theo dõi các lần chạy {#follow-the-runs}
 
 Mỗi tác vụ có lịch sử: thời điểm, cách kích hoạt, kết quả và, với lần bị bỏ qua, thất bại hoặc chạy bù, lý do. Lần chạy có phiên thì mở được phiên đó. **Chạy ngay** chạy tức thì; **Tạm dừng** ngừng lịch đến khi **Tiếp tục**. Lần chạy cần xin quyền làm tác vụ hiện **Cần bạn**. Không có trả lời thì yêu cầu bị từ chối sau thời hạn chờ quyền (**Nâng cao**; mặc định 30 phút, 0 là chờ không giới hạn).

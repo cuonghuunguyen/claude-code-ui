@@ -24,12 +24,12 @@ export function createBubble(app: App): BubbleSlice {
     return () => window.removeEventListener(BUBBLE_EVENT, syncPrefs);
   });
 
-  // The Assistant session the user shows as the active tab becomes the target.
+  // The Assistant session the user shows as the active tab becomes the target; a look into a scheduled run does not change it.
   watch(
     () => app.ws.activeId,
     () => {
       const id = app.ws.activeId;
-      if (id && id !== prefs.target && app.conn.list.some((s) => s.id === id && s.assistant && !s.archived)) saveBubblePrefs({ ...loadBubblePrefs(), target: id });
+      if (id && id !== prefs.target && app.conn.list.some((s) => s.id === id && s.assistant && !s.scheduledTaskId && !s.archived)) saveBubblePrefs({ ...loadBubblePrefs(), target: id });
     },
   );
   // After a reload the badge needs the target's view: follow it in the background once.

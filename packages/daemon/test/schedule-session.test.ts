@@ -31,6 +31,9 @@ const ZONE = "Europe/Prague";
 const NOW = Date.parse("2026-12-28T09:00:00Z");
 beforeEach(() => void (vi.useFakeTimers({ toFake: ["Date"] }), vi.setSystemTime(NOW)));
 
+/** The config folder can lie inside an added project. */
+const ASSISTANT = join(SHOP, "config", "assistant");
+
 type O = { mode?: string; agent?: string; engine?: string; cwd?: string; barred?: boolean; inTurn?: boolean };
 function setup(o: O = {}) {
   const info = { permissionMode: o.mode ?? "default", agent: o.agent, engine: o.engine ?? "claude" };
@@ -70,6 +73,7 @@ function setup(o: O = {}) {
       projects: { list: () => [SHOP, OTHER] },
       real: (p: string) => p,
       allowed: (p: string) => p,
+      isAssistantDir: (p: string) => p === ASSISTANT,
     } as never,
     { lineage, isAssistant: () => false, pluginDir: undefined },
   );
@@ -158,6 +162,16 @@ describe("a normal session", () => {
     const id = await stored({ mode });
     await call("schedule_update", { taskId: id, prompt: "Something else." });
     expect(tasks()[0]!.mode).toBe("default");
+  });
+
+  it("neither sees nor makes a task of the Assistant, also when its folder lies in the project", async () => {
+    const { call, stored, tasks } = setup();
+    mkdirSync(ASSISTANT, { recursive: true });
+    const id = await stored({ cwd: ASSISTANT });
+    expect((await call("schedules_list")).tasks).toEqual([]);
+    await expect(call("schedule_delete", { taskId: id })).rejects.toThrow("unknown scheduled task");
+    await expect(call("schedule_create", { ...weekdays, project: ASSISTANT })).rejects.toThrow("Only this project");
+    expect(tasks()).toHaveLength(1);
   });
 
   it("changes the times of a task in an existing session, not its prompt", async () => {

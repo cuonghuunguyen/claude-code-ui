@@ -18,6 +18,7 @@ const CHECK_COMMAND_MAX = 2_000;
 const TIMEOUT_MINUTES_MAX = 10_080;
 /** Optional task fields a client may send to this daemon. */
 const FEATURES: ScheduleFeature[] = ["checkCommand", "permissionTimeout", "sessionTarget", "endTime"];
+export const ASSISTANT_NO_CODEX = "The Assistant runs on Claude or OpenCode only";
 const REQUIRED = ["name", "prompt", "cwd", "target", "schedule"] as const;
 const FIELDS = [...REQUIRED, "timeZone", "engine", "model", "effort", "mode", "enabled", "checkCommand", "permissionTimeoutMinutes", "endAt"] as const;
 
@@ -527,10 +528,12 @@ export function createScheduler(deps: SchedulerDeps) {
       const side = deps.sideOf(path);
       if (side !== undefined) return fail("side_unsupported", `This folder is on ${side}: a task cannot move to another computer. Create it there.`);
       const real = deps.allowed(path);
-      if (!real || deps.isAssistantDir(real)) return fail("cwd_not_allowed", `outside the allowlisted roots: ${path}`);
+      if (!real) return fail("cwd_not_allowed", `outside the allowlisted roots: ${path}`);
       dir = real;
+      if (target.kind === "worktree" && deps.isAssistantDir(dir)) return fail("not_git", "The Assistant has no worktrees");
       if (target.kind === "worktree" && !deps.isRepo(dir)) return fail("not_git", "A new worktree needs a git repository");
     }
+    if (engine === "codex" && deps.isAssistantDir(dir)) return bad(ASSISTANT_NO_CODEX);
     if (o.timed) {
       const error = scheduleError(schedule, zone, now(), endAt);
       if (error) return fail("bad_schedule", error);

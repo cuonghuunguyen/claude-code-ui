@@ -102,6 +102,9 @@ export const driveTools: AssistantToolSet = (deps, access) => {
         if (off) throw new ToolError(off);
         const { model, mode, note } = resolve(ctx.sessionId, { engine, model: a.model, mode: a.mode, prompt: a.prompt });
         const s = await deps.createSession(dir.cwd, { model, permissionMode: mode, effort: a.effort }, engine);
+        // Before the prompt: its CLI reads which tools it has at the start.
+        const inherited = deps.inheritSchedule?.(ctx.sessionId);
+        if (inherited?.fromScheduled) deps.links.set(s.id, inherited);
         const watched = a.watch !== false;
         const err = await deps.sendPrompt(s, ASSISTANT_ORIGIN + a.prompt);
         if (err) throw new ToolError(`Session ${s.id} was created but its first prompt failed: ${err.message}`);
@@ -262,7 +265,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
         if ("unavailable" in forked) throw new ToolError(forked.unavailable);
         // The fork starts with the settings of its source, as `session.fork` does.
         const src = s.info();
-        deps.links.set(forked.id, { assistantId: ctx.sessionId, model: src.model, permissionMode: src.permissionMode, effort: src.effort, ...(src.agent && { agent: src.agent }), ...deps.inheritSchedule?.(s.id) });
+        deps.links.set(forked.id, { assistantId: ctx.sessionId, model: src.model, permissionMode: src.permissionMode, effort: src.effort, ...(src.agent && { agent: src.agent }), ...deps.inheritSchedule?.(s.id), ...deps.inheritSchedule?.(ctx.sessionId) });
         changed();
         return { sessionId: forked.id };
       },

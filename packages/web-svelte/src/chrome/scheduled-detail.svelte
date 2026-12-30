@@ -20,6 +20,8 @@
 
   type Props = {
     row: ScheduledTaskRow;
+    /** The task runs in the Assistant, not in a project. */
+    inAssistant?: boolean;
     state: TaskStateName;
     now: number;
     runs: ScheduledRun[] | undefined;
@@ -41,7 +43,7 @@
     attachStarted?: true;
     onConnect?: () => void;
   };
-  let { row, state, now, runs, pending, error, heading = $bindable(null), onRun, onToggle, onEdit, onDelete, onOpenSession, sessionTitle, sideName, offline, attachStarted, onConnect }: Props = $props();
+  let { row, inAssistant, state, now, runs, pending, error, heading = $bindable(null), onRun, onToggle, onEdit, onDelete, onOpenSession, sessionTitle, sideName, offline, attachStarted, onConnect }: Props = $props();
 
   const connecting = $derived(offline?.info?.state === "starting" || offline?.info?.state === "reconnecting");
   const status = $derived(offline && sideStatus(offline.info)?.text);
@@ -60,7 +62,7 @@
   const target = $derived(row.target.kind === "session" ? { id: row.target.sessionId, title: sessionTitle(row.target.sessionId) } : undefined);
   const runWith = $derived.by(() => {
     if (row.target.kind === "session") return t("schedule.detail.sessionSettings");
-    const unset = t("schedule.form.default");
+    const unset = t(inAssistant ? "schedule.form.defaultAssistant" : "schedule.form.default");
     if (!row.engine && !row.model && !row.effort && !row.mode) return unset;
     return [row.engine ? ENGINE_NAME[row.engine] : unset, row.model ?? unset, row.effort ? t(EFFORT_LABEL[row.effort]) : unset, row.mode ? t(MODE_KEYS[row.mode].label) : unset].join(" · ");
   });
@@ -124,7 +126,7 @@
     </dd>
     {@render term(t("schedule.detail.target"))}
     <dd class="[overflow-wrap:anywhere]">
-      {t(`schedule.target.${row.target.kind}`)}
+      {t(inAssistant ? "schedule.target.assistant" : `schedule.target.${row.target.kind}`)}
       {#if target?.title !== undefined}
         <button type="button" class="block cursor-pointer rounded text-left underline outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 pointer-coarse:min-h-11" onclick={() => onOpenSession(target.id)} data-testid="scheduled-target-session">{target.title}</button>
       {:else if target}

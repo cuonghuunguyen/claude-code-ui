@@ -32,16 +32,16 @@ export function saveBubblePrefs(p: BubblePrefs): void {
   window.dispatchEvent(new Event(BUBBLE_EVENT));
 }
 
-/** The Assistant session the bubble shows: the stored one while listed and not archived, else the newest not archived one. */
+/** The Assistant session the bubble shows: the stored one while listed and not archived, else the newest not archived one that no schedule started. */
 export function pickTarget(list: SessionListItem[], stored?: string): string | undefined {
   const open = list.filter((s) => s.assistant && !s.archived);
-  return (open.find((s) => s.id === stored) ?? open.sort((a, b) => b.lastActivity - a.lastActivity)[0])?.id;
+  return (open.find((s) => s.id === stored) ?? open.filter((s) => !s.scheduledTaskId).sort((a, b) => b.lastActivity - a.lastActivity)[0])?.id;
 }
 
-/** Requests of sessions an Assistant watches (not archived) plus Assistant sessions with unread output. */
+/** Requests of sessions an Assistant watches (not archived) plus Assistant sessions with unread output; a scheduled run is not in the bubble, so it does not count. */
 export function bubbleBadge(list: SessionListItem[], waiting: Waiting[], unread: ReadonlySet<string>): number {
   const watched = new Set(list.filter((s) => s.watchedBy && !s.archived).map((s) => s.id));
-  return waiting.filter((w) => watched.has(w.sessionId)).length + list.filter((s) => s.assistant && !s.archived && unread.has(s.id)).length;
+  return waiting.filter((w) => watched.has(w.sessionId)).length + list.filter((s) => s.assistant && !s.scheduledTaskId && !s.archived && unread.has(s.id)).length;
 }
 
 export const badgeText = (n: number) => (n > 99 ? "99+" : String(n));

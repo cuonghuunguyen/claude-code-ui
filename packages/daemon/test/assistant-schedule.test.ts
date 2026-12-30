@@ -24,13 +24,14 @@ const dir = (name: string) => {
 };
 const FULL = dir("shop-web");
 const NONE = dir("billing");
+const HOME = join(root, "assistant");
 const ME = "assistant-1";
 const ZONE = "Europe/Prague";
 // Monday 10:00 in Europe/Prague.
 const NOW = Date.parse("2026-12-28T09:00:00Z");
 beforeEach(() => void (vi.useFakeTimers({ toFake: ["Date"] }), vi.setSystemTime(NOW)));
 
-function setup(o: { mode?: string; full?: string[]; far?: ReturnType<typeof farSide>; noLocal?: boolean } = {}) {
+function setup(o: { mode?: string; full?: string[]; far?: ReturnType<typeof farSide>; noLocal?: boolean; info?: object; scheduled?: boolean } = {}) {
   const levels: Record<string, AccessLevel> = Object.fromEntries([...(o.noLocal ? [] : [FULL]), ...(o.full ?? [])].map((p) => [p, "full" as const]));
   const levelOf = (cwd: string): AccessLevel => levels[cwd] ?? "none";
   const access = {
@@ -52,7 +53,7 @@ function setup(o: { mode?: string; full?: string[]; far?: ReturnType<typeof farS
     allowed: (p) => p as string,
     visible: () => true,
     sideOf: () => undefined,
-    isAssistantDir: () => false,
+    isAssistantDir: (p) => p === HOME,
     isRepo: () => true,
     sessionState: () => undefined,
     hasSession: () => true,
@@ -69,9 +70,10 @@ function setup(o: { mode?: string; full?: string[]; far?: ReturnType<typeof farS
     everyMs: 0,
   });
   const deps = {
-    assistantDir: join(root, "assistant"),
+    assistantDir: HOME,
+    inheritSchedule: () => (o.scheduled ? { fromScheduled: true } : {}),
     list: async (): Promise<ListResult> => ({ sessions: [], projects: [FULL, NONE], worktrees: {}, recentProjects: [], permissionModes: [] }) as unknown as ListResult,
-    sessions: new Map([[ME, { info: () => ({ permissionMode: mode }) }]]),
+    sessions: new Map([[ME, { info: () => ({ permissionMode: mode, ...o.info }) }]]),
     real: (p: string) => p,
     models: () => [
       { value: "default", supportsAutoMode: true },
@@ -192,6 +194,46 @@ describe("schedule_create", () => {
     expect((await card("schedule_create", past)).rows.Problem).toBe("The time is in the past. The call will fail.");
     await expect(call("schedule_create", past)).rejects.toThrow("The time is in the past");
     expect(tasks()).toEqual([]);
+  });
+});
+
+describe("a task that runs in the Assistant", () => {
+  const { project: _, ...rest } = weekdays;
+  const across = { ...rest, assistant: true };
+
+  it("is made after approval without a project, on the Assistant's own engine and model, never above its mode", async () => {
+    const { call, card, tasks } = setup({ mode: "acceptEdits", info: { engine: "opencode", model: "acme/large" } });
+    const { rows } = await card("schedule_create", across);
+    expect(rows).toMatchObject({ "Run in": "New Assistant session", Engine: "OpenCode, model acme/large", "Permission mode": "Edit automatically" });
+    expect(rows.Project).toContain("the Assistant");
+    expect(rows.Problem).toBeUndefined();
+    expect(tasks()).toEqual([]);
+    expect((await call("schedule_create", across)).task).toMatchObject({ project: "Assistant", runIn: "assistant" });
+    expect(tasks()).toMatchObject([{ cwd: HOME, target: { kind: "main" }, engine: "opencode", model: "acme/large", mode: "acceptEdits" }]);
+    expect((await call("schedules_list")).tasks).toHaveLength(1);
+    expect((await setup({ mode: "bypassPermissions" }).call("schedule_create", across)).task.mode).toBe("auto");
+  });
+
+  it("moves between a project and the Assistant", async () => {
+    const { call, scheduler, tasks } = setup();
+    const { id: taskId } = (await scheduler.create({ name: "n", prompt: "p", cwd: FULL, target: { kind: "worktree" }, schedule: { kind: "manual" }, mode: "default" })) as { id: string };
+    await call("schedule_update", { taskId, assistant: true });
+    expect(tasks()[0]).toMatchObject({ cwd: HOME, target: { kind: "main" } });
+    await call("schedule_update", { taskId, project: "shop-web" });
+    expect(tasks()[0]).toMatchObject({ cwd: FULL });
+  });
+
+  it("refuses a project next to it, no place at all, a worktree and Codex before the card", async () => {
+    const { card } = setup();
+    for (const [args, why] of [[{ ...across, project: "shop-web" }, "either"], [rest, "Give `project` or"], [{ ...across, newWorktree: true }, "no worktrees"], [{ ...across, engine: "codex" }, "Claude or OpenCode only"]] as const)
+      expect((await card("schedule_create", args)).rows.Problem).toContain(why);
+  });
+
+  it("cannot change tasks from its own run", () => {
+    const { tool } = setup({ scheduled: true });
+    const refused = (name: string) => tool(name).refuse?.({ sessionId: ME, cwd: HOME });
+    for (const name of ["schedule_create", "schedule_update", "schedule_pause", "schedule_run", "schedule_delete"]) expect(refused(name), name).toContain("cannot change scheduled tasks");
+    expect(refused("schedules_list")).toBeUndefined();
   });
 });
 
