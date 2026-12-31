@@ -9,7 +9,7 @@ import type { AddonsRequest } from "./addons.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
 import { JiraError, jiraOrigin } from "./jira.ts";
 import { usesOauthToken } from "./plan-usage.ts";
-import type { ProjectRef, Settings, SettingsPatch } from "@claude-ui/protocol";
+import { VOICE_LANGS, type ProjectRef, type Settings, type SettingsPatch } from "@claude-ui/protocol";
 import { jiraOriginsInUse, jiraSettings, ownJiraUrl } from "./project-overrides.ts";
 import { overrideAccounts, withoutOverrideAccount } from "./settings.ts";
 
@@ -38,6 +38,7 @@ export type SettingsAreaContext = Pick<
   | "autoContinue"
   | "sessions"
   | "perfMon"
+  | "voice"
   | "syncRunning"
   | "addons"
   | "updater"
@@ -230,6 +231,14 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
       reply({});
     },
     "perf.clear": (_msg, { reply }) => (ctx.perfMon.clear(), reply({})),
+    "voice.install": async (msg, { reply, fail }) => {
+      if (!VOICE_LANGS.includes(msg.lang)) return fail("bad_request", `lang must be one of ${VOICE_LANGS.join(", ")}`);
+      try {
+        return reply(await ctx.voice.install(msg.lang));
+      } catch (e) {
+        return fail("voice_failed", (e as Error).message);
+      }
+    },
     "settings.get": (_msg, { reply }) => reply(ctx.settingsReply()),
     "jira.token": jiraToken,
     "claude.account.add": accountAdd,

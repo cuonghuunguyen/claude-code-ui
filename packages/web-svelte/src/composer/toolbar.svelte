@@ -43,6 +43,8 @@
     agentsFailed?: boolean;
     onRetryAgents?: () => void;
     onAttach: (files: File[]) => void;
+    /** Microphone button, left of Send. */
+    voice?: Snippet;
     /** Agents button (session view), after the choosers. */
     agents?: Snippet;
     /** Context window meter left of send; hidden until the session reports its usage. */
@@ -69,7 +71,7 @@
     returnFocus?: () => HTMLElement | null;
   }
 
-  let { settingsDisabled, models: modelList, modelFooter, caps, model, onModel, effort: effortProp, onEffort, mode, modes, onMode, agent, agentList, onAgent, agentsFailed, onRetryAgents, onAttach, agents, usage, stats, state: sendState, hasInput, onSend, onQueue, sendMode, shell, onStop, onFocusLost, openPicker, returnFocus }: Props = $props();
+  let { settingsDisabled, models: modelList, modelFooter, caps, model, onModel, effort: effortProp, onEffort, mode, modes, onMode, agent, agentList, onAgent, agentsFailed, onRetryAgents, onAttach, voice, agents, usage, stats, state: sendState, hasInput, onSend, onQueue, sendMode, shell, onStop, onFocusLost, openPicker, returnFocus }: Props = $props();
 
   let file: HTMLInputElement | null = $state(null);
   const phone = phoneRune();
@@ -154,6 +156,7 @@
   </div>
   <div class="flex items-end gap-1 pointer-coarse:gap-2">
     {#if usage}<ContextMeter {usage} {stats} openSeq={openPicker?.which === "context" ? openPicker.seq : undefined} {returnFocus} />{/if}
+    {@render voice?.()}
     <SendButton steering={caps?.steering !== false} state={sendState} {hasInput} {onSend} {onQueue} {sendMode} {shell} {onStop} {onFocusLost} />
   </div>
 </div>

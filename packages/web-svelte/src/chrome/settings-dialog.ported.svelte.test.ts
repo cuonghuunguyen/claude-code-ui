@@ -17,6 +17,8 @@ import type { TabGrouping } from "@web/tab-grouping.ts";
 import { loadSidebarView, saveSidebarView } from "@web/sessions.ts";
 import { WEB_VERSION } from "@web/version.ts";
 
+/** What `voice.install` fails with. */
+const VOICE: { error?: string } = {};
 let root: ReturnType<typeof createRoot> | undefined;
 /** Addons the Settings dialog sees (AddonsContext); reset after each test. */
 let testAddons: AddonInfo[] = [];
@@ -53,6 +55,7 @@ async function render({ project, overrides, legacy = false, sides, docker, failG
       if (typeof v.workerCap === "number" && (v.workerCap < 1 || v.workerCap > 20 || !Number.isInteger(v.workerCap))) throw new Error("Maximum workers per tree must be a whole number from 1 to 20");
       settings = { orchestration: { ...settings.orchestration, ...v }, sessions: { ...settings.sessions, ...((msg.patch.sessions ?? {}) as object) }, usageLimit: { ...settings.usageLimit, ...((msg.patch.usageLimit ?? {}) as object) }, chat: { ...settings.chat, ...((msg.patch.chat ?? {}) as object) }, terminalAccess: { ...settings.terminalAccess, ...((msg.patch.terminalAccess ?? {}) as object) }, inlineTask: { ...settings.inlineTask, ...((msg.patch.inlineTask ?? {}) as object) }, fork: { ...settings.fork, ...((msg.patch.fork ?? {}) as object) }, focus: { ...settings.focus, ...((msg.patch.focus ?? {}) as object) }, notifications: { ...settings.notifications, ...((msg.patch.notifications ?? {}) as object) }, power: { ...settings.power, ...((msg.patch.power ?? {}) as object) }, performance: { ...settings.performance, ...((msg.patch.performance ?? {}) as object) }, chrome: { ...settings.chrome, ...((msg.patch.chrome ?? {}) as object) }, jira: { ...settings.jira, ...((msg.patch.jira ?? {}) as object) }, opencode: { ...settings.opencode, ...((msg.patch.opencode ?? {}) as object) }, git: { ...settings.git, ...((msg.patch.git ?? {}) as object) }, ...(settings.launcher && { launcher: { ...settings.launcher, ...((msg.patch.launcher ?? {}) as object) } }), labels: { ...settings.labels, ...((msg.patch.labels ?? {}) as object) }, ...(settings.app && { app: { ...settings.app, ...((msg.patch.app ?? {}) as object) } }) } as Settings;
     }
+    if (msg.type === "voice.install" && VOICE.error) throw new Error(VOICE.error);
     if (msg.type === "opencode.status") return { state: "running", version: "1.18.34" };
     if (msg.type === "launcher.shortcut") return { installed: msg.on };
     if (msg.type === "perf.report") return { daemon: { pid: 1, since: 0, monitor: settings.performance.monitor, eld: { resolutionMs: 50 }, elu: 0, handlers: {}, spans: {}, children: {}, memory: [], worst: [], cost: { ownMs: 0, wallMs: 0 } } };
@@ -369,11 +372,11 @@ it("lists the groups under category headings: App, Sessions, Integrations, Syste
   expect(q("settings-category-sessions")!.nextElementSibling).toBe(q("settings-group-sessions"));
 });
 
-it("General holds Timeline, Sending, Screen, Notifications, Keyboard, Addons and Recommendations; Layout holds Sidebar, Tabs and Changes; Help & diagnostics holds Guide and About (no daemon version from an older daemon)", async () => {
+it("General holds Timeline, Sending, Dictation, Screen, Notifications, Keyboard, Addons and Recommendations; Layout holds Sidebar, Tabs and Changes; Help & diagnostics holds Guide and About (no daemon version from an older daemon)", async () => {
   const { q, pick } = await render();
   const order = () => [...q("settings-panel")!.querySelectorAll(":scope > section")].map((s) => s.getAttribute("data-testid"));
   await pick("general");
-  expect(order()).toEqual(["settings-sending", "settings-timeline", "settings-screen", "settings-notifications", "settings-keyboard", "settings-addons", "settings-recs"]);
+  expect(order()).toEqual(["settings-sending", "settings-voice", "settings-timeline", "settings-screen", "settings-notifications", "settings-keyboard", "settings-addons", "settings-recs"]);
   await pick("layout");
   expect(order()).toEqual(["settings-sidebar", "settings-tabs", "settings-changes"]);
   expect(q("settings-terminal")).toBeNull();
@@ -738,7 +741,8 @@ it("the Sending section leads General, before Timeline, and holds the per-browse
   localStorage.removeItem("claude-ui.sendMode");
   const { q, calls, pick } = await render();
   await pick("general");
-  expect(q("settings-sending")!.nextElementSibling).toBe(q("settings-timeline"));
+  expect(q("settings-sending")!.nextElementSibling).toBe(q("settings-voice"));
+  expect(q("settings-voice")!.nextElementSibling).toBe(q("settings-timeline"));
   expect(q("settings-sending")!.textContent).toContain("While Claude works, Enter");
   expect(q("settings-sending")!.textContent).toContain("Kept in this browser.");
   expect(q("settings-send-mode")?.textContent).toContain("Steers the turn");
@@ -748,6 +752,28 @@ it("the Sending section leads General, before Timeline, and holds the per-browse
   expect(q("settings-send-mode")?.textContent).toContain("Queues the message");
   expect(calls.some((c) => c.type === "settings.set")).toBe(false);
   localStorage.removeItem("claude-ui.sendMode");
+});
+
+it("Dictation is off by default; turning it on gets the engine, a failure shows its reason and Try again repeats it; the language is per browser", async () => {
+  vi.stubGlobal("AudioWorkletNode", class {});
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: () => {} } });
+  const { q, calls, pick } = await render();
+  await pick("general");
+  const installs = () => calls.filter((c) => c.type === "voice.install");
+  expect(q("settings-voice-on")!.getAttribute("aria-checked")).toBe("false");
+  expect(installs()).toEqual([]);
+  VOICE.error = "the host could not download the speech engine";
+  await act(async () => q("settings-voice-on")!.click());
+  await vi.waitFor(() => expect(q("settings-voice-status")!.textContent).toContain(VOICE.error));
+  VOICE.error = undefined;
+  await act(async () => q("settings-voice-retry")!.click());
+  await vi.waitFor(() => expect(q("settings-voice-status")!.textContent).toContain("Ready to use"));
+  await openSelect(q("settings-voice-lang")!);
+  await pickItem(document.querySelector<HTMLElement>("[data-testid=settings-voice-lang-en]")!);
+  await vi.waitFor(() => expect(installs().map((c) => (c as { lang?: string }).lang)).toEqual(["vi", "vi", "en"]));
+  expect(calls.some((c) => c.type === "settings.set")).toBe(false);
+  localStorage.removeItem("claude-ui.voice");
+  vi.unstubAllGlobals();
 });
 
 it("Usage limits: Usage ring shows is a per-browser choice, Highest usage by default, and sends no settings.set", async () => {

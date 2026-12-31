@@ -9,7 +9,7 @@
   import { addonCommandOf, commandRows, enabledAddons } from "@web/addons.ts";
   import { backspaceToken, collapsePasted, dedupePasteTokens, deleteToken, expandPastes, healDeletion, isLargePaste, nextPasteId, normalizePaste, type Pastes, pasteRefs, pasteTagId, pasteToken, prunePastes } from "@web/pasted-text.ts";
   import { loadDraft, loadDraftImages, NEW_TAB_DRAFT, saveDraftImages } from "@web/drafts.ts";
-  import { onDraftWritten } from "@web/use-draft.ts";
+  import { onDraftWritten, onLateText } from "@web/use-draft.ts";
   import { cancelFlight, launchFlight } from "@web/flight.ts";
   import { count, offer } from "@web/recommendations.ts";
   import { appendQuote, isBlockInsert } from "@web/quote.ts";
@@ -18,6 +18,7 @@
   import { rawItems } from "@web/transfer.ts";
   import { isImeKey } from "@web/ime.ts";
   import { readImages } from "@web/read-images.ts";
+  import type { InstallVoice } from "@web/voice.ts";
   import { fitHeight, replaceRange, sendHows } from "@web/prompt-dom.ts";
   import { nextAgent, nextMode } from "@web/toolbar-logic.ts";
   import type { Totals } from "@web/status-totals.ts";
@@ -73,6 +74,8 @@
     onRetryAgents?: () => void;
     /** Stores a non-image attachment in the daemon; resolves to its absolute path. */
     onUpload: (file: File) => Promise<string>;
+    /** Dictation: gets the speech engine ready on the daemon; none = no microphone button. */
+    onVoice?: InstallVoice;
     /** Rejects when the prompt was not taken; the prompt box then gets the text back. */
     onPrompt: (text: string, images: string[], cold?: "compact" | "send") => Promise<unknown>;
     /** "Don't ask again" of the cold-cache dock: the pick becomes the setting (`always` = Compact and send, `never` = Send). */
@@ -119,7 +122,7 @@
     inputRef?: HTMLTextAreaElement | null /* bindable: ref -> $bindable element */;
   }
 
-  let { cwd, commands, models, modelFooter, model, onModel, effort, onEffort, mode, modes, caps, onMode, agent, agentList, subagents, onAgent, settingsDisabled, agentsFailed, onRetryAgents, onUpload, onPrompt, onColdSetting, onQueue, takeBack, onTaken, onBash, onSearch, insert, onInserted, treeRing, draft, draftKey, pasteTag, state: sendState = "idle", onInterrupt, usage, stats, todos, agents, label, placeholder, autoFocus, disabled, blocked, blockedIcon, queueing, inputRef = $bindable(null), onDialog, extraCommands = [], onAside, onQuickCompact }: Props = $props();
+  let { cwd, commands, models, modelFooter, model, onModel, effort, onEffort, mode, modes, caps, onMode, agent, agentList, subagents, onAgent, settingsDisabled, agentsFailed, onRetryAgents, onUpload, onVoice, onPrompt, onColdSetting, onQueue, takeBack, onTaken, onBash, onSearch, insert, onInserted, treeRing, draft, draftKey, pasteTag, state: sendState = "idle", onInterrupt, usage, stats, todos, agents, label, placeholder, autoFocus, disabled, blocked, blockedIcon, queueing, inputRef = $bindable(null), onDialog, extraCommands = [], onAside, onQuickCompact }: Props = $props();
 
   /** An error whose message the screen already shows elsewhere (the prompt box adds no line for it). */
   type ShownError = Error & { shown?: boolean };
@@ -284,6 +287,15 @@
     edit(r.text, r.caret);
     input?.focus();
   };
+  /** Dictated text: always plain text, also when it starts with "/". */
+  const applyVoice = (s: string) => {
+    // The box's own caret: `caret` is 0 until the user touches a box that opened with a draft.
+    const r = insertAtCaret(text, Math.min(input?.selectionStart ?? caret, text.length), s);
+    edit(r.text, r.caret);
+    // It comes later than the click: the user can type somewhere else by now.
+    if (!document.activeElement?.matches("input, textarea, [contenteditable]")) input?.focus();
+  };
+  $effect(() => (draftKey ? onLateText(draftKey, applyVoice) : undefined));
   $effect(() => {
     if (!insert) return;
     untrack(() => {
@@ -785,7 +797,11 @@
       {onkeydown}
       {onpaste}
     ></textarea>
+    {#snippet voiceButton()}
+      {#await import("./voice-button.svelte") then { default: VoiceButton }}<VoiceButton install={onVoice!} {draftKey} onText={applyVoice} onError={(m) => (sendError = m)} />{/await}
+    {/snippet}
     <PromptToolbar
+      voice={onVoice && !disabled ? voiceButton : undefined}
       {settingsDisabled}
       openPicker={pickerRequest}
       returnFocus={() => input}

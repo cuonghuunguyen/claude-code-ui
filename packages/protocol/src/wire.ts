@@ -403,6 +403,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "perf.client"; marks: Partial<Record<PerfClientMark, number>> }
   /** Empties the performance store; reply {}. */
   | { type: "perf.clear" }
+  /** Dictation (docs/spec.md "Dictation"): downloads and checks the speech engine and the model of `lang` when they are missing; reply VoiceInstall. Runs as long as the download needs; error voice_failed. */
+  | { type: "voice.install"; lang: VoiceLang }
   /** Sets the SDK custom title (the terminal CLI shows it too). Needs a transcript: a session with no prompt yet has none. */
   | { type: "session.rename"; sessionId: string; title: string }
   | { type: "session.archive"; sessionId: string; archived: boolean }
@@ -1567,6 +1569,12 @@ export type ClaudeAccountInfo = { id: string; name: string };
 export type EditorId = "code" | "cursor" | "idea";
 export type SettingsResult = { settings: Settings; daemon?: { host: string; version?: string; desktopForcedOff?: true; /** CLAUDE_UI_EXPERIMENTAL_CODEX=1 turns Codex on, whatever `codex.enabled` says. */ codexForced?: true; /** `codex.*` requests take `side`; absent from an older daemon, which would run them for its own Codex. */ codexSides?: true; /** The daemon's own environment has CLAUDE_CODE_OAUTH_TOKEN: the Default Claude account is that token. */ claudeEnvToken?: true; /** This daemon can hold a sleep inhibitor (`supported`) and the last failure (`error`, kept until the setting is turned off); absent from a side or an older daemon. */ keepAwake?: { supported: boolean; error?: string }; /** The OS launcher shortcut exists; absent: this daemon cannot make one (side, older daemon, other OS). */ shortcut?: { installed: boolean }; /** Editors found on the hub (fs.openExternal `with`); absent from a side or an older daemon. */ editors?: { id: EditorId | "custom"; label: string }[] }; /** A Jira token is saved for the global Jira URL (the token itself is write-only). */ jiraToken?: boolean; /** The daemon takes `settings.project` (a per-Project overrides patch); absent from an older daemon, which only takes the whole map. */ projectPatch?: true; /** The Jira origins (scheme + host + port; not secret) that have a saved token: the global URL's and the Project overrides'. Absent from an older daemon, which has no Jira per Project. */ jiraTokens?: string[]; /** The saved Claude token accounts, without tokens. */ claudeAccounts?: ClaudeAccountInfo[]; /** An old-format token was cleared by a security update and none is saved since (GH-487). */ jiraTokenReset?: true };
 /** Spans of the daemon the monitor times (code constants; never a user value). */
+/** Languages the speech engine has a model for. */
+export const VOICE_LANGS = ["vi", "en"] as const;
+export type VoiceLang = (typeof VOICE_LANGS)[number];
+/** `base`: the path the browser loads the engine files from. */
+export type VoiceInstall = { base: string };
+
 /** First-send marks a browser reports (`perf.client`), ms since send pressed; a closed list. */
 export const PERF_CLIENT_MARKS = ["firstSend.sent", "firstSend.info", "firstSend.taken", "firstSend.tab"] as const;
 export type PerfClientMark = (typeof PERF_CLIENT_MARKS)[number];

@@ -34,6 +34,13 @@ For a Docker container, claude-code-ui downloads these on the user's computer, c
 - **Desktop app** (`packages/desktop`): the installer contains the Node.js runtime (https://nodejs.org, MIT License with the notices of its bundled dependencies: Node's `LICENSE` is copied into the app as `NODE_LICENSE`) and node-pty (MIT, as above). The Claude Agent SDK and Claude Code are not in it: the app downloads them from the npm registry on the user's computer on first start.
 - **Claude Agent SDK and Claude Code** (`@anthropic-ai/claude-agent-sdk`, `@anthropic-ai/claude-agent-sdk-<os>-<arch>`): © Anthropic PBC, under Anthropic's terms (https://code.claude.com/docs/en/legal-and-compliance). Fetched from the npm registry by the user's computer; not redistributed by this project.
 
+## Dictation engine (downloaded on the user's computer, not shipped in this package)
+
+When the user turns Dictation on, the daemon downloads these from https://github.com/dkaraush/tinyasr at commit c2e03f26442ab2e4b9e14c3919a85eede2f86d84 and checks each against a pinned SHA-256. This package does not contain or re-host any of them. It contains one file with adapted code: the memory helpers and the transcription loop of `packages/web/public/voice/worker.js` come, changed, from `web/index.html` of the same commit (Apache License 2.0; the repository has no NOTICE file; license text: "The Apache License 2.0 text of Tokyo Night" below).
+
+- **tinyasr** engine (`web/tinyasr.wasm`) and speech models (`models/vi.tzf.gz`, `models/en-ru-uk.tzf.gz`): Apache License 2.0 (https://github.com/dkaraush/tinyasr/blob/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/LICENSE). The models were trained primarily on YODAS v3 (ESPnet, CC BY 3.0, https://huggingface.co/datasets/espnet/yodas3).
+- **Silero VAD** (`models/silero_vad.onnx.gz`): MIT License (https://github.com/snakers4/silero-vad).
+
 ## Auto mode policy prompt
 
 `packages/daemon/src/auto-mode-prompt.ts` (the default allow and block rules of OpenCode's Auto mode, GH-1195): the categories and command examples are adapted, reworded, from two projects under the Apache License 2.0:

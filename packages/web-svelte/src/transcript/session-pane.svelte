@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { InstallVoice } from "@web/voice.ts";
   import { untrack } from "svelte";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import PowerOffIcon from "@lucide/svelte/icons/power-off";
@@ -149,6 +150,7 @@
     onEffort: (effort: Effort) => void;
     /** Stores a non-image attachment in the daemon; resolves to its absolute path. */
     onUpload: (file: File) => Promise<string>;
+    onVoice?: InstallVoice;
     /** Rejects when the prompt was not taken; the prompt box then gets the text back. */
     onPrompt: (text: string, images: string[], cold?: "compact" | "send") => Promise<unknown>;
     /** "Don't ask again" of the cold-cache dock. */
@@ -258,6 +260,7 @@
     onRetryAgents,
     onEffort,
     onUpload,
+    onVoice,
     onPrompt,
     onColdSetting,
     onQueue,
@@ -686,6 +689,7 @@
         agentsFailed={view.agentsFailed}
         {onRetryAgents}
         {onUpload}
+        {onVoice}
         {onColdSetting}
         onPrompt={(text, images, cold) =>
           (endsDiscussion(text) ? carryToDiscussion(text, images) : cold ? onPrompt(text, images, cold) : onPrompt(text, images)).then((r) => {

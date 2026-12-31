@@ -1,5 +1,6 @@
 <script lang="ts">
   // New-session tab (OpenCode empty state): prompt box, model, and the project chip; the first prompt creates the session.
+  import type { InstallVoice } from "@web/voice.ts";
   import { untrack } from "svelte";
   import type { Worktree, ModelInfo, PermissionMode, Engine, EngineCapabilities, SlashCommand, AgentsResult, AgentInfo } from "@claude-ui/protocol";
   import { DEFAULT_ENGINE } from "@claude-ui/protocol";
@@ -58,6 +59,7 @@
     onCloneRepo: () => void;
     onOpenPath?: () => void;
     onUpload: (file: File) => Promise<string>;
+    onVoice?: InstallVoice;
     onSearch: (cwd: string) => (query: string) => Promise<string[]>;
     /** Commands and skills of a project for the `/` menu (no session exists yet). */
     onCommands: (cwd: string, engine: Engine) => Promise<SlashCommand[]>;
@@ -76,7 +78,7 @@
     onInserted?: () => void;
   }
 
-  let { projects, worktrees = {}, cwd, onCwd, onNewWorktree, worktreeJob, models, draft, onDraft, modes, caps, onOpenEngineSettings, engines = [DEFAULT_ENGINE], modelFooter, onOpenProject, onNewProject, onCloneRepo, onOpenPath, onUpload, onSearch, onCommands, onAgents, commandsRev, onStart, onDialog, inputRef = $bindable(null), connected = true, insert, onInserted }: Props = $props();
+  let { projects, worktrees = {}, cwd, onCwd, onNewWorktree, worktreeJob, models, draft, onDraft, modes, caps, onOpenEngineSettings, engines = [DEFAULT_ENGINE], modelFooter, onOpenProject, onNewProject, onCloneRepo, onOpenPath, onUpload, onVoice, onSearch, onCommands, onAgents, commandsRev, onStart, onDialog, inputRef = $bindable(null), connected = true, insert, onInserted }: Props = $props();
 
   type ShownError = Error & { shown?: boolean };
   const engine = $derived(draftEngine(draft));
@@ -171,6 +173,7 @@
       {agentsFailed}
       onRetryAgents={() => agentsTry++}
       {onUpload}
+      {onVoice}
       onSearch={cwd ? onSearch(cwd) : async () => []}
       onPrompt={(text, images) => (cwd ? start(cwd, { text, images }) : Promise.reject(new Error("no project")))}
       onBash={cwd && caps?.shell !== false ? (command) => start(cwd, { command }) : undefined}

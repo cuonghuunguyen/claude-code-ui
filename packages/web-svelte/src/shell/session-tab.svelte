@@ -2,7 +2,7 @@
   // One session tab's pane (App.tsx `renderTab`, 2393-2490): the main area's tabs render it; `o` overrides props (an Aside's, a split's `active`).
   // The eight callbacks the pane reads once at mount are always passed (as React did), reading the latest state when called.
   import type { ComponentProps } from "svelte";
-  import type { GitStatusResult, MediaResult, ArtifactPreviewResult, RewindPreview, SessionInfo } from "@claude-ui/protocol";
+  import type { GitStatusResult, MediaResult, ArtifactPreviewResult, RewindPreview, SessionInfo, VoiceInstall } from "@claude-ui/protocol";
   import { capabilitiesOf, engineOf } from "@claude-ui/protocol";
   import { watchedRequests, watchedSessions } from "@web/assistant-requests.ts";
   import { askCommitBox } from "@web/commit-ask.ts";
@@ -93,6 +93,7 @@
   onAgent={(agent) => app.send.configure({ type: "session.setAgent", sessionId: s.id, agent })}
   onRetryAgents={() => void request({ type: "session.agents", cwd: s.cwd, engine: engineOf(s), sessionId: s.id }).catch(() => {})}
   onEffort={(effort) => app.send.configure({ type: "session.setEffort", sessionId: s.id, effort })}
+  onVoice={(lang) => app.conn.client!.request<VoiceInstall>({ type: "voice.install", lang })}
   onUpload={app.send.upload(() => ({ sessionId: s.id }), s.cwd)}
   onPrompt={app.send.promptOf(s, v, pend)}
   onColdSetting={(mode) => void request({ type: "settings.set", patch: { sessions: { coldCacheCompact: mode } } }).catch((e) => (app.conn.error = (e as Error).message))}
