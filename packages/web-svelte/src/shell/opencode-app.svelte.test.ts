@@ -407,6 +407,25 @@ it("while Codex is off the settings of its session cannot be changed; the reason
   expect(settings()).toEqual([false, false]);
 });
 
+it("the message that a computer is not running goes when it is ready again, not when another one is", async () => {
+  const text = "SSH: devbox is not running. Open it in the project picker to start it.";
+  const at = (state: string) => ({ ...list, cwdSides: { "/p/demo": "ssh:devbox" }, sides: [{ id: "local", label: "Local", state: "ready" }, { id: "ssh:other", label: "SSH: other", state: "ready" }, { id: "ssh:devbox", label: "SSH: devbox", state }] });
+  const turn = async (state: string) => {
+    list = at(state);
+    await act(() => opts.onSessionsChanged!({}));
+    await settle();
+  };
+  list = at("reconnecting");
+  closed = Object.assign(new Error(text), { code: "side_not_ready" });
+  await mount(tabHash(CLAUDE));
+  expect(el.textContent).toContain(text);
+  await turn("reconnecting");
+  expect(el.textContent).toContain(text);
+  closed = undefined;
+  await turn("ready");
+  expect(el.textContent).not.toContain(text);
+});
+
 it("Claude /fork forks the whole session into a new tab; /config opens Settings at Claude Code's own settings", async () => {
   const capabilities = { ...ALL_CAPABILITIES, appCommands: CLAUDE_APP_COMMANDS, forkSession: true, forkAt: false };
   list = { ...list, sessions: [{ ...item(CLAUDE, "claude"), capabilities }] };

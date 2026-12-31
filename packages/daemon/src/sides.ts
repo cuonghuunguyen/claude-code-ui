@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { join, posix } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { perf, type PerfSpanHandle } from "./perf.ts";
-import { DEFAULT_ENGINE, ENGINES, LOCAL_SIDE, NODE_MIN, type Engine, NODE_MIN_MAJOR, type ClientMessage, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SshAddResult, type DockerState, type SideInfo, type SidePhase, type SideSetup, type Worktree } from "@claude-ui/protocol";
+import { DEFAULT_ENGINE, ENGINES, LOCAL_SIDE, NODE_MIN, sideNotRunning, type Engine, NODE_MIN_MAJOR, type ClientMessage, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SshAddResult, type DockerState, type SideInfo, type SidePhase, type SideSetup, type Worktree } from "@claude-ui/protocol";
 import type { BundleSource, Exec } from "./docker-side.ts";
 import type { GitRunOptions, GitRunOutput, GitRunner } from "./git-runner.ts";
 import { SideGone } from "./wsl-git.ts";
@@ -1663,7 +1663,7 @@ export function createRouter(opts: {
     if (msg.type === "session.subscribe") followed.set(msg.sessionId, id);
     else if (msg.type === "session.unsubscribe") followed.delete(msg.sessionId);
     const c = conns.get(id);
-    if (!c) return send({ type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${sides.list().find((s) => s.id === id)?.label ?? id} is not running. Open it in the project picker to start it.` });
+    if (!c) return send({ type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${sideNotRunning(sides.list().find((s) => s.id === id)?.label ?? id)} Open it in the project picker to start it.` });
     forwarded.get(id)?.set(msg.reqId, msg.type);
     if (msg.type === "session.create" && opts.onCreated) creates.set(`${id}\0${msg.reqId}`, msg);
     c.send(msg);
