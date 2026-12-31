@@ -323,7 +323,7 @@ describe("what the Hub keeps of a Side that is away", () => {
     }
     r.back();
     await h.sides.start(SIDE);
-    await vi.waitFor(() => expect(h.pushes).toEqual([expect.objectContaining({ title: "broken", body: expect.stringContaining("2 runs failed · ") })]), { timeout: 8000 });
+    await vi.waitFor(() => expect(h.pushes).toEqual([expect.objectContaining({ title: "broken", body: expect.stringContaining("2 runs failed · "), always: true })]), { timeout: 8000 });
     r.drop(h);
     await offline(h.client);
     r.back();

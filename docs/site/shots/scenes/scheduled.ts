@@ -24,7 +24,7 @@ export const scene: Scene = {
   ...base,
   storage: { "claude-ui.tabs": JSON.stringify([ID]), "claude-ui.sidePanelHidden": "1" },
   replies: {
-    "schedule.list": { tasks, features: ["checkCommand", "permissionTimeout", "sessionTarget", "endTime"] } satisfies ScheduleListResult,
+    "schedule.list": { tasks, features: ["checkCommand", "permissionTimeout", "sessionTarget", "endTime", "notify"] } satisfies ScheduleListResult,
     "schedule.history": { runs: RUNS } satisfies ScheduleHistoryResult,
   },
   steps: async (page) => {

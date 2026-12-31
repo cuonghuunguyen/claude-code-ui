@@ -388,6 +388,7 @@ export function createScheduleTools(deps: ScheduleToolDeps, scope: ScheduleScope
       effort: t.effort ?? (t.target.kind === "session" ? OWN : unset),
       mode: t.mode ?? (t.target.kind === "session" ? OWN : unset),
       ...(t.endAt && { endAt: t.endAt }),
+      ...(t.notify === false && { notify: false }),
       ...(t.pauseReason && { pauseReason: t.pauseReason.message }),
       prompt: cut(t.prompt, max),
       ...(t.prompt.length > max && { promptCut: true }),

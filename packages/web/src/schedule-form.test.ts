@@ -77,6 +77,13 @@ describe("saving", () => {
     expect(inputOf(form, [])).toEqual({ name: "n", prompt: "p", cwd: "/w/shop", target: { kind: "main" }, schedule: cron("0 9 * * *"), timeZone: "UTC" });
     expect(inputOf(form, ["checkCommand", "permissionTimeout"])).toMatchObject({ checkCommand: "git diff --quiet", permissionTimeoutMinutes: 5 });
   });
+  it("notifies by default: only off is stored, and on again unsets it", () => {
+    expect(inputOf(valid({}), ["notify"])).not.toHaveProperty("notify");
+    expect(inputOf(valid({ notify: false }), ["notify"])).toMatchObject({ notify: false });
+    expect(inputOf(valid({ notify: false }), [])).not.toHaveProperty("notify");
+    const off = task({ notify: false });
+    expect(patchOf(off, { ...formOf(off), notify: true }, ["notify"])).toEqual({ notify: null });
+  });
   it("sends only the changed fields, null for a cleared one, and no unchanged schedule", () => {
     const form = formOf(task({ schedule: cron("30  7 * * *") }));
     expect(patchOf(task({ schedule: cron("30  7 * * *") }), form, [])).toEqual({});

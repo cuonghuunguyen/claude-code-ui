@@ -159,6 +159,11 @@ it("visibleCards: waiting before error before finished, newest first inside each
   expect(visibleCards(many, 1)).toEqual({ shown: [many[0]], hiddenWaiting: 3 });
 });
 
+it("visibleCards: a finished card that stays gives its place to the others", () => {
+  const cards: Card[] = [{ sessionId: "run", kind: "finished", since: 9, stay: true }, ...["a", "b"].map((sessionId) => ({ sessionId, kind: "error" as const, since: 1 })), { sessionId: "c", kind: "finished", since: 0 }];
+  expect(visibleCards(cards, 3).shown.map((c) => c.sessionId)).toEqual(["a", "b", "c"]);
+});
+
 it("ageLabel: now, minutes, hours and minutes", () => {
   expect(ageLabel(20_000)).toBe("now");
   expect(ageLabel(60_000)).toBe("1m");

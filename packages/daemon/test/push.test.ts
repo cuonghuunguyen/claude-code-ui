@@ -413,6 +413,10 @@ describe("desktop notification", () => {
     expect(calls).toEqual([]);
     await createPush({ ...mk(), notify, desktop: () => true }).send(pl);
     expect(calls).toHaveLength(1);
+    // A scheduled run whose task notifies.
+    await createPush({ ...mk(), notify, desktop: () => false }).send({ ...pl, always: true });
+    expect(calls.splice(1)).toHaveLength(1);
+    await createPush({ ...mk(), notify: false, desktop: () => false }).send({ ...pl, always: true });
     await createPush({ ...mk(), notify: false, desktop: () => true }).send(pl);
     expect(calls).toHaveLength(1);
     const m = mk();

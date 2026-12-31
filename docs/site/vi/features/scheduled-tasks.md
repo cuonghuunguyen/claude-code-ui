@@ -41,6 +41,12 @@ Chọn **Trợ lý** ở ô dự án. Mỗi lần chạy là một phiên [Trợ
 
 Mỗi tác vụ có lịch sử: thời điểm, cách kích hoạt, kết quả và, với lần bị bỏ qua, thất bại hoặc chạy bù, lý do. Lần chạy có phiên thì mở được phiên đó. **Chạy ngay** chạy tức thì; **Tạm dừng** ngừng lịch đến khi **Tiếp tục**. Lần chạy cần xin quyền làm tác vụ hiện **Cần bạn**. Không có trả lời thì yêu cầu bị từ chối sau thời hạn chờ quyền (**Nâng cao**; mặc định 30 phút, 0 là chờ không giới hạn).
 
+### Thông báo {#notifications}
+
+**Thông báo khi chạy xong** bật mặc định. Khi đó bạn nhận thông báo trên máy tính cả khi đã tắt thông báo máy tính trong Cài đặt, và thẻ trong ứng dụng ở lại đến khi bạn đóng. Trình duyệt đã bật push thì nhận push thay cho thông báo máy tính. Lần chạy không có gì để báo thì im lặng.
+
+Khi tắt, lần chạy xong không gửi gì. Lần chạy thất bại, tác vụ bị tạm dừng và yêu cầu xin quyền vẫn theo Cài đặt.
+
 ## Trên máy khác (WSL, Docker, SSH) {#on-another-computer}
 
 Chọn một dự án của Side. Claude UI trên máy đó lưu và chạy tác vụ, nên tác vụ vẫn chạy khi máy này tắt, miễn là Claude UI bên đó đang chạy. Trang Lịch chạy liệt kê chung mọi tác vụ và ghi máy của từng tác vụ.

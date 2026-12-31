@@ -25,6 +25,7 @@
   import { Button } from "@/components/ui/button";
   import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
   import { t } from "@/lib/runes/i18n.svelte";
+  import Switch from "@/components/app/switch.svelte";
   import ScheduledField from "./scheduled-field.svelte";
   import ScheduledSelect from "./scheduled-select.svelte";
 
@@ -353,6 +354,16 @@
           <ScheduledSelect {...c} value={form.mode} options={modeOptions} {unset} onChange={(v) => (form.mode = v as PermissionMode | undefined)} />
         {/snippet}
       </ScheduledField>
+    </div>
+  {/if}
+
+  {#if features.includes("notify")}
+    <div class="flex items-center gap-3 max-md:min-h-11">
+      <div class="min-w-0 flex-1">
+        <span class="block font-medium text-sm">{t("schedule.form.notify")}</span>
+        <span id="schedule-notify-hint" class="block text-muted-foreground text-xs">{t("schedule.form.notifyHint")}</span>
+      </div>
+      <Switch on={form.notify} label={t("schedule.form.notify")} held={false} onToggle={(on) => (form.notify = on)} title={t("schedule.form.notify")} describedBy="schedule-notify-hint" testId="schedule-notify" />
     </div>
   {/if}
 
