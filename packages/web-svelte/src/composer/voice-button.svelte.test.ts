@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { emptySession } from "@web/store.ts";
+import { emptySession, type SessionView } from "@web/store.ts";
 import { clearDrafts } from "@web/drafts.ts";
 import { saveVoiceSettings } from "@web/voice-settings.ts";
 import type { Recording } from "@web/voice.ts";
@@ -24,19 +24,20 @@ async function render() {
   document.body.append(el);
   const root = createRoot(el);
   const onPrompt = vi.fn(async () => {});
-  root.render(SessionPane, {
-    scrollKey: 0, onInserted: noop, view: emptySession(), models: [{ value: "default", displayName: "Default", description: "" }], connected: true,
+  const pane = (view: SessionView) => root.render(SessionPane, {
+    scrollKey: 0, onInserted: noop, view, models: [{ value: "default", displayName: "Default", description: "" }], connected: true,
     session: { id: "s1", cwd: "/tmp", state: "idle", model: "default", permissionMode: "default", effort: "default", permissionModes: ["default"] },
     onModel: noop, onMode: noop, onEffort: noop, onUpload: async () => "", onVoice: async () => ({ base: "/" }), onPrompt, onSearch: async () => [], onInterrupt: noop,
     onRewindPreview: async () => ({ filesChanged: [], insertions: 0, deletions: 0, conversation: false }), onRewind: async () => {}, onRespond: noop, onAnswer: noop,
   });
+  pane(emptySession());
   await settle();
   unmount = () => (root.unmount(), el.remove());
   const q = (id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`);
   const box = el.querySelector("textarea")!;
   const type = (text: string) => act(async () => ((box.value = text), box.setSelectionRange(text.length, text.length), box.dispatchEvent(new Event("input", { bubbles: true }))));
   const click = async (id: string) => (await act(async () => q(id)!.click()), await settle());
-  return { q, box, type, click, onPrompt };
+  return { el, q, box, type, click, onPrompt, show: async (view: SessionView) => (await act(async () => pane(view)), await settle()) };
 }
 const recording = (over: Partial<Recording> = {}): Recording => ({ stop: async () => "sửa lỗi này", cancel: vi.fn(), ready: Promise.resolve(), ...over });
 
@@ -85,4 +86,25 @@ it("no speech heard: says so and inserts nothing", async () => {
   await click("voice");
   await vi.waitFor(() => expect(q("prompt-error")?.textContent).toContain("No speech heard"));
   expect(box.value).toBe("");
+});
+
+it.each(["after", "before"])("a permission request during a recording: the speech is in the box when it is back, text ready %s that", async (when) => {
+  saveVoiceSettings({ on: true });
+  let ready = (_: string) => {};
+  const r = recording({ stop: vi.fn(() => new Promise<string>((ok) => (ready = ok))) });
+  startRecording.mockResolvedValue(r);
+  const { el, q, type, click, show } = await render();
+  await vi.waitFor(() => expect(q("voice")).toBeTruthy());
+  await type("Ghi chú:");
+  await click("voice");
+  const req = { type: "permission_request", id: "p1", requestId: "r1", toolUseId: "t1", tool: "Bash", input: { command: "ls" }, suggestions: [], settled: false, at: 1 } as never;
+  const asked: SessionView = { ...emptySession(), order: ["p1"], parts: new Map([["p1", req]]) };
+  await show(asked);
+  expect(el.querySelector('[data-testid="voice"]')).toBeNull();
+  expect(r.stop).toHaveBeenCalledOnce();
+  const finish = async () => (await act(async () => ready("sửa lỗi này")), await settle());
+  if (when === "before") await finish();
+  await show(emptySession());
+  if (when === "after") await finish();
+  await vi.waitFor(() => expect([...el.querySelectorAll("textarea")].map((t) => t.value)).toEqual(["Ghi chú: sửa lỗi này"]));
 });

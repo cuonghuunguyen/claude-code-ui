@@ -291,7 +291,8 @@
   const applyVoice = (s: string) => {
     const r = insertAtCaret(text, Math.min(caret, text.length), s);
     edit(r.text, r.caret);
-    input?.focus();
+    // It comes later than the click: the user can type somewhere else by now.
+    if (!document.activeElement?.matches("input, textarea, [contenteditable]")) input?.focus();
   };
   $effect(() => {
     if (!insert) return;
@@ -795,7 +796,7 @@
       {onpaste}
     ></textarea>
     {#snippet voiceButton()}
-      {#await import("./voice-button.svelte") then { default: VoiceButton }}<VoiceButton install={onVoice!} onText={applyVoice} onError={(m) => (sendError = m)} />{/await}
+      {#await import("./voice-button.svelte") then { default: VoiceButton }}<VoiceButton install={onVoice!} {draftKey} onText={applyVoice} onError={(m) => (sendError = m)} />{/await}
     {/snippet}
     <PromptToolbar
       voice={onVoice && !disabled ? voiceButton : undefined}

@@ -1,3 +1,4 @@
+// The calls into the engine are adapted, changed, from web/index.html of https://github.com/dkaraush/tinyasr @ c2e03f26442ab2e4b9e14c3919a85eede2f86d84 (Apache License 2.0, see THIRD_PARTY_NOTICES.md).
 // Runs the speech engine (tinyasr, WebAssembly, one thread) off the main thread, for one language; web/src/voice.ts sends one message at a time.
 // {type:"load", base, lang} -> {}; {type:"transcribe", pcm, hints} -> {text}; a failure -> {error}. The files come from the daemon (voice-engine.ts).
 let x, model, lang;

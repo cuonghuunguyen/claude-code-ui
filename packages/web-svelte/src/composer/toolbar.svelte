@@ -43,7 +43,7 @@
     agentsFailed?: boolean;
     onRetryAgents?: () => void;
     onAttach: (files: File[]) => void;
-    /** Microphone button, left of Send (prototype). */
+    /** Microphone button, left of Send. */
     voice?: Snippet;
     /** Agents button (session view), after the choosers. */
     agents?: Snippet;

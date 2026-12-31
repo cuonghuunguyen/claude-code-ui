@@ -16,7 +16,9 @@ let idle: ReturnType<typeof setTimeout> | undefined;
 let last: Promise<unknown> = Promise.resolve();
 
 const drop = () => (clearTimeout(idle), engine?.worker.terminate(), (engine = undefined));
-const rest = () => (clearTimeout(idle), (idle = setTimeout(drop, IDLE_MS)));
+/** Recordings that still need the engine: it is never idle while one is open. */
+let open = 0;
+const rest = () => (clearTimeout(idle), (idle = open ? undefined : setTimeout(drop, IDLE_MS)));
 
 const ask = (worker: Worker, msg: object, transfer: Transferable[] = []) =>
   new Promise<{ text: string }>((ok, fail) => {
@@ -61,14 +63,26 @@ export type Recording = {
 /** Asks for the microphone and records. The engine gets ready meanwhile. */
 export async function startRecording(lang: VoiceLang, install: InstallVoice): Promise<Recording> {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  const ctx = new AudioContext();
-  const rate = ctx.sampleRate;
+  let ctx: AudioContext | undefined;
+  let rate = RATE;
   const chunks: Float32Array<ArrayBuffer>[] = [];
-  const cancel = () => {
+  const mute = () => {
     for (const t of stream.getTracks()) t.stop();
-    if (ctx.state !== "closed") void ctx.close();
+    if (ctx && ctx.state !== "closed") void ctx.close();
   };
+  let done = false;
+  const release = () => {
+    if (done) return;
+    done = true;
+    open--;
+    rest();
+  };
+  const cancel = () => (mute(), release());
+  open++;
+  clearTimeout(idle);
   try {
+    ctx = new AudioContext();
+    rate = ctx.sampleRate;
     await ctx.audioWorklet.addModule("/voice/capture.js");
     const node = new AudioWorkletNode(ctx, "voice-capture", { numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
     node.port.onmessage = (e) => void chunks.push(e.data);
@@ -84,22 +98,19 @@ export async function startRecording(lang: VoiceLang, install: InstallVoice): Pr
     ready,
     cancel,
     stop: () => {
-      cancel();
+      mute();
       const run = last.then(async () => {
         const e = engineOf(lang, install);
         await e.ready;
         const pcm = await resample(chunks, rate);
-        clearTimeout(idle);
         try {
-          const { text } = await ask(e.worker, { type: "transcribe", pcm, hints: HINTS }, [pcm.buffer]);
-          rest();
-          return text;
+          return (await ask(e.worker, { type: "transcribe", pcm, hints: HINTS }, [pcm.buffer])).text;
         } catch (err) {
           drop();
           throw err;
         }
       });
-      last = run.catch(() => {});
+      last = run.catch(() => {}).then(release);
       return run;
     },
   };

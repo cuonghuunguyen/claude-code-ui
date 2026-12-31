@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import type { Request } from "@web/client.ts";
   import { saveVoiceSettings, VOICE_LANGS, voiceSupported, voiceUnavailable, type VoiceSettings } from "@web/voice-settings.ts";
   import type { VoiceInstall, VoiceLang } from "@claude-ui/protocol";
@@ -20,6 +21,8 @@
     const done = await request<VoiceInstall>({ type: "voice.install", lang }).then(() => ({ lang, ready: true }), (e: Error) => ({ lang, error: e.message }));
     if (engine?.lang === lang) engine = done;
   };
+  // Opened again: a download that still runs or failed shows again.
+  onMount(() => void (supported && s.current.on && install()));
   const change = (patch: Partial<VoiceSettings>) => {
     saveVoiceSettings(patch);
     if (s.current.on) void install();

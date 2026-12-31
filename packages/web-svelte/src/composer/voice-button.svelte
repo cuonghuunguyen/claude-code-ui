@@ -4,12 +4,13 @@
   import MicIcon from "@lucide/svelte/icons/mic";
   import SquareIcon from "@lucide/svelte/icons/square";
   import { GHOST } from "@web/toolbar-logic.ts";
+  import { addToDraft } from "@web/use-draft.ts";
   import { saveVoiceSettings, VOICE_LANGS, voiceSupported } from "@web/voice-settings.ts";
   import { startRecording, type InstallVoice, type Recording } from "@web/voice.ts";
   import { t } from "@/lib/runes/i18n.svelte";
   import { voiceSettings } from "@/lib/runes/voice-settings.svelte";
 
-  let { install, onText, onError }: { install: InstallVoice; onText: (text: string) => void; onError: (message: string | undefined) => void } = $props();
+  let { install, draftKey, onText, onError }: { install: InstallVoice; /** Gets the text when the box is gone before it is ready. */ draftKey?: string; onText: (text: string) => void; onError: (message: string | undefined) => void } = $props();
 
   /** A forgotten recording ends by itself. */
   const MAX_MS = 10 * 60_000;
@@ -21,10 +22,14 @@
   let recording: Recording | undefined;
   let limit: ReturnType<typeof setTimeout> | undefined;
   let gone = false;
+  let key: string | undefined; // The props cannot be read after the unmount.
+  $effect(() => {
+    key = draftKey;
+  });
+  // A permission request or a question replaces the box while the user speaks: the speech so far goes to the draft.
   $effect(() => () => {
     gone = true;
-    clearTimeout(limit);
-    recording?.cancel();
+    if (recording) stop(recording).catch(failed);
   });
 
   const failed = (e: Error) => {
@@ -53,7 +58,7 @@
     phase = "working";
     const text = await r.stop();
     phase = "idle";
-    if (gone) return;
+    if (gone) return void (text && key && addToDraft(key, text));
     if (text) onText(text);
     else onError(t("app.voice.nothing"));
   };
