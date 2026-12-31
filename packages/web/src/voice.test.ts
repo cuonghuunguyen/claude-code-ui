@@ -1,4 +1,4 @@
-// @module-tag regression
+// @module-tag user-visible
 import { afterEach, expect, it, vi } from "vitest";
 import { startRecording } from "./voice.ts";
 

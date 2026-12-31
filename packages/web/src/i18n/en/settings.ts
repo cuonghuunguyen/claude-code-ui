@@ -163,7 +163,7 @@ export default {
   "settings.voice.unavailable": "The microphone needs an https address or localhost.",
   "settings.voice.unavailableBrowser": "This browser has no microphone access for web apps.",
   "settings.voice.unavailableDesktop": "Not available in the desktop app yet; use a browser.",
-  "settings.voice.downloading": "Downloading the speech engine…",
+  "settings.voice.downloading": "Preparing the speech engine…",
   "settings.voice.ready": "Ready to use",
   "settings.voice.failed": "Not ready: {message}",
   "settings.voice.retry": "Try again",

@@ -27,7 +27,7 @@ async function render() {
   const pane = (view: SessionView) => root.render(SessionPane, {
     scrollKey: 0, onInserted: noop, view, models: [{ value: "default", displayName: "Default", description: "" }], connected: true,
     session: { id: "s1", cwd: "/tmp", state: "idle", model: "default", permissionMode: "default", effort: "default", permissionModes: ["default"] },
-    onModel: noop, onMode: noop, onEffort: noop, onUpload: async () => "", onVoice: async () => ({ base: "/" }), onPrompt, onSearch: async () => [], onInterrupt: noop,
+    onModel: noop, onMode: noop, onEffort: noop, onUpload: async () => "", onVoice: async () => ({ base: "/" }), onBash: async () => {}, onPrompt, onSearch: async () => [], onInterrupt: noop,
     onRewindPreview: async () => ({ filesChanged: [], insertions: 0, deletions: 0, conversation: false }), onRewind: async () => {}, onRespond: noop, onAnswer: noop,
   });
   pane(emptySession());
@@ -88,7 +88,11 @@ it("no speech heard: says so and inserts nothing", async () => {
   expect(box.value).toBe("");
 });
 
-it.each(["after", "before"])("a permission request during a recording: the speech is in the box when it is back, text ready %s that", async (when) => {
+it.each([
+  ["after", false, "Ghi chú: sửa lỗi này"],
+  ["before", false, "Ghi chú: sửa lỗi này"],
+  ["after", true, "npm test sửa lỗi này"],
+])("a permission request during a recording: the speech is in the box when it is back, text ready %s that (shell command typed: %s)", async (when, shell, expected) => {
   saveVoiceSettings({ on: true });
   let ready = (_: string) => {};
   const r = recording({ stop: vi.fn(() => new Promise<string>((ok) => (ready = ok))) });
@@ -105,6 +109,18 @@ it.each(["after", "before"])("a permission request during a recording: the speec
   const finish = async () => (await act(async () => ready("sửa lỗi này")), await settle());
   if (when === "before") await finish();
   await show(emptySession());
-  if (when === "after") await finish();
-  await vi.waitFor(() => expect([...el.querySelectorAll("textarea")].map((t) => t.value)).toEqual(["Ghi chú: sửa lỗi này"]));
+  if (when === "after") {
+    // A shell command typed meanwhile is in no draft: it must stay too.
+    if (shell) {
+      const box = el.querySelector("textarea")!;
+      const put = (v: string) => act(async () => ((box.value = v), box.setSelectionRange(v.length, v.length), box.dispatchEvent(new Event("input", { bubbles: true }))));
+      await put("");
+      await act(async () => box.dispatchEvent(new KeyboardEvent("keydown", { key: "!", bubbles: true, cancelable: true })));
+      if (!box.placeholder.includes("shell")) await put("!");
+      expect(box.placeholder).toContain("shell command");
+      await put("npm test");
+    }
+    await finish();
+  }
+  await vi.waitFor(() => expect([...el.querySelectorAll("textarea")].map((t) => t.value.trim())).toEqual([expected]));
 });

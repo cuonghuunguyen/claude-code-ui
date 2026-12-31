@@ -9,7 +9,7 @@
   import { addonCommandOf, commandRows, enabledAddons } from "@web/addons.ts";
   import { backspaceToken, collapsePasted, dedupePasteTokens, deleteToken, expandPastes, healDeletion, isLargePaste, nextPasteId, normalizePaste, type Pastes, pasteRefs, pasteTagId, pasteToken, prunePastes } from "@web/pasted-text.ts";
   import { loadDraft, loadDraftImages, NEW_TAB_DRAFT, saveDraftImages } from "@web/drafts.ts";
-  import { onDraftWritten } from "@web/use-draft.ts";
+  import { onDraftWritten, onLateText } from "@web/use-draft.ts";
   import { cancelFlight, launchFlight } from "@web/flight.ts";
   import { count, offer } from "@web/recommendations.ts";
   import { appendQuote, isBlockInsert } from "@web/quote.ts";
@@ -289,11 +289,13 @@
   };
   /** Dictated text: always plain text, also when it starts with "/". */
   const applyVoice = (s: string) => {
-    const r = insertAtCaret(text, Math.min(caret, text.length), s);
+    // The box's own caret: `caret` is 0 until the user touches a box that opened with a draft.
+    const r = insertAtCaret(text, Math.min(input?.selectionStart ?? caret, text.length), s);
     edit(r.text, r.caret);
     // It comes later than the click: the user can type somewhere else by now.
     if (!document.activeElement?.matches("input, textarea, [contenteditable]")) input?.focus();
   };
+  $effect(() => (draftKey ? onLateText(draftKey, applyVoice) : undefined));
   $effect(() => {
     if (!insert) return;
     untrack(() => {

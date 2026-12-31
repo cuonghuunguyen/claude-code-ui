@@ -165,7 +165,7 @@ export default {
   "settings.voice.unavailable": "Micro cần địa chỉ https hoặc localhost.",
   "settings.voice.unavailableBrowser": "Trình duyệt này không cho ứng dụng web dùng micro.",
   "settings.voice.unavailableDesktop": "Ứng dụng desktop chưa hỗ trợ; hãy dùng trình duyệt.",
-  "settings.voice.downloading": "Đang tải bộ nhận dạng giọng nói…",
+  "settings.voice.downloading": "Đang chuẩn bị bộ nhận dạng giọng nói…",
   "settings.voice.ready": "Sẵn sàng",
   "settings.voice.failed": "Chưa sẵn sàng: {message}",
   "settings.voice.retry": "Thử lại",
