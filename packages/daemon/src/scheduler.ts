@@ -1,6 +1,6 @@
 // The scheduler of the Scheduled tasks (docs/spec.md "Scheduled tasks"): the tasks, the tick that claims their due times, and the end of each run.
 import { randomUUID } from "node:crypto";
-import { EFFORTS, ENGINES, PERMISSION_MODES, scheduledPromptOf, type Part, type ScheduledRun, type ScheduledTask, type ScheduledTaskRow, type ScheduleFeature, type ScheduleHistoryResult, type ScheduleListResult } from "@claude-ui/protocol";
+import { EFFORTS, ENGINES, PERMISSION_MODES, scheduledPromptOf, type Part, type ScheduledEnd, type ScheduledRun, type ScheduledTask, type ScheduledTaskRow, type ScheduleFeature, type ScheduleHistoryResult, type ScheduleListResult } from "@claude-ui/protocol";
 import { hasEnded, latestDue, nextRuns, scheduleError } from "@claude-ui/protocol/schedule";
 import { claimLive, type QuestionClaim } from "./coordinator-question.ts";
 import { FAILURES_MAX, minutesText, nothingToReport, PERMISSION_TIMEOUT_MINUTES, timeoutMessage } from "./schedule-rules.ts";
@@ -17,10 +17,10 @@ const PROMPT_MAX = 100_000;
 const CHECK_COMMAND_MAX = 2_000;
 const TIMEOUT_MINUTES_MAX = 10_080;
 /** Optional task fields a client may send to this daemon. */
-const FEATURES: ScheduleFeature[] = ["checkCommand", "permissionTimeout", "sessionTarget", "endTime"];
+const FEATURES: ScheduleFeature[] = ["checkCommand", "permissionTimeout", "sessionTarget", "endTime", "notify"];
 export const ASSISTANT_NO_CODEX = "The Assistant runs on Claude or OpenCode only";
 const REQUIRED = ["name", "prompt", "cwd", "target", "schedule"] as const;
-const FIELDS = [...REQUIRED, "timeZone", "engine", "model", "effort", "mode", "enabled", "checkCommand", "permissionTimeoutMinutes", "endAt"] as const;
+const FIELDS = [...REQUIRED, "timeZone", "engine", "model", "effort", "mode", "enabled", "checkCommand", "permissionTimeoutMinutes", "endAt", "notify"] as const;
 
 export type ScheduleFailure = { code: string; message: string };
 export type SchedulerDeps = {
@@ -53,8 +53,8 @@ export type SchedulerDeps = {
   targetable(id: string): string | undefined;
   /** A turn of the session runs or waits for the user. */
   inTurn(id: string): boolean;
-  /** A notification no session event sends; `sessionId`: it replaces the one of that session's turn. */
-  notify(n: { taskId: string; title: string; body: string; sessionId?: string }): void;
+  /** A notification no session event sends; `sessionId`: it replaces the one of that session's turn; `always`: also with the desktop switch off. */
+  notify(n: { taskId: string; title: string; body: string; sessionId?: string; always: boolean }): void;
   allowBypass?: boolean;
   now?: () => number;
   /** 0: no timer (tests). */
@@ -114,6 +114,7 @@ export function createScheduler(deps: SchedulerDeps) {
   let stopped = false;
 
   const changed = () => deps.changed();
+  const say = (task: ScheduledTask, body: string, sessionId?: string) => deps.notify({ taskId: task.id, title: task.name, body, always: task.notify !== false, ...(sessionId && { sessionId }) });
   const claim = (): QuestionClaim => ({ pid, at: Date.now() });
   const taskOf = (id: string): ScheduledTask | undefined => (Object.hasOwn(store.tasks.get().tasks, id) ? store.tasks.get().tasks[id] : undefined);
   const stateOf = (id: string): TaskState | undefined => store.runs.get().tasks[id];
@@ -187,7 +188,7 @@ export function createScheduler(deps: SchedulerDeps) {
     if (await pauseFailed(taskId, o.sessionId)) return;
     const task = taskOf(taskId);
     const run = runOf(taskId, runId);
-    if (o.tell && task && run) deps.notify({ taskId, title: task.name, body: `Failed · ${run.reason?.message}` });
+    if (o.tell && task && run) say(task, `Failed · ${run.reason?.message}`);
   }
 
   /** Pauses a task with too many failures in a row, and says so once: only the daemon that made the change. */
@@ -199,7 +200,7 @@ export function createScheduler(deps: SchedulerDeps) {
       store.tasks.change((d) => Object.assign(d.tasks[id]!, { enabled: false, updatedAt: now() }));
       changed();
       const last = [...(stateOf(id)?.runs ?? [])].reverse().find((r) => r.outcome === "failed");
-      deps.notify({ taskId: id, title: taskOf(id)!.name, body: `Paused after ${FAILURES_MAX} failed runs · ${last?.reason?.message.replace(`. ${PAUSED_NOTE}`, "") ?? ""}`, ...(sessionId && { sessionId }) });
+      say(taskOf(id)!, `Paused after ${FAILURES_MAX} failed runs · ${last?.reason?.message.replace(`. ${PAUSED_NOTE}`, "") ?? ""}`, sessionId);
       return true;
     });
   }
@@ -209,14 +210,14 @@ export function createScheduler(deps: SchedulerDeps) {
   };
   /** Pauses a task whose session is gone or archived, and keeps the reason on it. `tell`: with a notification. */
   async function pauseFor(id: string, reason: ScheduleFailure, tell: boolean) {
-    const title = await store.lock(() => {
+    const paused = await store.lock(() => {
       const task = taskOf(id);
       if (!task) return undefined;
       store.tasks.change((d) => Object.assign(d.tasks[id]!, { enabled: false, pauseReason: reason, updatedAt: now() }));
       changed();
-      return task.name;
+      return task;
     });
-    if (tell && title !== undefined) deps.notify({ taskId: id, title, body: `Paused · ${reason.message}` });
+    if (tell && paused) say(paused, `Paused · ${reason.message}`);
   }
 
   async function execute(task: ScheduledTask, runId: string) {
@@ -502,7 +503,7 @@ export function createScheduler(deps: SchedulerDeps) {
   /** The task's own fields, checked; `placed`: check folder and target; `timed`: check the schedule. */
   function check(input: Record<string, unknown>, o: { placed: boolean; timed: boolean; at?: { cwd: string } }): { task: Record<string, unknown> } | ScheduleFailure {
     for (const k of Object.keys(input)) if (!(FIELDS as readonly string[]).includes(k)) return bad(`unknown or unsupported field: ${k}`);
-    const { name, prompt, cwd, target, schedule, timeZone, engine, model, effort, mode, enabled, checkCommand, permissionTimeoutMinutes, endAt } = input as Record<string, any>;
+    const { name, prompt, cwd, target, schedule, timeZone, engine, model, effort, mode, enabled, checkCommand, permissionTimeoutMinutes, endAt, notify } = input as Record<string, any>;
     if (typeof name !== "string" || !name.trim() || name.length > NAME_MAX) return bad(`name must be 1 to ${NAME_MAX} characters`);
     if (typeof prompt !== "string" || !prompt.trim() || prompt.length > PROMPT_MAX) return bad(`prompt must be 1 to ${PROMPT_MAX} characters`);
     if (typeof cwd !== "string") return bad("cwd must be a path");
@@ -519,6 +520,7 @@ export function createScheduler(deps: SchedulerDeps) {
     if (enabled !== undefined && typeof enabled !== "boolean") return bad("enabled must be true or false");
     if (checkCommand !== undefined && (typeof checkCommand !== "string" || !checkCommand.trim() || checkCommand.length > CHECK_COMMAND_MAX || checkCommand.includes("\0"))) return bad(`checkCommand must be 1 to ${CHECK_COMMAND_MAX} characters`);
     if (permissionTimeoutMinutes !== undefined && !(Number.isInteger(permissionTimeoutMinutes) && permissionTimeoutMinutes >= 0 && permissionTimeoutMinutes <= TIMEOUT_MINUTES_MAX)) return bad(`permissionTimeoutMinutes must be 0 to ${TIMEOUT_MINUTES_MAX}`);
+    if (notify !== undefined && typeof notify !== "boolean") return bad("notify must be true or false");
     const zone = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     let dir = cwd;
     if (o.placed) {
@@ -592,6 +594,12 @@ export function createScheduler(deps: SchedulerDeps) {
     quietEnd: (sessionId: string) => {
       const t = tracked.get(sessionId);
       return !!t && quiet(t);
+    },
+
+    /** What the task of the run that drives this session says about notifications. */
+    notifies: (sessionId: string): ScheduledEnd | undefined => {
+      const t = tracked.get(sessionId);
+      return t && !t.waiting ? (taskOf(t.taskId)?.notify === false ? "silent" : "notify") : undefined;
     },
 
     list: (): ScheduleListResult => ({ tasks: visibleTasks().map(row), features: FEATURES }),

@@ -87,6 +87,8 @@ export type SlashCommand = { name: string; description: string; argumentHint: st
 /** One TodoWrite item. */
 export type TodoItem = { content: string; status: "pending" | "in_progress" | "completed"; activeForm?: string };
 
+/** What the task of a scheduled run says about notifications (docs/spec.md "Unattended runs"). */
+export type ScheduledEnd = "notify" | "silent";
 /** `parentId` = the subagent part id when the part comes from inside that subagent. */
 export type Part = { parentId?: string } & (
   | { type: "user_text"; id: string; text: string; images: string[]; /** When it was sent (ms): the transcript or OpenCode message time, else the daemon clock. Absent in older logs. */ at?: number }
@@ -172,7 +174,7 @@ export type Part = { parentId?: string } & (
   /** `working`: only with `idle`; a background task (subagent run, background shell) of the session's own query still runs (Session.working()). */
   /** Assistant `request_access`: a card in the Assistant session the user approves (access to the project) or denies (`assistant.access`). `settled` once answered; `approved` then tells which. */
   | { type: "access_request"; id: string; project: string; cwd: string; /** The Side's label ("SSH: example-host"); absent: this computer. */ side?: string; reason: string; /** The access key the request is for (`opencode/<provider>`); absent = claude. */ provider?: string; settled?: boolean; approved?: boolean; /** request_access with `projects` (GH-1288): one row per project; `project`/`cwd` are the first row's. Settled rows carry `approved` and, when the grant failed, `error`. */ items?: { id: string; project: string; cwd: string; side?: string; approved?: boolean; error?: string }[] }
-  | { type: "session_state"; id: string; state: SessionState; working?: true; /** The idle that ends a keep-warm tick turn (the daemon's own) or a scheduled run with nothing to report: it makes no session unread and no finished notification. */ keepWarm?: true }
+  | { type: "session_state"; id: string; state: SessionState; working?: true; /** The idle that ends a keep-warm tick turn (the daemon's own) or a scheduled run with nothing to report: it makes no session unread and no finished notification. */ keepWarm?: true; /** The end of a scheduled run: `silent` (its task has notifications off) makes no finished notification; the card of `notify` stays until dismissed. */ run?: ScheduledEnd }
   /** Model switched with session.setModel. `model` is a `ModelInfo.value`; "default" = the SDK default. */
   | { type: "session_model"; id: string; model: string }
   /** Permission mode changed: by session.setPermissionMode, or by the CLI (plan approved, "all edits this session"). */

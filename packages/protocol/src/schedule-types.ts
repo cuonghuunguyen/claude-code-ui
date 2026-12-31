@@ -28,6 +28,8 @@ export type ScheduledTaskInput = {
   permissionTimeoutMinutes?: number;
   /** Wall time `YYYY-MM-DDTHH:mm` in the task's zone; a cron schedule starts no run at or after it. */
   endAt?: string;
+  /** Default true: the notifications of its runs also show with the desktop switch off, and the card of an ended run stays. false: none for a finished run. */
+  notify?: boolean;
 };
 /** null unsets an optional field. */
 export type ScheduledTaskPatch = { [K in keyof ScheduledTaskInput]?: ScheduledTaskInput[K] | null };
@@ -70,7 +72,7 @@ export type ScheduledTaskRow = ScheduledTask & {
   /** The Side that owns the task; absent: this daemon. */
   side?: string;
 };
-export type ScheduleFeature = "checkCommand" | "permissionTimeout" | "sessionTarget" | "endTime";
+export type ScheduleFeature = "checkCommand" | "permissionTimeout" | "sessionTarget" | "endTime" | "notify";
 /** A Side in the list. `old`: its Claude UI must be updated before it takes tasks from here. `offline`: its rows are the last known ones, as of `asOf`. */
 export type ScheduleSide = { side: string; label: string; state: "ready" | "old" | "offline"; features?: ScheduleFeature[]; asOf?: number; attachStarted?: true };
 export type ScheduleListResult = { tasks: ScheduledTaskRow[]; features: ScheduleFeature[]; sides?: ScheduleSide[] };

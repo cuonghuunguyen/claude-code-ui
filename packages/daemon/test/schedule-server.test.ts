@@ -151,7 +151,7 @@ describe("scheduled tasks in the daemon", { timeout: 30_000 }, () => {
     expect(new Set([h.dir, ...runs.map((r) => r.cwd)]).size).toBe(3);
     expect((await h.client.request({ type: "schedule.delete", taskId: t.id })).type).toBe("reply");
     expect((await h.sessions()).map((s) => s.id)).toEqual(expect.arrayContaining(runs.map((r) => r.sessionId)));
-    expect((await h.client.request({ type: "schedule.list" })).result).toEqual({ tasks: [], features: ["checkCommand", "permissionTimeout", "sessionTarget", "endTime"] });
+    expect((await h.client.request({ type: "schedule.list" })).result).toEqual({ tasks: [], features: ["checkCommand", "permissionTimeout", "sessionTarget", "endTime", "notify"] });
   });
 
   it("records a run that cannot start as failed and leaves no session or worktree", async () => {
@@ -288,8 +288,23 @@ describe("scheduled tasks in the daemon", { timeout: 30_000 }, () => {
     await h.client.request({ type: "schedule.run", taskId: t.id });
     const [run] = await h.ended(t.id);
     await settle();
-    expect(h.pushes.map((p) => p.body)).toEqual(["Two tests fail."]);
+    expect(h.pushes).toMatchObject([{ body: "Two tests fail.", always: true }]);
     expect((await h.sessions()).find((s) => s.id === run!.sessionId)!.archived).toBeFalsy();
+  });
+
+  it("sends no finished notification with notify off, but the one of a failure, which follows the desktop switch", async () => {
+    const h = await watched({ query: textQuery("Two tests fail.") });
+    const t = await h.create({ notify: false });
+    await h.client.request({ type: "schedule.run", taskId: t.id });
+    expect(await h.ended(t.id)).toMatchObject([{ outcome: "finished" }]);
+    await settle();
+    expect(h.pushes).toEqual([]);
+    const f = await h.create({ notify: false, checkCommand: "no-such-command-x" });
+    await h.client.request({ type: "schedule.run", taskId: f.id });
+    expect(await h.ended(f.id)).toMatchObject([{ outcome: "failed" }]);
+    await settle();
+    expect(h.pushes).toHaveLength(1);
+    expect(h.pushes[0]).not.toHaveProperty("always");
   });
 
   // GH-1449: the archive of a quiet run was cancelled by a prompt, not by a queued message.

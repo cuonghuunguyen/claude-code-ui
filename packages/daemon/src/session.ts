@@ -25,6 +25,7 @@ import {
   type TimelinePage,
   type RewindMode,
   type RewindPreview,
+  type ScheduledEnd,
   type SessionInfo,
   type SessionState,
 } from "@claude-ui/protocol";
@@ -104,6 +105,8 @@ export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
   onTurnEnded?: (id: string) => void;
   /** The turn that ends now has nothing to tell the user (a scheduled run without findings): its idle carries `keepWarm`. */
   quietEnd?: (id: string) => boolean;
+  /** Set while a scheduled run drives the session: what its task says about notifications. */
+  scheduledEnd?: (id: string) => ScheduledEnd | undefined;
   /** GH-1287: the session became busy (running, needs_input, or idle with a background task of its own query) or settled. */
   onBusyChange?: (id: string, busy: boolean) => void;
   /** Asks the CLI for a predicted next prompt after each turn (Settings › Focus › Next for you); read when the CLI starts. */
@@ -824,7 +827,8 @@ export class Session {
     this.run.beforeStateEvent();
     const keepWarm = state === "idle" && (this.keepWarmTurn || (!this.working() && !!this.opts.quietEnd?.(this.id)));
     if (state === "idle") this.keepWarmTurn = false;
-    this.emit({ type: "session_state", id: "session_state", state, ...(state === "idle" && this.working() ? { working: true as const } : {}), ...(keepWarm ? { keepWarm: true as const } : {}) });
+    const run = !keepWarm && (state === "error" || (state === "idle" && !this.working())) ? this.opts.scheduledEnd?.(this.id) : undefined;
+    this.emit({ type: "session_state", id: "session_state", state, ...(state === "idle" && this.working() ? { working: true as const } : {}), ...(keepWarm ? { keepWarm: true as const } : {}), ...(run && { run }) });
     const busy = state === "running" || state === "needs_input" || (state === "idle" && this.working());
     if (busy !== this.wasBusy) {
       this.wasBusy = busy;

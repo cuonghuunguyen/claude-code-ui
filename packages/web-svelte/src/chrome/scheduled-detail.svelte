@@ -143,6 +143,10 @@
       {@render term(t("schedule.form.timeout"))}
       <dd>{row.permissionTimeoutMinutes}</dd>
     {/if}
+    {#if row.notify === false}
+      {@render term(t("schedule.detail.notify"))}
+      <dd>{t("schedule.detail.notifyOff")}</dd>
+    {/if}
     {@render term(t("schedule.detail.prompt"))}
     <dd class="max-h-60 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{row.prompt}</dd>
   </dl>

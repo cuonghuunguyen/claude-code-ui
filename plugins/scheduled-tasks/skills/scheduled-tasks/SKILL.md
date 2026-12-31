@@ -31,5 +31,5 @@ Call `schedule_create` once. The user approves it on a card that shows everythin
 - Read a task with `schedule_read` before you change its prompt, and send the whole new prompt.
 - `schedule_pause` with `paused: true` or `false`; `schedule_run` starts it now; `schedule_delete` removes it with its history. Prefer a pause when the user only wants it to stop.
 - A task that continues an existing session: only its name and times can change here. The rest is for the user on the Scheduled page.
-- A check command, the end time and the permission timeout are set by the user on the Scheduled page (**Advanced** for the timeout).
+- A check command, the end time, the permission timeout and "Notify when a run ends" (on by default) are set by the user on the Scheduled page (**Advanced** for the check command and the timeout).
 - A refusal (a session or a turn that a schedule started) is final: tell the user why.

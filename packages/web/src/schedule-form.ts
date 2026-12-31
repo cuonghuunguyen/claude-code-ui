@@ -11,7 +11,8 @@ export type Form = { name: string; prompt: string; cwd: string; target: Schedule
   /** Of the target `session`. */
   sessionId?: string;
   /** Of a cron schedule; "" = no end. */
-  endAt: string };
+  endAt: string;
+  notify: boolean };
 export type Field = "name" | "prompt" | "project" | "target" | "schedule" | "engine" | "model" | "effort" | "mode" | "check" | "timeout" | "session" | "end";
 
 export const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -71,6 +72,7 @@ export function emptyForm(o: { cwd: string; timeZone: string; now: number; sessi
     checkCommand: "",
     timeout: "",
     endAt: "",
+    notify: true,
   };
 }
 
@@ -88,6 +90,7 @@ export function formOf(task: ScheduledTask): Form {
     target: task.target.kind,
     ...(task.target.kind === "session" && { sessionId: task.target.sessionId }),
     endAt: task.endAt ?? "",
+    notify: task.notify !== false,
     when: whenOf(task.schedule, Date.now(), timeZone),
     checkCommand: task.checkCommand ?? "",
     timeout: task.permissionTimeoutMinutes === undefined ? "" : String(task.permissionTimeoutMinutes),
@@ -111,6 +114,7 @@ export function inputOf(f: Form, features: readonly ScheduleFeature[]): Schedule
     ...(features.includes("endTime") && specOf(f.when).kind === "cron" && f.endAt && { endAt: f.endAt.slice(0, 16) }),
     ...(features.includes("checkCommand") && f.checkCommand.trim() && { checkCommand: f.checkCommand.trim() }),
     ...(features.includes("permissionTimeout") && f.timeout.trim() && { permissionTimeoutMinutes: Number(f.timeout) }),
+    ...(features.includes("notify") && !f.notify && { notify: false }),
   };
 }
 

@@ -60,7 +60,7 @@
   let sending = $state<Record<string, boolean>>({});
   let failed = $state<Record<string, string>>({});
 
-  // A finished card goes after 8 s, unless the pointer is over the region or focus is inside it (WCAG 2.2.1); the timer waits while the page is hidden.
+  // A finished card (not one of a scheduled run) goes after 8 s, unless the pointer is over the region or focus is inside it (WCAG 2.2.1); the timer waits while the page is hidden.
   const left = new Map<string, number>();
   // Finished and error cards that do not fit are dropped, not kept for later (they would come back with an old age).
   const dropped = $derived(
@@ -75,7 +75,7 @@
   });
   const finishedKeys = $derived(
     visible
-      .filter((i) => i.card.kind === "finished")
+      .filter((i) => i.card.kind === "finished" && !i.card.stay)
       .map((i) => `${i.card.sessionId}:${i.card.since}`)
       .join(),
   );

@@ -8,11 +8,11 @@ import { t as tr } from "./i18n.ts";
 
 export type CardKind = "permission" | "question" | "finished" | "error";
 /** `requestId`: the request a permission or question card shows. `text`: what a finished or error card says. */
-export type Card = { sessionId: string; kind: CardKind; requestId?: string; text?: string; since: number };
+export type Card = { sessionId: string; kind: CardKind; requestId?: string; text?: string; since: number; /** The end of a scheduled run whose task notifies: no timer hides it. */ stay?: true };
 
 export type Signal =
   | { type: "request"; sessionId: string; requestId: string; kind: "permission" | "question"; escalated: boolean }
-  | { type: "finish"; sessionId: string; kind: "finished" | "error"; text: string }
+  | { type: "finish"; sessionId: string; kind: "finished" | "error"; text: string; stay?: true }
   | { type: "resume"; sessionId: string };
 
 /** One line of markdown as plain text: links and images keep their text, emphasis, code ticks and list, quote and heading markers go. */
@@ -56,8 +56,11 @@ export function createTracker() {
         t.state = part.state;
         if (!live) return [];
         if (part.state === "running") return [{ type: "resume", sessionId }];
-        if (prev && isAttention(prev, part) && part.state !== "needs_input")
-          return [part.state === "error" ? { type: "finish", sessionId, kind: "error", text: t.error ?? tr("notify.turnError") } : { type: "finish", sessionId, kind: "finished", text: lastLine(t.text) ?? tr("notify.finished") }];
+        if (prev && isAttention(prev, part) && part.state !== "needs_input") {
+          const stay = part.run === "notify" && { stay: true as const };
+          if (part.state === "error") return [{ type: "finish", sessionId, kind: "error", text: t.error ?? tr("notify.turnError"), ...stay }];
+          return part.run === "silent" ? [] : [{ type: "finish", sessionId, kind: "finished", text: lastLine(t.text) ?? tr("notify.finished"), ...stay }];
+        }
       }
       return [];
     },
@@ -151,11 +154,12 @@ export const inlineActions = (d: { kind: CardKind; tier?: "low"; tool?: string }
   d.kind === "permission" && d.tier === "low" && !!d.tool && READ_ONLY.has(d.tool) ? "answer" : "open";
 
 const waits = (c: Card) => c.kind === "permission" || c.kind === "question";
-const RANK: Record<CardKind, number> = { permission: 0, question: 0, error: 1, finished: 2 };
+const RANK: Record<CardKind, number> = { permission: 0, question: 0, error: 2, finished: 3 };
+const rank = (c: Card) => (c.stay ? 1 : RANK[c.kind]);
 
-/** The `max` cards to show (waiting first, then error, then finished; the newest first inside each, the cards come newest first), and how many waiting ones do not fit. */
+/** The `max` cards to show (waiting first, then the end of a scheduled run, then error, then finished; the newest first inside each, the cards come newest first), and how many waiting ones do not fit. */
 export function visibleCards(cards: Card[], max: number): { shown: Card[]; hiddenWaiting: number } {
-  const ranked = cards.map((c, i) => ({ c, i })).sort((a, b) => RANK[a.c.kind] - RANK[b.c.kind] || a.i - b.i);
+  const ranked = cards.map((c, i) => ({ c, i })).sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i);
   const shown = ranked.slice(0, max).sort((a, b) => a.i - b.i).map((x) => x.c);
   return { shown, hiddenWaiting: ranked.slice(max).filter((x) => waits(x.c)).length };
 }

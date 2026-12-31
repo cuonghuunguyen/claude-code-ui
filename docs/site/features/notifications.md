@@ -28,4 +28,5 @@ claude-code-ui tells you when a session needs input or finishes. There are three
 - Clicking a push notification opens that session.
 - Push messages are end-to-end encrypted. They pass the browser vendor's push service (Google, Apple, Mozilla), which cannot read them.
 - Desktop notifications use `notify-send` on Linux (package `libnotify-bin`), the notification center on macOS, and a toast on Windows. Turn them off in **Settings › General › Notifications**, or start with `--no-os-notify`.
+- A [scheduled task](scheduled-tasks#notifications) has its own switch: its desktop notifications show also when these are off.
 - All of these are per browser except the desktop switch, which is for the whole daemon.

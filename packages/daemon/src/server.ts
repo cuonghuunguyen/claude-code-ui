@@ -461,6 +461,7 @@ export function createDaemon(opts: {
       void scheduler.busyChanged(id, busy);
     },
     quietEnd: (id: string) => scheduler.quietEnd(id),
+    scheduledEnd: (id: string) => scheduler.notifies(id),
     allowBypass: opts.allowBypass,
     onFileEdit: (path: string, original: string) => localHistory.before(path, "agent", original),
     // `live` of the session list changed (CLI started or dropped).
@@ -1041,6 +1042,7 @@ export function createDaemon(opts: {
     // A request that settled: the same tag, silent (Web Push must show every push; one that only closes would show "updated in the background").
     replace: async (sessionId, body, tag) => void (await opts.push?.send({ sessionId, title: await pushTitleOf(sessionId), body, ...(tag && { tag }), silent: true, replace: true })),
     group: (id) => settings.get(id)?.coordinatorId,
+    always: (id) => scheduler.notifies(id) === "notify",
     // Settings › Orchestration › Notifications from workers (GH-387): read per push, so a change applies to the next event.
     quiet: (id) => !appSettings.get().orchestration.workerNotifications && !!settings.get(id)?.coordinatorId,
   });
@@ -2044,11 +2046,11 @@ export function createDaemon(opts: {
       const s = sessions.get(id);
       if (s) compactArchive.later(s);
     },
-    notify: ({ taskId, title, body, sessionId }) => {
+    notify: ({ taskId, title, body, sessionId, always }) => {
       if (sessionId) notifier.instead(sessionId);
       // `scheduled`: the page of the Scheduled tasks.
       void opts.push
-        ?.send(sessionId ? { sessionId, title, body } : { sessionId: "scheduled", tag: `schedule-${taskId}`, title, body })
+        ?.send({ ...(sessionId ? { sessionId } : { sessionId: "scheduled", tag: `schedule-${taskId}` }), title, body, ...(always && { always }) })
         .catch((e) => console.error("scheduled run: push failed:", (e as Error).message));
     },
     storedSession,

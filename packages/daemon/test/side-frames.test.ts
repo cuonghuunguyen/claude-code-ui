@@ -107,8 +107,8 @@ describe("side frames (GH-278)", { tags: ["regression"] }, () => {
 
   it("keeps optional push fields", async () => {
     const t = await setup();
-    await t.feed(JSON.stringify({ push: { ...valid, tag: "t", silent: true, replace: false } }) + "\n");
-    expect(t.shown).toEqual([{ ...valid, tag: "t", silent: true, replace: false }]);
+    await t.feed(JSON.stringify({ push: { ...valid, tag: "t", silent: true, replace: false, always: true } }) + "\n");
+    expect(t.shown).toEqual([{ ...valid, tag: "t", silent: true, replace: false, always: true }]);
   });
 
   it("covers the largest legitimate frame: the cap is at least 128 MiB", () => {

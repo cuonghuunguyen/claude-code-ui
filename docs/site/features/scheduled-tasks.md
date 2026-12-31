@@ -41,6 +41,12 @@ Pick **Assistant** as the project. Each run is a new [Assistant](assistant) sess
 
 Each task lists its history: time, trigger, outcome and, for a skipped, failed or caught-up run, the reason. A run with a session opens it. **Run now** starts a run at once; **Pause** stops the schedule until **Resume**. A run that asks for permission shows **Needs you**. Without an answer, the request is denied after the permission timeout (**Advanced**; default 30 minutes, 0 waits without limit).
 
+### Notifications
+
+**Notify when a run ends** is on by default. You then get a desktop notification also when desktop notifications are off in Settings, and the card in the app stays until you close it. A browser with push on gets a push instead. Runs with nothing to report stay silent.
+
+Turned off, a finished run sends nothing. A failed run, a paused task and a permission request still follow Settings.
+
 ## On another computer (WSL, Docker, SSH)
 
 Pick a project of a Side. The task is stored and run by Claude UI there, so it runs also while this computer is off, as long as Claude UI there runs. The Scheduled page lists all tasks together and names the computer of each.

@@ -19,7 +19,7 @@ type Tracked = { state: SessionState; text?: string; error?: string; request?: P
 /** Workers of one coordinator blocked on the same request share one notification (tag) that counts them. */
 type Group = { tag: string; what: string; members: Set<string>; shown: boolean; title: string };
 /** What a push adds to the plain `(sessionId, body)`: the notification's tag, silence and replace-only flags, and whose title it carries. */
-export type PushExtra = { tag?: string; silent?: boolean; replace?: boolean; titleSession?: string };
+export type PushExtra = { tag?: string; silent?: boolean; replace?: boolean; always?: boolean; titleSession?: string };
 
 /**
  * Turns session events into pushes: "needs input" at once, "finished" (an error counts) 1.5 s after the turn ends unless
@@ -35,6 +35,8 @@ export function createNotifier(opts: {
   group?: (sessionId: string) => string | undefined;
   /** A worker whose notifications are off (Settings › Orchestration, GH-387): no push but an escalated request's (forced) one and its settle. Read per push. */
   quiet?: (sessionId: string) => boolean;
+  /** A scheduled run drives the session and its task notifies: its request shows also with the desktop switch off. */
+  always?: (sessionId: string) => boolean;
 }) {
   const sessions = new Map<string, Tracked>();
   const groups = new Map<string, Group>();
@@ -79,10 +81,10 @@ export function createNotifier(opts: {
   }
 
   /** True when a push went out. */
-  function fire(id: string, t: Tracked, body: string, force = false) {
+  function fire(id: string, t: Tracked, body: string, force = false, always = !!opts.always?.(id)) {
     if (opts.suppressed(id) || (!force && opts.quiet?.(id)) || (!force && Date.now() - t.lastSent < MIN_GAP_MS)) return false;
     t.lastSent = Date.now();
-    opts.push(id, body);
+    always ? opts.push(id, body, { always }) : opts.push(id, body);
     return true;
   }
 
@@ -123,9 +125,10 @@ export function createNotifier(opts: {
       if (part.state !== "needs_input") leave(id, t);
       if (part.state === "needs_input") fireGrouped(id, t, `Needs input · ${t.request ? describe(t.request) : "waiting for an answer"}`, false);
       // An open detached question already pushed "Needs input": no "finished" push replaces it.
-      else if ((part.state === "error" || (part.state === "idle" && !part.working)) && busy && !part.keepWarm && t.detached.size === 0) {
+      else if ((part.state === "error" || (part.state === "idle" && !part.working)) && busy && !part.keepWarm && t.detached.size === 0 && !(part.state === "idle" && part.run === "silent")) {
         const body = t.error ? `Error · ${t.error}` : (lastLine(t.text) ?? "Finished");
-        t.timer = setTimeout(() => fire(id, t, body), FINISH_DELAY_MS);
+        // The run is over when the timer fires: its end says it.
+        t.timer = setTimeout(() => fire(id, t, body, false, part.run === "notify"), FINISH_DELAY_MS);
       }
     },
   };
@@ -241,7 +244,7 @@ export function createPush({ dir = configDir(), send = webpush.sendNotification,
       if (!subs.length) {
         // An OS toast cannot be withdrawn: a replacement would only show a second one.
         if (payload.replace) return;
-        if (notify && desktop() && !notifyMissing)
+        if (notify && (payload.always || desktop()) && !notifyMissing)
           await notify(payload).catch((e: NodeJS.ErrnoException) => {
             if (e.code === "ENOENT") notifyMissing = true;
             if (!notifyFailed) (notifyFailed = true), console.error(`desktop notification failed (${e.code ?? "error"}); further failures are not logged`);

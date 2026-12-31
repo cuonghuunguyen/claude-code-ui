@@ -765,6 +765,8 @@ export type PushPayload = {
   silent?: boolean;
   /** Only replaces an earlier notification (a request that settled); the desktop fallback shows nothing for it. */
   replace?: boolean;
+  /** Of a scheduled run: the daemon's machine shows it also while Settings › Notifications › desktop is off. */
+  always?: boolean;
   /** GH-622: a click opens the session with the mark panel of this assistant part (no turn is sent). */
   backPart?: string;
 };

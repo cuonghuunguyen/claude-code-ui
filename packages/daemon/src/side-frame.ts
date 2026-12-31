@@ -19,7 +19,7 @@ export const schemaOverlap = (a: Schema, b: Schema) => a[0] <= b[1] && b[0] <= a
 const schema = z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]);
 
 const message = z.record(z.string(), z.unknown());
-const push = z.object({ sessionId: z.string(), title: z.string(), body: z.string(), tag: z.string().optional(), silent: z.boolean().optional(), replace: z.boolean().optional() });
+const push = z.object({ sessionId: z.string(), title: z.string(), body: z.string(), tag: z.string().optional(), silent: z.boolean().optional(), replace: z.boolean().optional(), always: z.boolean().optional() });
 
 /**
  * Closed set: a key not named here (a frame of a newer side) is not accepted, because every frame type needs a handler in the
