@@ -1,6 +1,6 @@
 <script lang="ts">
   // The new-session tab and the starting-session card (App.tsx 4596-4636).
-  import type { AgentsResult, CommandsResult } from "@claude-ui/protocol";
+  import type { AgentsResult, CommandsResult, VoiceInstall } from "@claude-ui/protocol";
   import { projectOf, worktreeName } from "@web/sessions.ts";
   import { NEW_TAB } from "@web/tabs.ts";
   import NewSessionTab from "@/composer/new-session-tab.svelte";
@@ -40,6 +40,7 @@
     onCloneRepo={() => (app.actions.openingProject = "clone")}
     onOpenPath={() => (app.paneTab.pathDialog = { value: "" })}
     onUpload={uploadDraft}
+    onVoice={(lang) => app.conn.client!.request<VoiceInstall>({ type: "voice.install", lang })}
     onSearch={(cwd) => app.send.search(cwd)}
     {commandsRev}
     onCommands={(cwd, engine) => app.conn.client!.request<CommandsResult>({ type: "session.commands", cwd, engine }).then((r) => r.commands)}

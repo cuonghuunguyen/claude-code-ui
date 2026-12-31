@@ -98,6 +98,7 @@ import { createInlineTask } from "./inline-task.ts";
 import type { AddressInfo } from "node:net";
 import { serveAppIcon } from "./app-icon.ts";
 import { serveStatic } from "./static.ts";
+import { createVoiceEngine, VOICE_PATH, type VoiceEngine } from "./voice-engine.ts";
 import { markdownStylePluginDir } from "./markdown-style.ts";
 import { VISUALIZE_HEADERS, VISUALIZE_SHELL, visualizePluginDir } from "./visualize.ts";
 import { listSessionsOffThread, patchScan, type Scanned, transcriptStamp } from "./session-scan.ts";
@@ -356,6 +357,8 @@ export function createDaemon(opts: {
   buildInfo?: { version?: string; stale(): string | undefined };
   /** Test seam (GH-272): the performance monitor (default: a real one, on unless the `performance.monitor` setting is off). */
   perf?: PerfMonitor;
+  /** Test seam: the speech engine files of Dictation (default: the real download, into the user's cache). */
+  voice?: VoiceEngine;
   /** How long worker_stop and worker_close wait for a stopped worker to leave running/needs_input (orchestration.ts); tests shorten it. */
   stopWaitMs?: number;
   /** How long a Side may stay away before the workers on it are reported ended (default: the Side's grace period); tests shorten it. */
@@ -699,6 +702,7 @@ export function createDaemon(opts: {
   // The monitor follows the `performance.monitor` setting: on start, on settings.set, and on its 10 s tick (another daemon's change to off).
   const perfMon = opts.perf ?? createPerf({ version: opts.buildInfo?.version, poll: () => appSettings.get().performance.monitor });
   setPerf(perfMon);
+  const voice = opts.voice ?? createVoiceEngine();
   perfMon.setEnabled(appSettings.get().performance.monitor);
   const autoContinue = createAutoContinue({
     ...opts.autoContinue,
@@ -2801,6 +2805,7 @@ export function createDaemon(opts: {
       if (!requestOk(req) || (dest && dest !== "iframe")) return void res.writeHead(403).end();
       return void res.writeHead(200, VISUALIZE_HEADERS).end(req.method === "HEAD" ? undefined : VISUALIZE_SHELL);
     }
+    if (rawPath.startsWith(VOICE_PATH)) return requestOk(req) ? voice.serve(req, res, rawPath.slice(VOICE_PATH.length)) : void res.writeHead(403).end();
     if (rawPath.startsWith("/addon/")) {
       const m = /^\/addon\/([0-9a-f]{32})\/([a-z0-9-]{1,64})\/(.+)$/.exec(rawPath);
       return m ? serveAddon(req, res, m[1]!, m[2]!, m[3]!) : void res.writeHead(404).end();
@@ -2998,6 +3003,7 @@ export function createDaemon(opts: {
     sessions,
     assistant,
     perfMon,
+    voice,
     firstSend,
     syncRunning,
     addons,

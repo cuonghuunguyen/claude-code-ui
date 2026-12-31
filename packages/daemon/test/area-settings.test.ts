@@ -27,6 +27,7 @@ const setup = (sameHost: boolean) => {
     autoContinue: { clear: vi.fn() } as never,
     sessions: new Map(),
     perfMon: { setEnabled: vi.fn() } as never,
+    voice: {} as never,
     syncRunning: vi.fn(),
     addons: undefined,
     updater: undefined,

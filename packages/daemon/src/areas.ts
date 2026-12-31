@@ -22,7 +22,7 @@ export type ConfigTypes = Extract<ClientType, `mcp.${string}` | `plugins.${strin
 export type EngineTypes = Extract<ClientType, `opencode.${string}` | `codex.${string}`>;
 export type ScheduleTypes = Extract<ClientType, `schedule.${string}`>;
 export type ProjectTypes = "project.create" | "project.clone" | "project.cloneCancel";
-export type SettingsTypes = "settings.get" | "settings.set" | "settings.project" | "launcher.shortcut" | Extract<ClientType, `jira.${string}` | `claude.account.${string}` | `perf.${string}` | `push.${string}` | `addons.${string}` | `update.${string}`>;
+export type SettingsTypes = "settings.get" | "settings.set" | "settings.project" | "launcher.shortcut" | "voice.install" | Extract<ClientType, `jira.${string}` | `claude.account.${string}` | `perf.${string}` | `push.${string}` | `addons.${string}` | `update.${string}`>;
 
 /** The sessions, the remainder of the dispatched types: every new type has exactly one home. */
 export type SessionsTypes = Exclude<DispatchedType, EngineTypes | ProjectTypes | SettingsTypes | GitTypes | WorktreeTypes | FilesTypes | TerminalTypes | ConfigTypes | ScheduleTypes>;

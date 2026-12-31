@@ -131,6 +131,8 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "perf.report": HUB,
   "perf.client": HUB,
   "perf.clear": HUB,
+  // The browser runs the engine, so the daemon it talks to serves the files.
+  "voice.install": HUB,
   "session.rename": SESSION,
   "session.archive": SESSION,
   "session.delete": SESSION,

@@ -49,6 +49,7 @@
   import RecommendationsSection from "./settings-dialog-recommendations-section.svelte";
   import ScreenSection from "./settings-dialog-screen-section.svelte";
   import SendingSection from "./settings-dialog-sending-section.svelte";
+  import VoiceSection from "./settings-dialog-voice-section.svelte";
   import SidebarSection from "./settings-dialog-sidebar-section.svelte";
   import SidesSection from "./settings-dialog-sides-section.svelte";
   import TabsSection from "./settings-dialog-tabs-section.svelte";
@@ -418,6 +419,7 @@
         <AppearanceSection app={settings?.app} {request} />
       {:else if selected.id === "general"}
         <SendingSection />
+        <VoiceSection {request} />
         <TimelineSection />
         <ScreenSection {settings} {daemon} {saving} {save} />
         <NotificationsSection {push} {settings} {daemon} {saving} {save} />

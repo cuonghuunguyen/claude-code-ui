@@ -1,5 +1,6 @@
 // What the areas (area-*.ts) may reach of the daemon: one object, built once in createDaemon, named after the closures it replaces.
 // Type only. Each area narrows it with `Pick<DaemonContext, ...>`, so a test fakes only what its area reads.
+import type { VoiceEngine } from "./voice-engine.ts";
 import type { Scheduler } from "./scheduler.ts";
 import type { OutsideGrants } from "./outside-grants.ts";
 import type { Session } from "./session.ts";
@@ -128,6 +129,7 @@ export type DaemonContext = {
   compactArchive: ReturnType<typeof createCompactArchive>;
   sessions: ReadonlyMap<string, Session>;
   perfMon: PerfMonitor;
+  voice: VoiceEngine;
   syncRunning(): void;
   addons: ReturnType<typeof createAddons> | undefined;
   updater: Updater | undefined;
