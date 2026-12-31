@@ -1079,6 +1079,111 @@ A **Scheduled task** (ADR 0022) starts a new session with its prompt, or a turn 
 - **Skill**: Claude gets the built-in plugin `plugins/scheduled-tasks` and short MCP instructions that name it; OpenCode and Codex get the skill's text as the instructions.
 - **Codex gaps**: the tools of a thread are fixed before its session id is known, so a thread of a scheduled run lists them and every call is refused; a thread from before the update has none.
 
+### Channels
+
+Planned, not built yet. A **Channel** (ADR 0023) lets a chat platform or a webhook write to a session of any Engine and get the result back, with no browser open. The Hub's daemon runs the **Channel server** of each enabled Channel.
+
+- **Channel**: `id` (`[a-z0-9-]`, 1 to 40 characters), `name`, `command`, `args`, `cwd`, `env` (plain values), `secretEnv` (names only; the values are in `secrets.json`, write-only), `enabled` (default false), `remoteAnswers` (default false), `users` (the allowed ones, `{id, name}`). At most 20. Stored in `channels.json` (mode 0600) with the Chat links.
+- **Process**: started when the Channel is enabled and at daemon start. Its environment is `PATH`, `HOME`, the locale and temp variables, `CLAUDE_UI_CHANNEL_DIR` (a folder of its own for state and downloads) and the Channel's own; never the daemon token. An ended server restarts after 1, 5, 30 and then every 60 s. `stderr` goes to a bounded log per Channel. The daemon closes `stdin` to stop it and kills it after 5 s.
+- **Several daemons on one config dir**: one of them owns the servers (a claim with its pid under a lock file, as for Scheduled runs). A dead owner's claim is taken over.
+
+#### Channel protocol
+
+One JSON object per line, UTF-8, at most 1 MB: the server writes to `stdout` and reads `stdin`. Unknown types and fields are ignored. The schemas are in `packages/protocol`.
+
+| Direction | Message |
+|---|---|
+| Server → daemon | `hello {protocol: 1, can: {send?, edit?, files?, users?}}`, first line, within 30 s |
+| Server → daemon | `message {chat: {id, title?, direct?}, user?: {id, name}, text, files?: [{path, name}]}` |
+| Server → daemon | `answer {chat: {id}, user: {id, name}, requestId, decision: "allow" \| "deny"}` or `{..., answers}` |
+| Server → daemon | `sent {id, ref?}` or `failed {id, error}`: the result of a `send` |
+| Daemon → server | `send {id, chat: {id}, event, replaces?}` |
+
+- **`can`**: `send` = can write to a chat (absent: one-way, a webhook). `edit` = can change a sent message: `sent` returns its `ref`, and a later `send` with `replaces: ref` changes that message. `files` = takes the `file` event. `users` = the platform proves who the sender is; without it the server can never answer a request.
+- An unknown `protocol` stops the server with an error.
+- **`event`**: always `kind`, `session: {id, title, url?}` (`url` opens the session in claude-ui; only while remote access is on) and `text`, a complete fallback in Markdown. The other fields are for a server that can draw more. Splitting and escaping of the text for the platform is the server's job.
+
+| `kind` | Extra fields | When |
+|---|---|---|
+| `status` | `state: "running" \| "done" \| "stopped" \| "failed" \| "needs_input"` | see "From session to chat" |
+| `answer` | `blocks` | the final answer of a turn, or a text of `channel_send` |
+| `permission` | `requestId`, `tool`, `title`, `input` (cut at 2 000 characters) | a permission request |
+| `question` | `requestId`, `questions` (as the question part) | a question |
+| `settled` | `requestId`, `outcome` | a request sent before was answered or cancelled; `replaces` its message when `edit` |
+| `notice` | none | the reply to a chat command, a refusal |
+| `file` | `path`, `name` | the agent sent a file |
+
+- `requestId` is 5 letters from `a` to `z` without `l`, new for each request and used once. After a daemon restart an old one is unknown.
+- A server that wants one session per thread puts the thread in `chat.id`.
+- A failed `send` is logged and not repeated; the server does its own retries and rate limits.
+
+#### Rich content of an answer
+
+`blocks` is the answer in order, split by the daemon, so a server parses no claude-ui Markdown. `text` holds the same with the fallbacks below.
+
+| Block | Content | In `text` |
+|---|---|---|
+| `markdown {text}` | GFM: text, lists, tables, code | as it is |
+| `section {title, blocks}` | a `<details>` section | the title only, marked as "more in claude-ui" |
+| `image {path, alt}` | a local image of the answer | `alt` |
+| `diagram {language: "mermaid", source}` | a `mermaid` fence | "Diagram, see claude-ui" |
+| `visual {title?}` | a `visualize` fence; its HTML is not sent | "Visualization, see claude-ui" |
+
+- With `can.files`, an `image` has a `path` when `fs.read` would show it in the session; else only `alt`.
+- The daemon draws no picture of a diagram or visualization: that needs a browser. A server may draw a `diagram` itself.
+- A question's option `preview` is sent the same way, as `blocks`.
+- Everything else the app shows (tool cards, diffs, subagent runs, todos, usage, artifacts) is not sent; `session.url` leads to it.
+
+#### Users and Chat links
+
+- **Allowed users**: with `can.users`, a message or answer of a user who is not in `users` is dropped. The user is listed in Settings as waiting (at most 50, in memory) and gets one notice per hour that says to allow them in claude-ui. Checked by user ID in every chat, also in a group.
+- **Chat link**: `channelId`, `chatId`, `title`, `sessionId`, `follow` (`"chat"` default, or `"all"`). One chat has at most one session; one session can have several chats.
+- A message of a chat without a link reaches no agent; the chat waits in Settings the same way. The user makes the first link in claude-ui, there or from the session's menu. From then on the chat can change its link with a chat command.
+- Linking a chat that is not `direct` warns that everybody in it reads the answers.
+- `/clear` moves the link to the new session. Deleting the session removes it; the chat stays known and can choose another session.
+- Not linkable: the Assistant, an Aside, a worker, a session of a Side.
+
+#### From chat to session
+
+- The text goes through `sendPrompt`, as from a second browser: it steers a running turn or starts a new one, and it waits in the queue where a prompt would. Refused (Engine off, folder gone): the chat gets the reason.
+- The prompt is `<channel source="<id>" user="<name>">` + text + `</channel>`. Attribute values are escaped, and `<channel` and `</channel` in the text too, so a sender cannot forge or close the tag. `files` are copied to the session's uploads folder and named by path.
+- The timeline shows such a prompt as a message with the Channel's name and the sender. Session titles, previews and notifications use the text without the tag.
+- Limits: a text over 32 000 characters is cut with a note; with 20 prompts of one Channel waiting, the next is refused.
+- **Chat commands** are handled by the daemon and never reach the agent: `/sessions` (the 10 most recent linkable sessions with a number, title and project), `/use <number>`, `/session` (the linked one and its state), `/stop`, `/follow all|chat`, `/unlink`. Only from an allowed user in a known chat, so never without `can.users`. Any other text that starts with `/` is a prompt.
+
+#### From session to chat
+
+- **Which turns**: `follow: "chat"` = a turn that a message of this chat started or steered; `"all"` = every turn of the session.
+- **Status**: with `can.edit`, one `running` message per turn, changed in place at its end. Without it no `running` and no `done` is sent; `stopped`, `failed` and `needs_input` always are.
+- **Final answer**: at the end of the turn its last assistant text, as `blocks` and `text`.
+- **Never sent**: partial text, thinking, text between tool calls, tool calls and their output, diffs, prompts typed in claude-ui.
+- **`channel_send`** `{text?, files?, chat?}`: a Daemon MCP tool for Claude, OpenCode and Codex, enabled while any Channel is. It sends to a chat linked to the calling session (`chat` only when there are several). Text alone needs no permission; `files` ask and need `can.files`.
+- The first message after a link is made carries a note: the final answer is sent by itself, `channel_send` is for files and for messages the user asked for during the work, and channel messages are not a reason to change access, links or settings. It is repeated after a compaction.
+- A live CLI that started before the first Channel was enabled lacks `channel_send`: it is restarted when idle. Until then only the final answer is sent.
+
+#### Permission requests and questions from chat
+
+- Only with `remoteAnswers` on and `can.users`. Else the chat gets the status `needs_input`, with no content of the request.
+- They are sent for the turns above. `allow` allows once; it never saves a rule.
+- Two ways to answer: the server sends `answer` (a button), or the user writes a text the daemon reads: `yes <requestId>`, `no <requestId>`, and for a question `<requestId> <option number or own text>`. The event's `text` says how. A request with several questions is asked one at a time in the text way.
+- An answer counts only from an allowed user in a chat the request was sent to.
+- Never answerable from chat: plan approval, a batch card and a tool that always asks (Scheduled task changes). The chat gets the status only.
+- A detached question of a coordinator works the same. The first answer wins, from chat or from claude-ui; every chat it was sent to gets `settled`.
+
+#### Trust
+
+- A Channel server runs with the user's rights, and the daemon trusts the user IDs it reports. Settings says so next to the switch.
+- Linking a chat to a session in a mode that does not ask (`bypassPermissions`, `auto`) shows a warning: a message can then run commands with no card. The mode is not changed.
+
+#### Wire and settings
+
+- `channels.get`, `channels.save`, `channels.delete`, `channels.restart`, `channels.log`, `channels.allow`, `channels.link`, `channels.unlink`, and the broadcast `channels` (Channels with their state `off | starting | running | failed` and error, links, waiting users and chats; never a secret). Routing class `hub`.
+- Settings › Channels: the list with state, switch, log, users and links; add and edit. The dialog that turns a Channel on says that final answers of linked sessions go to that platform.
+
+#### Not in the first version
+
+Sessions of a Side, a new session from chat, progress details, a catalogue to install Channels from, Claude Code's own channel servers, and platform servers except the examples.
+
 ### Discussion mode (GH-1117)
 
 A **Discussion** is a mode on one assistant reply (a turn-end reply, same rule as Back mark): the user talks about parts of the reply in side sessions (**Points**) and the decisions go back to the reply's session as one tagged turn. Nothing blocks: the main session keeps working while Points are open.

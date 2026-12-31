@@ -433,6 +433,18 @@ _Avoid_: cron job, routine, automation
 One due time of a Scheduled task, or one Run now, and its outcome.
 _Avoid_: execution, job
 
+**Channel**:
+A connection between a chat platform or webhook and sessions of any Engine, run by the Daemon of the Hub (ADR 0023). Off until the user turns it on.
+_Avoid_: integration, bot, connector, output channel
+
+**Channel server**:
+The child process of a Channel. It holds the platform connection, reports messages with their sender and draws the Daemon's events with what the platform can show.
+_Avoid_: channel plugin, adapter (that is an Engine's)
+
+**Chat link**:
+The pair of one chat of a Channel and the one session its messages go to. The user makes the first link of a chat in claude-ui.
+_Avoid_: binding, pairing, subscription
+
 **Check command**:
 The shell command of a Scheduled task that decides before a run whether there is work: exit code 0 starts the session.
 _Avoid_: precondition, guard
