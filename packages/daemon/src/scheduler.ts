@@ -599,7 +599,10 @@ export function createScheduler(deps: SchedulerDeps) {
     /** What the task of the run that drives this session says about notifications. */
     notifies: (sessionId: string): ScheduledEnd | undefined => {
       const t = tracked.get(sessionId);
-      return t && !t.waiting ? (taskOf(t.taskId)?.notify === false ? "silent" : "notify") : undefined;
+      if (!t || t.waiting) return undefined;
+      if (taskOf(t.taskId)?.notify !== false) return "notify";
+      // A failed turn follows the general settings.
+      return t.error ? undefined : "silent";
     },
 
     list: (): ScheduleListResult => ({ tasks: visibleTasks().map(row), features: FEATURES }),

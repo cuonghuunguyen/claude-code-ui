@@ -62,10 +62,10 @@
 
   // A finished card (not one of a scheduled run) goes after 8 s, unless the pointer is over the region or focus is inside it (WCAG 2.2.1); the timer waits while the page is hidden.
   const left = new Map<string, number>();
-  // Finished and error cards that do not fit are dropped, not kept for later (they would come back with an old age).
+  // Finished and error cards that do not fit are dropped, not kept for later (they would come back with an old age); those of a scheduled run wait.
   const dropped = $derived(
     items
-      .filter((i) => !visibility.shown.includes(i.card) && (i.card.kind === "finished" || i.card.kind === "error"))
+      .filter((i) => !visibility.shown.includes(i.card) && !i.card.stay && (i.card.kind === "finished" || i.card.kind === "error"))
       .map((i) => i.card.sessionId)
       .join(),
   );

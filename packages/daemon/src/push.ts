@@ -15,7 +15,7 @@ export const MAX_PAYLOAD_BYTES = 3800;
 const SUBJECT = process.env.CLAUDE_UI_VAPID_SUBJECT ?? "https://github.com/cuonghuunguyen/claude-code-ui";
 
 type PendingPart = Extract<Part, { type: "permission_request" | "question" }>;
-type Tracked = { state: SessionState; text?: string; error?: string; request?: PendingPart; timer?: ReturnType<typeof setTimeout>; lastSent: number; escalated: Set<string>; /** Open detached questions of a coordinator (GH-851): no finished push while one is open. */ detached: Set<string>; /** The group this session's last push counted it in (groups below). */ group?: string };
+type Tracked = { state: SessionState; /** The last turn ended with an error. */ failed?: boolean; text?: string; error?: string; request?: PendingPart; timer?: ReturnType<typeof setTimeout>; lastSent: number; escalated: Set<string>; /** Open detached questions of a coordinator (GH-851): no finished push while one is open. */ detached: Set<string>; /** The group this session's last push counted it in (groups below). */ group?: string };
 /** Workers of one coordinator blocked on the same request share one notification (tag) that counts them. */
 type Group = { tag: string; what: string; members: Set<string>; shown: boolean; title: string };
 /** What a push adds to the plain `(sessionId, body)`: the notification's tag, silence and replace-only flags, and whose title it carries. */
@@ -37,6 +37,8 @@ export function createNotifier(opts: {
   quiet?: (sessionId: string) => boolean;
   /** A scheduled run drives the session and its task notifies: its request shows also with the desktop switch off. */
   always?: (sessionId: string) => boolean;
+  /** The usage limit ended the last turn; read when a finished push is due, as the Engine reports it after the idle. */
+  limit?: (sessionId: string) => "continues" | "stopped" | undefined;
 }) {
   const sessions = new Map<string, Tracked>();
   const groups = new Map<string, Group>();
@@ -99,7 +101,8 @@ export function createNotifier(opts: {
     observe({ sessionId: id, part }: Event) {
       let t = sessions.get(id);
       if (!t) sessions.set(id, (t = { state: "idle", lastSent: -Infinity, escalated: new Set(), detached: new Set() }));
-      if (part.type === "user_text") t.text = t.error = undefined;
+      if (part.type === "user_text") t.text = t.error = t.failed = undefined;
+      else if (part.type === "turn_result") t.failed = part.isError;
       else if (part.type === "assistant_text") t.text = part.text;
       else if (part.type === "raw" && (part.message as { error?: unknown })?.error) t.error = String((part.message as { error: unknown }).error);
       else if (part.type === "permission_request" || part.type === "question") {
@@ -125,10 +128,14 @@ export function createNotifier(opts: {
       if (part.state !== "needs_input") leave(id, t);
       if (part.state === "needs_input") fireGrouped(id, t, `Needs input · ${t.request ? describe(t.request) : "waiting for an answer"}`, false);
       // An open detached question already pushed "Needs input": no "finished" push replaces it.
-      else if ((part.state === "error" || (part.state === "idle" && !part.working)) && busy && !part.keepWarm && t.detached.size === 0 && !(part.state === "idle" && part.run === "silent")) {
-        const body = t.error ? `Error · ${t.error}` : (lastLine(t.text) ?? "Finished");
-        // The run is over when the timer fires: its end says it.
-        t.timer = setTimeout(() => fire(id, t, body, false, part.run === "notify"), FINISH_DELAY_MS);
+      else if ((part.state === "error" || (part.state === "idle" && !part.working)) && busy && !part.keepWarm && t.detached.size === 0) {
+        const body = t.error ? `Error · ${t.error}` : (lastLine(t.text) ?? (t.failed ? "The turn ended with an error" : "Finished"));
+        t.timer = setTimeout(() => {
+          const limit = opts.limit?.(id);
+          // A run stopped by the limit failed; one that continues has not ended.
+          if (part.run === "silent" && part.state === "idle" && limit !== "stopped") return;
+          fire(id, t, body, false, part.run === "notify" && limit !== "continues");
+        }, FINISH_DELAY_MS);
       }
     },
   };

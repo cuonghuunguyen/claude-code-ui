@@ -47,7 +47,11 @@ export function notifications(gate: () => Gate, onCard?: (card: Card) => void) {
   };
 
   const handle = (s: Signal) => {
-    if (s.type === "resume") return cancel(`finish:${s.sessionId}`);
+    if (s.type === "resume") {
+      cancel(`finish:${s.sessionId}`);
+      if (cards.some((c) => c.sessionId === s.sessionId && c.stay)) cards = dismissSession(cards, s.sessionId);
+      return;
+    }
     if (s.type === "request") {
       if (!allowed(s.sessionId, true, s.escalated)) return;
       const show = (tries = 0) => {
@@ -67,7 +71,11 @@ export function notifications(gate: () => Gate, onCard?: (card: Card) => void) {
       const v = gate().views[s.sessionId];
       const done = v && (v.state === "error" ? s.kind === "error" : v.state === "idle" && !v.working && s.kind === "finished");
       const waits = v && [...v.parts.values()].some((p) => (p.type === "permission_request" || p.type === "question") && !p.settled);
-      if (done && !waits && allowed(s.sessionId, false)) add({ sessionId: s.sessionId, kind: s.kind, text: s.text, since: Date.now(), ...(s.stay && { stay: true as const }) });
+      if (!done || waits || !allowed(s.sessionId, false)) return;
+      // The usage limit is known only after the idle: a run it stopped failed, one that continues has not ended.
+      const continues = v.continueAt !== undefined;
+      if (s.run === "silent" && s.kind === "finished" && (!v.limitStop || continues)) return;
+      add({ sessionId: s.sessionId, kind: s.kind, text: s.text, since: Date.now(), ...(s.run === "notify" && !continues && { stay: true as const }) });
     });
   };
 

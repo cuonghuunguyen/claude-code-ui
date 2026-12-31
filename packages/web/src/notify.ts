@@ -1,7 +1,7 @@
 // In-app notifications (docs/spec.md "In-app notifications", GH-158): the model behind the notice cards. Pure; notifications.tsx is the UI.
 // One card per session. Events become signals (only live events do), the hook turns signals into cards, and what a card shows is read
 // from the live session view each render, so a settled request, a late tier or a second request changes the card in place.
-import { isAttention, type Event, type SessionListItem, type SessionState } from "@claude-ui/protocol";
+import { isAttention, type Event, type ScheduledEnd, type SessionListItem, type SessionState } from "@claude-ui/protocol";
 import { requestSummary } from "./focus.ts";
 import { pendingPermission, pendingQuestion, type PermissionRequest, type QuestionRequest, type SessionView } from "./store.ts";
 import { t as tr } from "./i18n.ts";
@@ -12,7 +12,7 @@ export type Card = { sessionId: string; kind: CardKind; requestId?: string; text
 
 export type Signal =
   | { type: "request"; sessionId: string; requestId: string; kind: "permission" | "question"; escalated: boolean }
-  | { type: "finish"; sessionId: string; kind: "finished" | "error"; text: string; stay?: true }
+  | { type: "finish"; sessionId: string; kind: "finished" | "error"; text: string; run?: ScheduledEnd }
   | { type: "resume"; sessionId: string };
 
 /** One line of markdown as plain text: links and images keep their text, emphasis, code ticks and list, quote and heading markers go. */
@@ -57,9 +57,8 @@ export function createTracker() {
         if (!live) return [];
         if (part.state === "running") return [{ type: "resume", sessionId }];
         if (prev && isAttention(prev, part) && part.state !== "needs_input") {
-          const stay = part.run === "notify" && { stay: true as const };
-          if (part.state === "error") return [{ type: "finish", sessionId, kind: "error", text: t.error ?? tr("notify.turnError"), ...stay }];
-          return part.run === "silent" ? [] : [{ type: "finish", sessionId, kind: "finished", text: lastLine(t.text) ?? tr("notify.finished"), ...stay }];
+          if (part.state === "error") return [{ type: "finish", sessionId, kind: "error", text: t.error ?? tr("notify.turnError"), ...(part.run && { run: part.run }) }];
+          return [{ type: "finish", sessionId, kind: "finished", text: lastLine(t.text) ?? tr("notify.finished"), ...(part.run && { run: part.run }) }];
         }
       }
       return [];
@@ -154,10 +153,11 @@ export const inlineActions = (d: { kind: CardKind; tier?: "low"; tool?: string }
   d.kind === "permission" && d.tier === "low" && !!d.tool && READ_ONLY.has(d.tool) ? "answer" : "open";
 
 const waits = (c: Card) => c.kind === "permission" || c.kind === "question";
-const RANK: Record<CardKind, number> = { permission: 0, question: 0, error: 2, finished: 3 };
-const rank = (c: Card) => (c.stay ? 1 : RANK[c.kind]);
+const RANK: Record<CardKind, number> = { permission: 0, question: 0, error: 1, finished: 2 };
+/** A finished card that stays goes last: it waits for its place, the others would be lost. */
+const rank = (c: Card) => (c.stay && c.kind === "finished" ? 3 : RANK[c.kind]);
 
-/** The `max` cards to show (waiting first, then the end of a scheduled run, then error, then finished; the newest first inside each, the cards come newest first), and how many waiting ones do not fit. */
+/** The `max` cards to show (waiting first, then error, then finished, then finished ones that stay; the newest first inside each, the cards come newest first), and how many waiting ones do not fit. */
 export function visibleCards(cards: Card[], max: number): { shown: Card[]; hiddenWaiting: number } {
   const ranked = cards.map((c, i) => ({ c, i })).sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i);
   const shown = ranked.slice(0, max).sort((a, b) => a.i - b.i).map((x) => x.c);

@@ -247,7 +247,7 @@ describe("scheduled tasks in the daemon", { timeout: 30_000 }, () => {
     const t = await h.create({ permissionTimeoutMinutes: 1, mode: "default" });
     const before = permissionResults.length;
     await h.client.request({ type: "schedule.run", taskId: t.id });
-    await vi.waitFor(() => expect(h.pushes.map((p) => p.body).join()).toContain("Needs input"), { timeout: 5000 });
+    await vi.waitFor(() => expect(h.pushes).toMatchObject([{ body: expect.stringContaining("Needs input"), always: true }]), { timeout: 5000 });
     h.later(61_000);
     const [run] = await h.ended(t.id);
     expect(run).toMatchObject({ outcome: "finished", reason: { code: "permission_timeout" }, requestTimedOut: { minutes: 1 } });
@@ -299,12 +299,39 @@ describe("scheduled tasks in the daemon", { timeout: 30_000 }, () => {
     expect(await h.ended(t.id)).toMatchObject([{ outcome: "finished" }]);
     await settle();
     expect(h.pushes).toEqual([]);
+    // The start fails: no session event tells it.
     const f = await h.create({ notify: false, checkCommand: "no-such-command-x" });
     await h.client.request({ type: "schedule.run", taskId: f.id });
     expect(await h.ended(f.id)).toMatchObject([{ outcome: "failed" }]);
     await settle();
     expect(h.pushes).toHaveLength(1);
     expect(h.pushes[0]).not.toHaveProperty("always");
+  });
+
+  /** A turn that ends with an error result: the session goes idle. */
+  const failingQuery = (a: Parameters<typeof fakeQuery>[0]) => {
+    const stream = (async function* () {
+      for await (const _ of a.prompt) yield { type: "result", subtype: "error_during_execution", uuid: randomUUID(), session_id: a.options!.sessionId, is_error: true, duration_ms: 1, total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0 }, permission_denials: [], errors: [] };
+    })();
+    return Object.assign(stream, Object.fromEntries(Object.entries(fakeQuery(a)).filter(([k]) => !["next", "return", "throw"].includes(k))));
+  };
+  it.each([
+    ["an error", failingQuery, "turn_failed", {}],
+    ["the usage limit", limitQuery, "usage_limit", { usageLimit: { autoContinue: false } }],
+  ])("notifies of a turn that ends with %s, with notify off too", async (_, query, code, settings) => {
+    Object.assign(limitState, { inSeconds: 60, resetsAt: 0 });
+    const h = await watched({ query: query as never });
+    h.appSettings.set(settings as never);
+    for (const notify of [false, true]) {
+      h.pushes.length = 0;
+      const t = await h.create({ notify, prompt: "limit" });
+      await h.client.request({ type: "schedule.run", taskId: t.id });
+      expect(await h.ended(t.id)).toMatchObject([{ outcome: "failed", reason: { code } }]);
+      await settle();
+      expect(h.pushes).toHaveLength(1);
+      expect(h.pushes[0]!.body).not.toBe("Finished");
+      expect("always" in h.pushes[0]!).toBe(notify);
+    }
   });
 
   // GH-1449: the archive of a quiet run was cancelled by a prompt, not by a queued message.

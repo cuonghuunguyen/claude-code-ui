@@ -1035,7 +1035,10 @@ export function createDaemon(opts: {
     const info = await history.getSessionInfo(sessionId).catch(() => undefined);
     return info?.summary || basename(sessions.get(sessionId)?.cwd ?? "") || "Claude";
   };
+  /** `continues`: a continue after the usage limit is scheduled; `stopped`: the last turn ended at the limit. */
+  const limitOf = (id: string) => (autoContinue.isScheduled(id) ? "continues" : sessions.get(id)?.limitStop ? "stopped" : undefined);
   const notifier = createNotifier({
+    limit: limitOf,
     suppressed: (id) => [...focused.values()].includes(id) || [...covered.values()].some((s) => s.has(id)),
     // A group's push (workers blocked on the same request) carries its tag and the coordinator's title.
     push: async (sessionId, body, { titleSession, ...extra } = {}) => void (await opts.push?.send({ sessionId, title: await pushTitleOf(titleSession ?? sessionId), body, ...extra })),
@@ -2039,7 +2042,7 @@ export function createDaemon(opts: {
     }),
     requests: (id) => (sessions.get(id)?.openRequests() ?? []).map((p) => ({ id: p.requestId, at: p.at, what: describeRequest(p).slice(0, 200) })),
     expire: (id, requestId, message) => !!sessions.get(id)?.expire(requestId, message),
-    limit: (id) => (autoContinue.isScheduled(id) ? "continues" : sessions.get(id)?.limitStop ? "stopped" : undefined),
+    limit: limitOf,
     archive: (id, runId) => {
       // Only a session that this run created.
       if (settings.get(id)?.scheduled?.runId !== runId) return;

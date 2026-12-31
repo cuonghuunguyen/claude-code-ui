@@ -144,3 +144,25 @@ it("a finished card that does not fit is not announced either: only what shows i
   await run(["1", "2"]);
   expect(said).toEqual(["1:permission", "2:permission", "4:finished"]);
 });
+
+it.each([
+  ["notify", {}, "e:finished:stay"],
+  ["silent", {}, ""],
+  // The usage limit stopped the run: it failed.
+  ["silent", { limitStop: {} }, "e:finished"],
+  // It continues later: not the end of the run.
+  ["silent", { limitStop: {}, continueAt: 9 }, ""],
+  ["notify", { limitStop: {}, continueAt: 9 }, "e:finished"],
+] as const)("the end of a scheduled run, %s with %j, makes the card `%s`; work that goes on removes one that stays", async (run, view, card) => {
+  const list = [{ id: "e", cwd: "/p", state: "idle", title: "E", lastActivity: 0, archived: false, transcript: true }] as never;
+  let api!: ReturnType<typeof notifications>;
+  root.render(NotificationsHost, { views: { e: { ...emptySession(), ...view } }, list, onApi: (a: typeof api) => (api = a) }); await settle();
+  const state = (seq: number, state: string, o = {}) => api.observe({ type: "event", sessionId: "e", seq, part: { type: "session_state", id: "st", state, ...o } as never }, true);
+  state(1, "running");
+  state(2, "idle", { run });
+  await vi.advanceTimersByTime(1600); await settle();
+  expect(api.cards.map((c) => `${c.sessionId}:${c.kind}${c.stay ? ":stay" : ""}`).join()).toBe(card);
+  if (!card.endsWith("stay")) return;
+  state(3, "running"); await settle();
+  expect(api.cards).toEqual([]);
+});

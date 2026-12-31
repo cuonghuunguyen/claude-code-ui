@@ -159,17 +159,9 @@ it("visibleCards: waiting before error before finished, newest first inside each
   expect(visibleCards(many, 1)).toEqual({ shown: [many[0]], hiddenWaiting: 3 });
 });
 
-it("the end of a scheduled run: a card that stays and keeps its place, none for a finished run of a task with notifications off", () => {
-  const end = (run: "notify" | "silent", state: "idle" | "error" = "idle") => {
-    const t = createTracker();
-    t.observe({ type: "event", sessionId: "s", seq: 1, part: { type: "session_state", id: "session_state", state: "running" } }, true);
-    return t.observe({ type: "event", sessionId: "s", seq: 2, part: { type: "session_state", id: "session_state", state, run } }, true);
-  };
-  expect(end("notify")).toMatchObject([{ type: "finish", kind: "finished", stay: true }]);
-  expect(end("silent")).toEqual([]);
-  expect(end("silent", "error")).toMatchObject([{ kind: "error" }]);
-  const cards: Card[] = [...["a", "b", "c"].map((sessionId) => ({ sessionId, kind: "error" as const, since: 1 })), { sessionId: "run", kind: "finished", since: 0, stay: true }];
-  expect(visibleCards(cards, 3).shown.map((c) => c.sessionId)).toEqual(["a", "b", "run"]);
+it("visibleCards: a finished card that stays gives its place to the others", () => {
+  const cards: Card[] = [{ sessionId: "run", kind: "finished", since: 9, stay: true }, ...["a", "b"].map((sessionId) => ({ sessionId, kind: "error" as const, since: 1 })), { sessionId: "c", kind: "finished", since: 0 }];
+  expect(visibleCards(cards, 3).shown.map((c) => c.sessionId)).toEqual(["a", "b", "c"]);
 });
 
 it("ageLabel: now, minutes, hours and minutes", () => {

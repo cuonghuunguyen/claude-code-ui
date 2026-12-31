@@ -139,7 +139,7 @@ export function createSideSchedules(deps: {
       const body = news(old, t, runs);
       if (!body) continue;
       const sessionId = t.active?.sessionId ?? t.last?.sessionId;
-      deps.push({ ...(sessionId ? { sessionId } : { sessionId: "scheduled", tag: `schedule-${t.id}` }), title: t.name, body, ...(t.notify !== false && { always: true }) });
+      deps.push({ ...(sessionId ? { sessionId } : { sessionId: "scheduled", tag: `schedule-${t.id}` }), title: t.name, body, ...(fresh.features?.includes("notify") && t.notify !== false && { always: true }) });
     }
   }
 

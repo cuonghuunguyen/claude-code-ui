@@ -142,11 +142,17 @@ describe("NotificationStack", () => {
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
-  it("the finished card of a scheduled run stays until it is dismissed", async () => {
+  it("the finished card of a scheduled run stays until it is dismissed, also while it does not fit", async () => {
     const onDismiss = vi.fn();
-    show([item("e", "finished", { body: "ok" }, { stay: true })], { onDismiss });
+    const run = item("e", "finished", { body: "ok" }, { stay: true });
+    const props = show([run], { onDismiss });
     await advance(120_000);
+    props.items = [run, item("1"), item("2"), item("3")];
+    await advance(1000);
+    expect(q('article[data-session="e"]')).toBeNull();
     expect(onDismiss).not.toHaveBeenCalled();
+    props.items = [run];
+    await advance(1000);
     q('[aria-label="Dismiss notification for Session e"]').click();
     expect(onDismiss).toHaveBeenCalledWith("e");
   });
