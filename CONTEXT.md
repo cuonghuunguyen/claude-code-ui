@@ -256,6 +256,18 @@ _Avoid_: persona, role session. Not a Subagent run.
 A root coordinator, its workers, their workers, linked by `coordinatorId`; depth = hops to the root coordinator. Limited to two levels deep and 4 live workers per coordinator (constants), and by the setting Maximum workers per tree (the live workers of the whole tree).
 _Avoid_: hierarchy, manager chain
 
+**Peer link**:
+A connection between two or more Workers of one Worker tree that lets them send each other Peer messages. A Coordinator above all of them makes it, with a topic, and ends it. It also covers the Workers below them: all covered Workers can message each other. Each is a **Peer** of the others.
+_Avoid_: link alone (a **Chat link**, or the relation of a Worker to its Coordinator), linked worker, channel, team
+
+**Peer message**:
+A text one Worker sends to a Peer. It comes from a Worker, never from the user, and gives no permission. It steers the Peer's running turn or is a Wake.
+_Avoid_: notice (tells a Coordinator about worker events), prompt, chat
+
+**Wake**:
+A new turn of a Worker that a Peer message starts, also when its process still runs. Limited per Peer link. The Worker keeps its role and rights.
+_Avoid_: resume (any restart of a Session), restart
+
 **Aside**:
 A Session forked from an owner session with `/btw` (or palette Ask aside), shown in a Popup window (wide screens) or the **Aside overlay** over the owner. Read-only by default (no Edit, Write, NotebookEdit until the user changes its permission mode) and without the orchestration tools. Linked to its owner by `ownerId` in `sessions.json`; never listed; thrown away when its Aside overlay or Popup window closes, unless kept with Keep as session (then an ordinary Session). Forked at the owner's last complete main-thread message, so it works while the owner's turn runs.
 _Avoid_: side question (Claude Code's tool-less `/btw`), side chat, branch, fork session. Not a Subagent run, not a Worker.
