@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createOrchestration } from "../src/orchestration.ts";
+import { fakeSessions } from "./fake-sessions.ts";
 import { createSessionSettings } from "../src/session-settings.ts";
 
 type Fake = { id: string; cli: boolean };
@@ -29,13 +30,13 @@ function setup(links = createSessionSettings()) {
   const o = createOrchestration({
     links,
     settings: () => ({ enabled: true, workerCap: 5, workerMode: "coordinator", workerNotifications: true }) as any,
-    sessions,
-    find: async (id) => sessions.get(id),
-    create: (cwd) => {
-      const s = fakeSession(`new-${sessions.size}`);
-      sessions.set(s.id, s);
-      return s;
-    },
+    sessions: fakeSessions(sessions, {
+      create: (_cwd: string) => {
+        const s = fakeSession(`new-${sessions.size}`);
+        sessions.set(s.id, s);
+        return s;
+      },
+    }),
     prompt: async (s, t, stillWanted) => {
       await flight.gate;
       if (stillWanted && !stillWanted()) return "cancelled";

@@ -41,6 +41,6 @@ export function connectAreas(ctx: DaemonContext, conn: Connection) {
   const schedule = createScheduleArea(ctx);
   // Every dispatched type has a handler: a missing key is a typecheck error.
   ({ ...engine.handlers, ...settings.handlers, ...git.handlers, ...worktree.handlers, ...files.handlers, ...terminal.handlers, ...config.handlers, ...project.handlers, ...sessions.handlers, ...schedule.handlers }) satisfies Handlers<DispatchedType>;
-  return createDispatch([engine, settings, git, worktree, files, terminal, config, project, sessions, schedule], (msg) => offRefusal(msg, ctx.offOf));
+  return createDispatch([engine, settings, git, worktree, files, terminal, config, project, sessions, schedule], (msg) => offRefusal(msg, (id) => ctx.sessions.off(id)));
 }
 export type { Handlers };

@@ -2,6 +2,7 @@
 // (observe.ts, drive.ts, ...) read only what they need, so a test fakes only that.
 import type { Effort, Engine, ListResult, ModelInfo, PermissionMode, ProjectOverrides, ServerMessage, SettingsPatch, SettingsResult, Worktree } from "@claude-ui/protocol";
 import type { Session } from "../session.ts";
+import type { Sessions } from "../sessions.ts";
 import type { SessionSettingsStore } from "../session-settings.ts";
 import type { createSettings } from "../settings.ts";
 import type { Projects } from "../projects.ts";
@@ -23,7 +24,7 @@ export type AssistantDeps = {
   /** createDaemonMcp: the live session's cwd. */
   session: (id: string) => { cwd: string } | undefined;
   /** Live sessions of this daemon. */
-  sessions: Map<string, Session>;
+  sessions: Pick<Sessions, "get" | "values">;
   /** Finds a live or restorable session. */
   find: (id: string, background?: boolean) => Promise<Session | undefined>;
   locate: (id: string) => Promise<{ cwd: string; live?: Session } | undefined>;

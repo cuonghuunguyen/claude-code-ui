@@ -204,7 +204,8 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
   /** A watched session that runs and sends nothing for `stallMinutes` is reported once (orchestration's constant). */
   function sweep(now = Date.now()) {
     const minutes = ORCHESTRATION_LIMITS.stallMinutes;
-    for (const [id, s] of deps.sessions) {
+    for (const s of deps.sessions.values()) {
+      const id = s.id;
       const assistant = watcherOf(id);
       if (!assistant) continue;
       const { at, received } = s.activity();

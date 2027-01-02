@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createAgentTerminals } from "../src/agent-terminals.ts";
 import { createDaemonMcp } from "../src/daemon-mcp.ts";
 import { createOrchestration } from "../src/orchestration.ts";
+import { fakeSessions } from "./fake-sessions.ts";
 import { createSessionSettings } from "../src/session-settings.ts";
 
 type Args = Record<string, unknown>;
@@ -55,9 +56,10 @@ function daemon() {
   const orchestration = createOrchestration({
     links,
     settings: () => ({ enabled: true, workerCap: 5, workerMode: "coordinator", workerNotifications: true }) as any,
-    sessions,
-    find: async (id) => (await wait("find"), id === "W" ? session("W") : undefined) as any,
-    create: (async () => (tried.push("create"), await wait("create"), session("new"))) as any,
+    sessions: fakeSessions(sessions, {
+      open: async (id: string) => (await wait("find"), id === "W" ? { session: session("W") } : {}),
+      create: async () => (tried.push("create"), await wait("create"), session("new")),
+    }),
     prompt: async (s, _text, stillWanted) => {
       tried.push("prompt");
       await wait("sync");

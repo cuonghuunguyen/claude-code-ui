@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ServerMessage } from "@claude-ui/protocol";
 import { createSettingsArea, type SettingsAreaContext } from "../src/area-settings.ts";
+import { fakeSessions } from "./fake-sessions.ts";
 import type { Respond } from "../src/dispatch.ts";
 import { createSecrets } from "../src/secrets.ts";
 import { createSettings } from "../src/settings.ts";
@@ -25,7 +26,7 @@ const setup = (sameHost: boolean) => {
     warmCommit: { prewarm: vi.fn(), stop: vi.fn() } as never,
     catalogues: { all: [] } as never,
     autoContinue: { clear: vi.fn() } as never,
-    sessions: new Map(),
+    sessions: fakeSessions(new Map()),
     perfMon: { setEnabled: vi.fn() } as never,
     voice: {} as never,
     syncRunning: vi.fn(),

@@ -4,6 +4,7 @@ import type { VoiceEngine } from "./voice-engine.ts";
 import type { Scheduler } from "./scheduler.ts";
 import type { OutsideGrants } from "./outside-grants.ts";
 import type { Session } from "./session.ts";
+import type { Sessions } from "./sessions.ts";
 import type { Conn, DaemonOptions } from "./server.ts";
 import type { ServerMessage, Settings } from "@claude-ui/protocol";
 import type { createSettings } from "./settings.ts";
@@ -38,7 +39,7 @@ import type { createSessionSettings } from "./session-settings.ts";
 import type { Assistant } from "./assistant/index.ts";
 import type { createOrchestration } from "./orchestration.ts";
 import type { Projects } from "./projects.ts";
-import type { Engine as EngineName, ListResult, PromptResult } from "@claude-ui/protocol";
+import type { Engine as EngineName } from "@claude-ui/protocol";
 import type { listSessions } from "@anthropic-ai/claude-agent-sdk";
 
 /** Piece of a media file: undefined when it can no longer be read (gone, outside the roots, side stopped). */
@@ -127,7 +128,8 @@ export type DaemonContext = {
   autoContinue: ReturnType<typeof createAutoContinue>;
   turnMarks: TurnMarks;
   compactArchive: ReturnType<typeof createCompactArchive>;
-  sessions: ReadonlyMap<string, Session>;
+  /** The loaded and stored Sessions (sessions.ts). */
+  sessions: Sessions;
   perfMon: PerfMonitor;
   voice: VoiceEngine;
   syncRunning(): void;
@@ -138,36 +140,18 @@ export type DaemonContext = {
   /** Sessions a connection's page shows in-app notification cards for. */
   covered: Map<Conn, Set<string>>;
   // Sessions
-  /** The live session, else restored from disk (`background`: a reconnect resubscribe, not a user's open). */
-  findSession(id: string, background?: boolean): Promise<Session | undefined>;
-  /** After `findSession` answered undefined: the refusal that explains it (the session needs an OpenCode binary of the other version), else undefined (no such session). */
-  restoreRefusal(id: string): { code: string; message: string } | undefined;
-  /** Why the Engine of a session is turned off; undefined = it is on. */
-  offOf(id: string): { code: string; message: string } | undefined;
-  /** Where a session is: its folder and whether it is live (undefined: no such session). */
-  locate(id: string): Promise<{ cwd: string; live: Session | undefined } | undefined>;
-  titleOf(s: Session): Promise<string>;
-  list(): Promise<ListResult>;
   listVersions: ReturnType<typeof createListVersions>;
-  sessionIds(): Promise<string[]>;
   /** Remembers the Engine of the last new session. */
   rememberEngine(engine: EngineName, cwd: string): void;
   /** Records Engine, model and effort of a new session as its Project's last choice (Settings `projects.lastUsed`); `side` LOCAL_SIDE: a folder of this daemon. */
   rememberLastUsed(side: string, cwd: string, engine: EngineName, model: unknown, effort: unknown): void;
   addProject(cwd: string): void;
   projects: Projects;
-  /** Sessions being deleted. */
-  deleting: Set<string>;
   localFiles(cwd: string): Promise<string[]>;
   localFilesCache: Map<string, string[]>;
   /** Follows the session's transcript file for changes made by a terminal CLI; the function releases it. */
   mirror(s: Session): () => void;
-  /** Subscribers per session that keep its CLI from idle close. */
-  holds: Map<string, number>;
-  unhold(id: string): void;
   queue: ReturnType<typeof createPromptQueue>;
-  sendPrompt(s: Session, text: string, images?: string[], stillWanted?: () => boolean, out?: PromptResult): Promise<{ code: string; message: string } | undefined>;
-  runBash(s: Session, command: string): Promise<{ code: string; message: string } | undefined>;
   briefDropped(sessionId: string, item: { brief?: string } | undefined): unknown;
   briefFailed(sessionId: string, partId: string, why: string, at?: number): unknown;
   outcomeDropped(item: { outcome?: string } | undefined): unknown;
@@ -191,7 +175,6 @@ export type DaemonContext = {
   orchestration: ReturnType<typeof createOrchestration>;
   assistant: Assistant;
   scheduler: Scheduler;
-  deleteSessionById(id: string, force?: boolean): Promise<{ code: string; message: string } | undefined>;
   broadcast(m: ServerMessage): void;
   clock: () => number;
   logEpoch: string;
