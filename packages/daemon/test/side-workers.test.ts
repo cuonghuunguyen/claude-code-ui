@@ -351,13 +351,14 @@ describe("Peer links between a Hub's workers and a Side's", () => {
     // A Stop on the Side: the Side refuses for the Hub, and the Hub tells the worker its Peers again with the next prompt. A link starts no turn there.
     await run("peer_link", { link: link.link });
     await run("worker_send", { name: "b", text: "hold" });
-    // The Stop is under way there: the Hub still sees it running, and a changed link steers nothing in.
+    const peers = async () => (await run("peer_list", { link: link.link })).links[0].peers;
+    expect(await peers()).toMatchObject([{ name: "a" }, { name: "b", told: true }]);
     side.orchestration.stopped(b.sessionId);
+    await vi.waitFor(async () => expect(await peers()).toMatchObject([{ name: "a" }, { name: "b", told: false }]), { timeout: 8000 });
+    // The Stop is under way there: the Hub still sees it running, and a changed link steers nothing in.
     expect((await run("peer_link", { link: link.link, topic: "changed" })).peers).toMatchObject([{ name: "a" }, { name: "b", told: false }]);
     await run("worker_stop", { name: "b" });
     expect((await fromA("peer_send", { to: "b", text: "after the stop" })).error).toMatch(/b was stopped/);
-    const peers = async () => (await run("peer_list", { link: link.link })).links[0].peers;
-    await vi.waitFor(async () => expect(await peers()).toMatchObject([{ name: "a" }, { name: "b", told: false }]), { timeout: 8000 });
     await run("worker_send", { name: "b", text: "go on" });
     await vi.waitFor(() => expect(got("go on")[0]).toContain("[claude-ui peer link]"), { timeout: 8000 });
     expect(got("after the stop")).toEqual([]);

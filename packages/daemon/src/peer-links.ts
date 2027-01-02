@@ -526,9 +526,13 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
     return exchange(from, hit.node.id, a.to, a.waitForReply, signal, () => dispatch(hit, from, { to: a.to, text: a.text, waits: !!a.waitForReply }, signal));
   }
 
-  /** A Stop of worker `id`: it is told its Peers again, also by the Hubs whose links cover it. */
-  function stopped(id: string) {
+  const forgetStopped = (id: string) => {
     untell(id);
+    dropParked(id, STOPPED(deps.linkOf(id)?.name ?? id));
+  };
+  /** A Stop of worker `id`: what waits for it is dropped, and it is told its Peers again; also by the Hubs whose links cover it. */
+  function stopped(id: string) {
+    forgetStopped(id);
     const via = topRemote(id);
     if (via) for (const hub of hubs) hub({ type: "peer.request", id: randomUUID(), op: "stopped", via, from: id, to: "" });
   }
@@ -541,7 +545,7 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
     try {
       const ours = deps.linkOf(m.via)?.side === side;
       if (m.op === "stopped") {
-        if (ours && (m.from === m.via || (await reach(m.from, m.via)).spots.some((s) => s.me.side === side && s.me.chain.includes(m.via)))) untell(m.from);
+        if (ours && (m.from === m.via || (await reach(m.from, m.via)).spots.some((s) => s.me.side === side && s.me.chain.includes(m.via)))) forgetStopped(m.from);
         return;
       }
       if (!ours) return await answer({ error: { code: "not_mine", message: "not a worker of this Hub" } });
@@ -585,23 +589,27 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
     waiter?.(new ToolError(`Not sent to ${o.entry?.to ?? receiver}: ${why}`));
   };
 
+  // A Hub's message: the Hub counts.
+  const budgetFor = (o: Outgoing): Budget => (o.hub ? { spend: () => true, refund: () => {} } : budgetOf(o.coordinator, o.linkId));
+  /** Nothing waits for `id` any more; the first message paid a Wake when it was parked. */
+  const dropParked = (id: string, why: string) => {
+    const list = parked.get(id);
+    if (!list) return;
+    parked.delete(id);
+    budgetFor(list[0]!).refund();
+    for (const o of list) drop(id, o, why);
+  };
+
   /** Sends what waits for one receiver, each message through all checks again. Nothing changes while the caps are still full. */
   async function flushOne(id: string) {
     const head = parked.get(id)?.[0];
     if (!head) return;
-    // The first message paid a Wake when it was parked. A Hub's message: the Hub counts.
-    const budget = (o: Outgoing): Budget => (o.hub ? { spend: () => true, refund: () => {} } : budgetOf(o.coordinator, o.linkId));
     let paid: Outgoing | undefined = head;
     const refund = () => {
-      if (paid) budget(paid).refund();
+      if (paid) budgetFor(paid).refund();
       paid = undefined;
     };
-    const gone = (why: string) => {
-      const list = parked.get(id);
-      parked.delete(id);
-      refund();
-      for (const o of list ?? []) drop(id, o, why);
-    };
+    const gone = (why: string) => dropParked(id, why);
     const l = deps.linkOf(id);
     if (!l?.coordinatorId || !l.name) return gone("the Peer link ended");
     let s: H;
@@ -630,7 +638,7 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
       const wake = !woke;
       if (wake && paid !== o) {
         refund();
-        if (!budget(o).spend()) {
+        if (!budgetFor(o).spend()) {
           drop(id, o, NO_WAKE(l.name));
           continue;
         }

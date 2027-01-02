@@ -240,15 +240,19 @@ describe("Peer links", () => {
     full.orch.stopped("B");
     expect(await full.send("A", "b")).toMatchObject(refused);
 
-    // A message that waits for a free place, and the worker runs again when it is stopped.
+    // A message that waits for a free place is dropped at the Stop, and its sender learns it: it does not go in after the next prompt of the user.
     const w = setup({ workerCap: 2 });
     w.worker("a", { state: "running" });
     w.worker("x", { state: "running" });
     const b = w.worker("b", { live: false });
     await w.link("a", "b");
-    expect(await w.send("A", "b", "waits")).toMatchObject({ delivered: "waiting" });
-    Object.assign(b, { state: "running", cli: true });
+    const waits = w.send("A", "b", "waits", { waitForReply: true });
+    await tick();
+    expect((await w.call("C", "peer_list")).links[0]).toMatchObject({ waiting: 1, wakesLeft: 2 });
     w.orch.stopped("B");
+    expect(await waits).toMatchObject(refused);
+    Object.assign(b, { state: "running", cli: true });
+    w.orch.observe(b, userText("something else"));
     w.orch.observe(b, { part: { type: "session_state", id: "session_state", state: "running" } } as any);
     await tick();
     expect(w.got("B")).toEqual([]);
@@ -516,6 +520,17 @@ describe("Peer links", () => {
     late();
     t.orch.peers.answered({ id: asked[1]!.id, result: { sessionId: "B", delivered: "running turn" } });
     expect(await sent).toMatchObject({ delivered: "running turn" });
+  });
+
+  it("as a Hub: a Stop a Side reports counts only for the workers at or below the one it came through", async () => {
+    const t = setup({ remote: async () => {} });
+    t.worker("a", { state: "running" });
+    t.worker("b", { state: "running" });
+    await t.link("a", "b");
+    t.links.set(t.worker("r", { state: "running" }).id, { side: "s1" });
+    const told = async () => (await t.call("C", "peer_list")).links[0].peers.map((p: { told: boolean }) => p.told);
+    await t.orch.peers.fromSide("s1", { type: "peer.request", id: "q", via: "R", from: "A", to: "", op: "stopped" });
+    expect(await told()).toEqual([true, true]);
   });
 
   it("as a Hub: a Side speaks only for the workers at or below the one it came through", async () => {
