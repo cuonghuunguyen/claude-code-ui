@@ -33,6 +33,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      # No new runtime import cycle, no growth of a large source file (docs/testing.md › Structure check).
+      - run: npm run check:structure
       # Affected tests only: the import graph plus vitest.changed.ts; package.json, the lockfile, tsconfig, vitest.*.ts and fixtures rerun the full suite (forceRerunTriggers).
       - if: github.event_name == 'pull_request'
         env:

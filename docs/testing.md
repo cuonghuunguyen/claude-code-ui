@@ -78,6 +78,7 @@ Every test carries at least one keep-group tag. `vitest.config.ts` declares the 
 | `npm run test:branch` | Tests affected by every change since `origin/main` | Before commit and before push |
 | `npm run test:related -- <file>…` | Tests that import the given source files | Hooks, a single module |
 | `npm test` / `npm run test:full` | Everything | Release (CI runs it, see below) |
+| `npm run check:structure` | Import cycles and large files (Structure check) | Before push |
 
 - Pass extra Vitest flags after `--`, e.g. `npm run test:changed -- --tags-filter="!slow"`.
 - "Affected" (`test:changed`, `test:branch`) is the import graph plus the tests that read a changed file with fs or start it as a child process: Svelte component source text, `index.css`, `web-svelte/index.html` and `public/`, the daemon's `main.ts`, `wire.ts`, the example addon, the orchestration plugin (`vitest.changed.ts`). A test that starts reading a repo file adds its row there.
@@ -91,12 +92,29 @@ Every test carries at least one keep-group tag. `vitest.config.ts` declares the 
 
 | Trigger | Runs |
 |---|---|
-| Pull request | `npm run typecheck`, then `vitest run --changed origin/<base>` (same selection as `test:branch`; a `forceRerunTriggers` file in the diff, the workflow file included, runs the full suite) |
-| Push to a `release-*` branch, a `v*` tag, manual run | `npm run typecheck`, then `npm test` (full suite), then `npm run pack-check` (installs and starts the packed npm package) |
+| Pull request | `npm run typecheck`, `npm run check:structure`, then `vitest run --changed origin/<base>` (same selection as `test:branch`; a `forceRerunTriggers` file in the diff, the workflow file included, runs the full suite) |
+| Push to a `release-*` branch, a `v*` tag, manual run | `npm run typecheck`, `npm run check:structure`, then `npm test` (full suite), then `npm run pack-check` (installs and starts the packed npm package) |
 | Tag `desktop-v*`, manual run | `.github/workflows/desktop-release.yml` (`docs/desktop-release.md`): builds the installers on Linux, macOS and Windows; a tag also creates the draft release with `latest.json`. No tests run there: the check is that the three builds pass |
 | Pull request touching `packages/desktop/**` (and the daemon files the app bundles), manual run | `.github/workflows/desktop.yml`: builds two test versions of the desktop app and runs its smoke test (`packages/desktop/smoke`, journey 13) on Linux, macOS and Windows |
 
 No nightly full run. E2E (`npm run e2e`) does not run in CI; the desktop smoke test is the one exception.
+
+## Structure check
+
+`npm run check:structure` (`scripts/structure-check.ts`, CI included) reads `packages/*/src` without test files and fails on:
+
+- **A new import cycle.** Runtime imports only, `import()` included; `import type` and type-only specifiers do not count. Only imports inside one package's `src` are followed. The message prints the cycle.
+- **A large file.** A `.ts`, `.tsx`, `.js`, `.mjs` or `.svelte` file that passes 800 lines, or its recorded limit. Generated files, `*.d.ts` and i18n dictionaries are excluded.
+
+What existed when the check was added is recorded in `scripts/structure-baseline.json`: `files` (path → line limit) and `cycleImports` (every import that lies on a cycle). An entry that is no longer needed is ignored; remove or lower it when you see it.
+
+Fix the change first: move the shared code to a third module, use `import type`, or put the new code in a new file. Change the record by hand only when that is worse than the problem, and give the reason in the PR description. Acceptable:
+
+- A file or an import cycle that is recorded is renamed or moved: rename the entry.
+- A large file gains lines that cannot live elsewhere (a new member of a wire union, a new case in a dispatch table): raise its limit to the present count.
+- A recursive Svelte component (it imports itself or its parent): add the import the message names.
+
+Not acceptable: raising a limit or adding an import only to make the check pass.
 
 ## Critical user journeys (E2E scope)
 
