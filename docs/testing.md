@@ -103,7 +103,7 @@ No nightly full run. E2E (`npm run e2e`) does not run in CI; the desktop smoke t
 
 `npm run check:structure` (`scripts/structure-check.ts`, CI included) reads `packages/*/src` without test files and fails on:
 
-- **A new import cycle.** Runtime imports only, `import()` included; `import type` and type-only specifiers do not count. Only imports inside one package's `src` are followed. The message prints the cycle.
+- **A new import cycle.** Runtime imports only, `import()` included; `import type` and type-only specifiers do not count. Only imports inside one package's `src` are followed. The message prints one cycle per group of files that import each other, then every import on a cycle that is not recorded.
 - **A large file.** A `.ts`, `.tsx`, `.js`, `.mjs` or `.svelte` file that passes 800 lines, or its recorded limit. Generated files, `*.d.ts` and i18n dictionaries are excluded.
 
 What existed when the check was added is recorded in `scripts/structure-baseline.json`: `files` (path → line limit) and `cycleImports` (every import that lies on a cycle). An entry that is no longer needed is ignored; remove or lower it when you see it.
@@ -112,7 +112,7 @@ Fix the change first: move the shared code to a third module, use `import type`,
 
 - A file or an import cycle that is recorded is renamed or moved: rename the entry.
 - A large file gains lines that cannot live elsewhere (a new member of a wire union, a new case in a dispatch table): raise its limit to the present count.
-- A recursive Svelte component (it imports itself or its parent): add the import the message names.
+- A recursive Svelte component (it imports itself or its parent): add the imports the message lists.
 
 Not acceptable: raising a limit or adding an import only to make the check pass.
 

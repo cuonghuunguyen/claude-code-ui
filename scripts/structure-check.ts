@@ -1,6 +1,7 @@
 // `npm run check:structure` (docs/testing.md › Structure check): fails on a new runtime import cycle and on growth of a source file over 800 lines.
 // What exists today is recorded in structure-baseline.json. An entry that is no longer needed is ignored.
-import { existsSync, globSync, readFileSync, statSync } from "node:fs";
+// An argument names another repository root to check (default: this one).
+import { globSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseAst } from "vitest/node";
@@ -19,11 +20,15 @@ const sources = globSync("packages/*/src/**/*", { cwd: root })
   .sort();
 const known = new Set(sources);
 
-/** The script text of a file: the file itself, or the `<script>` blocks of a Svelte component. */
+/** A file's TypeScript: the file itself; for a Svelte component its `<script>` blocks and the `import()` calls of its markup. */
 function scripts(file: string, text: string): string[] {
   if (!file.endsWith(".svelte")) return [text];
-  const blocks = text.matchAll(/<!--[\s\S]*?-->|<script\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/script>/g);
-  return [...blocks].flatMap((m) => m[1] ?? []);
+  const blocks: string[] = [];
+  const markup = text.replace(/<!--[\s\S]*?-->|<(script|style)\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/\1>/g, (_, tag, body) => {
+    if (tag === "script") blocks.push(body);
+    return "";
+  });
+  return [...blocks, ...(markup.match(/\bimport\(\s*(["'])[^"'\n]+\1\s*\)/g) ?? [])];
 }
 
 /** Specifiers of the imports that exist at run time: no `import type`, no declaration with type-only specifiers. */
@@ -91,17 +96,23 @@ function path(from: string, to: string): string[] | undefined {
 
 // Every import that lies on a cycle must be recorded: a new cycle has at least one import that is not.
 const recorded = new Set(baseline.cycleImports);
-const reported = new Set<string>();
-for (const [from, targets] of graph) {
-  for (const to of targets) {
+/** Unrecorded imports on a cycle, each with the shortest cycle through it. */
+const open = [...graph].flatMap(([from, targets]) =>
+  targets.flatMap((to) => {
     const edge = `${from} -> ${to}`;
-    if (recorded.has(edge)) continue;
-    const back = path(to, from);
-    if (!back) continue;
-    const key = [...back].sort().join();
-    if (!reported.has(key)) failures.push(`new import cycle: ${[from, ...back].join(" -> ")}\n  import not recorded: "${edge}"`);
-    reported.add(key);
-  }
+    const back = recorded.has(edge) ? undefined : path(to, from);
+    return back ? [{ edge, from, cycle: [from, ...back] }] : [];
+  }),
+);
+// One report per group of files that import each other: one new import can put many old ones on a cycle.
+while (open.length > 0) {
+  const { from } = open[0]!;
+  const group = open.filter((o) => path(from, o.from) && path(o.from, from));
+  open.splice(0, open.length, ...open.filter((o) => !group.includes(o)));
+  // The new import lies on the most cycles: print the cycle of the import that does.
+  const uses = (edge: string) => group.filter((o) => o.cycle.join(" -> ").includes(edge)).length;
+  const worst = group.map((o) => ({ ...o, uses: uses(o.edge) })).sort((a, b) => b.uses - a.uses)[0]!;
+  failures.push(`new import cycle: ${worst.cycle.join(" -> ")}\n  imports on a cycle and not recorded (${group.length}):\n${group.map((o) => `    "${o.edge}"`).join("\n")}`);
 }
 
 if (failures.length > 0) {
