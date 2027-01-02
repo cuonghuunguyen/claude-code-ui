@@ -619,6 +619,21 @@ describe("a Codex worker", () => {
     expect(d.parts(id).find((p) => p.type === "tool_call" && p.id === "c1")).toMatchObject({ status: "error", parentId: "spawn" });
   });
 
+  it("sends to a Claude Peer and is woken by it; a stopped one is not", async () => {
+    const d = await start({ script: [say("one"), say("two")] });
+    const c = await claude(d);
+    const codex = await c.start();
+    await c.event();
+    const other = await c.start({ name: "w2", engine: "claude", project: d.project, prompt: "go" });
+    await c.event("w2");
+    const task = { task: "t", when: "w" };
+    await c.call("peer_link", { topic: "t", workers: [{ name: "w1", ...task }, { name: "w2", ...task }] });
+    expect(await tools(d, other.sessionId).call("peer_send", { to: "w1", text: "port 4613" })).toMatchObject({ delivered: "wake" });
+    expect(await c.event()).toMatchObject({ type: "turn_end", result: "two", wokenBy: "w2" });
+    expect(d.sent("turn/start").at(-1)!.input[0].text).toContain("port 4613");
+    expect(await tools(d, codex.sessionId).call("peer_send", { to: "w2", text: "done" })).toMatchObject({ sessionId: other.sessionId });
+  });
+
   it("survives a daemon restart: worker_send resumes it in its mode, and its coordinator gets the result", async () => {
     const a = await start({ script: [say("one")] });
     const before = await claude(a);

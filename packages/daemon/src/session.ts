@@ -172,6 +172,8 @@ export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
   /** The message when a tool call is refused before any card (orchestration.ts preflight); the call then runs and the tool returns its own error. */
   preflight?: (id: string, tool: string, input: Record<string, unknown>, mcpServer?: { name: string; source: string }) => string | undefined;
   /** Whether a question of session `id` is detached: answered to the engine at once, the user's answer comes later as a prompt (orchestration.ts: a coordinator). */
+  /** Stop (the user, worker_stop, worker_close) of a running or waiting turn (orchestration.ts: a stopped worker is not woken). */
+  onStop?: (id: string) => void;
   detachQuestion?: (id: string) => boolean;
   /** Sends the answer prompt of a detached question to the session; resolves to an error text when it cannot. */
   questionAnswered?: (s: Session, text: string) => Promise<string | undefined>;
@@ -471,6 +473,7 @@ export class Session {
     return this.run.setEffort(effort);
   }
   interrupt() {
+    if (this.state === "running" || this.state === "needs_input") this.opts.onStop?.(this.id);
     return this.run.interrupt();
   }
   stopSubagent(callId: string) {

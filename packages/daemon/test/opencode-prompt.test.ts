@@ -1666,6 +1666,13 @@ describe("OpenCode orchestration", { timeout: TEST_MS }, () => {
     // OpenCode connects again (restart, dispose): a new initialize replaces the MCP session.
     const again = await mcpClient(body.config.url, bearer);
     expect(json(await again.callTool({ name: "worker_list", arguments: {} })).workers).toHaveLength(1);
+    // A Peer message over the same route reaches an OpenCode worker as a prompt.
+    const other = json(await again.callTool({ name: "worker_start", arguments: { name: "w2", cwd: d.project, prompt: "do it too" } }));
+    const linked = json(await again.callTool({ name: "peer_link", arguments: { topic: "t", workers: [{ name: "w1", task: "a", when: "b" }, { name: "w2", task: "c", when: "d" }] } }));
+    expect(linked.peers).toHaveLength(2);
+    const w1 = await mcpClient((await attached(d, started.sessionId)).config.url, (await attached(d, started.sessionId)).config.headers.authorization);
+    expect(json(await w1.callTool({ name: "peer_send", arguments: { to: "w2", text: "port 4613" } }))).toMatchObject({ sessionId: other.sessionId });
+    await until(() => d.requests("POST", `/session/${other.sessionId}/prompt_async`).some((r) => r.body.parts[0].text.startsWith("[claude-ui peer message]") && r.body.parts[0].text.includes("port 4613")));
   });
 
   it("a worker_start that is stopped while it makes the worktree leaves no worktree, branch or worker", { tags: ["regression"] }, async () => {

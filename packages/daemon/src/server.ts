@@ -468,6 +468,7 @@ export function createDaemon(opts: {
     allowBypass: opts.allowBypass,
     onFileEdit: (path: string, original: string) => localHistory.before(path, "agent", original),
     // `live` of the session list changed (CLI started or dropped).
+    onStop: (id: string) => orchestration.stopped(id),
     detachQuestion: (id: string) => orchestration.detachesQuestion(id),
     questionAnswered: (s: Session, text: string) => orchestration.questionAnswered(s.id, text),
     questionStore,
