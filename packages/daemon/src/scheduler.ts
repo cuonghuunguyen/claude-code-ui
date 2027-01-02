@@ -1,4 +1,5 @@
 // The scheduler of the Scheduled tasks (docs/spec.md "Scheduled tasks"): the tasks, the tick that claims their due times, and the end of each run.
+import type { Sessions } from "./sessions.ts";
 import { randomUUID } from "node:crypto";
 import { EFFORTS, ENGINES, PERMISSION_MODES, scheduledPromptOf, type Part, type ScheduledEnd, type ScheduledRun, type ScheduledTask, type ScheduledTaskRow, type ScheduleFeature, type ScheduleHistoryResult, type ScheduleListResult } from "@claude-ui/protocol";
 import { hasEnded, latestDue, nextRuns, scheduleError } from "@claude-ui/protocol/schedule";
@@ -36,8 +37,8 @@ export type SchedulerDeps = {
   isRepo(cwd: string): boolean;
   /** `here`: the session is busy in this daemon; `elsewhere`: in another process. */
   sessionState(id: string): "here" | "elsewhere" | undefined;
-  /** This daemon holds the session. */
-  hasSession(id: string): boolean;
+  /** The Sessions of this daemon (sessions.ts). */
+  sessions: Pick<Sessions, "has" | "stored">;
   changed(): void;
   /** The open requests that hold the session; `at` ms. */
   requests(sessionId: string): { id: string; at?: number; what: string }[];
@@ -47,8 +48,6 @@ export type SchedulerDeps = {
   limit(sessionId: string): "continues" | "stopped" | undefined;
   /** Archives the session when the run `runId` created it. */
   archive(sessionId: string, runId: string): void;
-  /** The session as stored; undefined: deleted. Throws when that is unknown. */
-  storedSession(id: string): Promise<{ cwd: string; archived: boolean } | undefined>;
   /** Why this kind of session cannot be the target of a task. */
   targetable(id: string): string | undefined;
   /** A turn of the session runs or waits for the user. */
@@ -285,7 +284,7 @@ export function createScheduler(deps: SchedulerDeps) {
   /** Takes over the runs of daemons that stopped, and ends those whose session was closed here (a close brings no busy change). */
   async function reconcile(task: ScheduledTask) {
     const mine = (r: StoredRun) => !!r.sessionId && tracked.get(r.sessionId)?.runId === r.id;
-    const closed = (r: StoredRun) => mine(r) && !deps.hasSession(r.sessionId!);
+    const closed = (r: StoredRun) => mine(r) && !deps.sessions.has(r.sessionId!);
     const orphan = (r: StoredRun) => isActive(r) && !starting.has(r.id) && !chains.has(r.id) && !(r.owner?.pid !== pid && live(r.owner)) && (!mine(r) || closed(r));
     if (!stateOf(task.id)?.runs.some(orphan)) return;
     const failed: string[] = [];
@@ -383,7 +382,7 @@ export function createScheduler(deps: SchedulerDeps) {
   function sweep() {
     for (const [sessionId, t] of tracked) {
       // Task and session deleted: no event ends this entry, and it would count as work for ever.
-      if (!taskOf(t.taskId) && !deps.hasSession(sessionId)) {
+      if (!taskOf(t.taskId) && !deps.sessions.has(sessionId)) {
         tracked.delete(sessionId);
         continue;
       }
@@ -560,7 +559,7 @@ export function createScheduler(deps: SchedulerDeps) {
     const refused = deps.targetable(id);
     if (refused) return bad(refused);
     try {
-      const at = await deps.storedSession(id);
+      const at = await deps.sessions.stored(id);
       if (!at) return fail("unknown_session", "This session does not exist or has no messages yet");
       return at.archived ? fail("session_archived", "The session is archived") : { cwd: at.cwd };
     } catch (e) {

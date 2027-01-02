@@ -1,7 +1,7 @@
 // Everything an Assistant tool may reach of the daemon (docs/spec.md "Assistant"). Built once in server.ts; the slice files
 // (observe.ts, drive.ts, ...) read only what they need, so a test fakes only that.
-import type { Effort, Engine, ListResult, ModelInfo, PermissionMode, ProjectOverrides, ServerMessage, SettingsPatch, SettingsResult, Worktree } from "@claude-ui/protocol";
-import type { Session } from "../session.ts";
+import type { ModelInfo, ProjectOverrides, ServerMessage, SettingsPatch, SettingsResult, Worktree } from "@claude-ui/protocol";
+import type { Sessions } from "../sessions.ts";
 import type { SessionSettingsStore } from "../session-settings.ts";
 import type { createSettings } from "../settings.ts";
 import type { Projects } from "../projects.ts";
@@ -22,13 +22,8 @@ export type AssistantDeps = {
   assistantDir: string;
   /** createDaemonMcp: the live session's cwd. */
   session: (id: string) => { cwd: string } | undefined;
-  /** Live sessions of this daemon. */
-  sessions: Map<string, Session>;
-  /** Finds a live or restorable session. */
-  find: (id: string, background?: boolean) => Promise<Session | undefined>;
-  locate: (id: string) => Promise<{ cwd: string; live?: Session } | undefined>;
-  /** The session list as `session.list` replies. */
-  list: () => Promise<ListResult>;
+  /** The Sessions of this daemon (sessions.ts). */
+  sessions: Pick<Sessions, "get" | "values" | "find" | "locate" | "list" | "create" | "prompt" | "remove">;
   /** The link fields a fork of `parent` takes over (schedule-lineage.ts). */
   inheritSchedule?: (parent: string) => { fromScheduled?: true };
   /** sessions.json: the Assistant, origin and watch links. */
@@ -48,12 +43,8 @@ export type AssistantDeps = {
   clients: () => number;
   /** The Claude account of the Assistant's sessions, as configuration says (no turn is run): `kind` default | CLI login | token account. */
   claudeAccount: () => { kind: "default" | "cli" | "token"; name?: string; /** A Claude token is set in the daemon environment. */ envToken: boolean; /** A CLI login is stored on this computer. */ cliLogin: boolean };
-  /** Sends a prompt to a session (Steering while it runs); resolves to an error. */
-  sendPrompt: (s: Session, text: string, images?: string[], stillWanted?: () => boolean) => Promise<{ code: string; message: string } | undefined>;
   /** Cancels a scheduled automatic continue of the session (a user's send or rewind does). */
   cancelContinue: (id: string) => void;
-  /** A new session in `cwd`; the caller links it afterwards (session_start: once its first prompt is taken). */
-  createSession: (cwd: string, initial: { model?: string; permissionMode?: PermissionMode; effort?: Effort }, engine?: Engine) => Promise<Session>;
   /** Scheduled tasks; built after the Assistant, so read at each call. */
   scheduler: () => Pick<Scheduler, "list" | "create" | "update" | "remove" | "runNow" | "history">;
   /** The model list (value, resolvedModel, auto mode support). */
@@ -63,7 +54,6 @@ export type AssistantDeps = {
   providerKey: (id: string) => string | undefined;
   /** Learns the key of an OpenCode `default` model (asks the Engine for its default model of the Assistant folder); `providerKey` answers it afterwards. */
   resolveProvider: (id: string) => Promise<string | undefined>;
-  deleteSessionById: (id: string, force?: boolean) => Promise<{ code: string; message: string } | undefined>;
   createIn: (cwd: string, o?: Pick<CreateWorktreeOptions, "name" | "branch" | "base" | "checkout" | "onCreated">) => Promise<{ path: string; branch?: string }>;
   removeIn: (cwd: string, path: string, o: { expectSafe?: boolean; deleteBranch?: boolean }) => Promise<unknown>;
   /** `settings.set` as the settings area runs it (validation and every follow-up); resolves to the error. Never from a browser on the daemon machine: `editor` is refused. */

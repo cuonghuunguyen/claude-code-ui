@@ -29,7 +29,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
 
   /** The Projects of this daemon with their linked worktrees (`projects`: those the Assistant may know), and the session list they came with. */
   async function model() {
-    const list = await deps.list();
+    const list = await deps.sessions.list();
     const levels = new Map<string, string>();
     const levelOf = (cwd: string) => levels.get(cwd) ?? (levels.set(cwd, access.levelOf(cwd)), levels.get(cwd)!);
     // Every Project, ones without access too: a session of a no-access Project nested in a Full one must match its own Project, not the parent.
@@ -138,7 +138,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
       const link = deps.links.get(sessionId);
       if (link?.assistant || link?.ownerId) throw new ToolError(UNKNOWN);
       // An OpenCode id is asked of this computer's OpenCode, which may be down.
-      const loc = await deps.locate(sessionId).catch((e: unknown) => ((localError = e), undefined));
+      const loc = await deps.sessions.locate(sessionId).catch((e: unknown) => ((localError = e), undefined));
       if (loc) {
         const scope = m.scopeOf(loc.cwd);
         if (!scope) throw new ToolError(UNKNOWN);
@@ -159,7 +159,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
   }
 
   const liveOf = async (id: string) => {
-    const s = deps.sessions.get(id) ?? (await deps.find(id, true));
+    const s = deps.sessions.get(id) ?? (await deps.sessions.find(id, true));
     if (!s) throw new ToolError("The session transcript is gone.");
     return s;
   };

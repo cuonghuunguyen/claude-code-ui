@@ -11,6 +11,7 @@ import { BackgroundRunningError } from "../src/engine.ts";
 import type { AccessLevel } from "../src/assistant/access.ts";
 import type { AssistantDeps } from "../src/assistant/deps.ts";
 import { driveTools } from "../src/assistant/drive.ts";
+import { fakeSessions } from "./fake-sessions.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "drive-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -70,13 +71,22 @@ function setup(o: { sessions?: Record<string, FakeSession & { cwd: string }>; li
   };
   const deps = {
     assistantDir: join(root, "assistant"),
-    list,
-    sessions: live,
-    find: async (id: string) => live.get(id),
-    locate: async (id: string) => {
-      const s = live.get(id);
-      return s && { cwd: s.cwd, live: s };
-    },
+    sessions: fakeSessions(live, {
+      find: async (id: string) => live.get(id),
+      locate: async (id: string) => {
+        const s = live.get(id);
+        return s && { cwd: s.cwd, live: s };
+      },
+      list,
+      prompt: async (s: { id: string }, text: string) => (sent.push({ id: s.id, text }), o.sendError ? { code: "session_busy", message: o.sendError } : undefined),
+      create: async (cwd: string, initial: unknown, engine?: string) => {
+        created.push({ cwd, initial, engine });
+        const s = make({ id: "new-1", cwd, state: "idle" });
+        live.set("new-1", s);
+        return s;
+      },
+      remove: vi.fn(async (id: string) => (live.get(id)?.info().state === "running" ? { code: "session_running", message: "stop" } : undefined)),
+    }),
     links: {
       get: (id: string) => links[id],
       set: (id: string, patch: Record<string, unknown>) => void (links[id] = { ...links[id], ...patch }),
@@ -85,20 +95,12 @@ function setup(o: { sessions?: Record<string, FakeSession & { cwd: string }>; li
     sideOf: () => undefined,
     broadcast: vi.fn(),
     cancelContinue: (id: string) => void rec("cancelContinue")(id),
-    sendPrompt: async (s: { id: string }, text: string) => (sent.push({ id: s.id, text }), o.sendError ? { code: "session_busy", message: o.sendError } : undefined),
-    createSession: async (cwd: string, initial: unknown, engine?: string) => {
-      created.push({ cwd, initial, engine });
-      const s = make({ id: "new-1", cwd, state: "idle" });
-      live.set("new-1", s);
-      return s;
-    },
     models: () => [
       { value: "default", supportsAutoMode: true },
       { value: "sonnet", supportsAutoMode: true },
       { value: "haiku", supportsAutoMode: false },
     ],
     catalogues: { ownerOf: () => owner, byName: () => owner },
-    deleteSessionById: vi.fn(async (id: string) => (live.get(id)?.info().state === "running" ? { code: "session_running", message: "stop" } : undefined)),
   } as unknown as AssistantDeps;
   const tools = driveTools(deps, access as never);
   const call = (name: string, args: Record<string, unknown> = {}, ctx: Partial<DaemonToolCtx> = {}) => tools.find((t) => t.name === name)!.run({ sessionId: ME, cwd: join(root, "assistant"), ...ctx }, args) as Promise<any>;
@@ -136,7 +138,7 @@ it("each tool that changes a session is refused with the reason while its engine
     await expect(call(tool, { sessionId: "a", ...args }), tool).rejects.toThrow("Codex is turned off in Settings › Engines.");
   expect(sent).toEqual([]);
   expect(calls).toEqual({});
-  for (const f of [owner.rename, owner.archive, owner.fork, deps.deleteSessionById]) expect(f).not.toHaveBeenCalled();
+  for (const f of [owner.rename, owner.archive, owner.fork, deps.sessions.remove]) expect(f).not.toHaveBeenCalled();
   await call("session_interrupt", { sessionId: "a" });
 });
 

@@ -10,6 +10,7 @@ import { ToolError } from "../src/daemon-mcp.ts";
 import type { AccessLevel } from "../src/assistant/access.ts";
 import type { AssistantDeps } from "../src/assistant/deps.ts";
 import { createWatch } from "../src/assistant/watch.ts";
+import { fakeSessions } from "./fake-sessions.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "watch-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -52,22 +53,23 @@ function setup(o: { levels?: Record<string, AccessLevel>; assistantLive?: boolea
   sessions.set(ME, fake(ME, join(root, "assistant"), { up: o.assistantLive ?? true }) as never);
   const sent: { id: string; text: string }[] = [];
   const deps = {
-    sessions,
+    sessions: fakeSessions(sessions, {
+      find: async (id: string) => sessions.get(id),
+      locate: async (id: string) => {
+        const s = sessions.get(id);
+        return s && { cwd: (s as unknown as Fake).cwd, live: s };
+      },
+      list: async () => ({ sessions: [], projects: [FULL, STATUS, NONE], worktrees: {}, recentProjects: [], permissionModes: [] }) as unknown as ListResult,
+      prompt: async (s: { id: string }, text: string) => (sent.push({ id: s.id, text }), undefined),
+    }),
     links: {
       get: (id: string) => links[id],
       set: (id: string, patch: Record<string, unknown>) => void (links[id] = { ...links[id], ...patch }),
       entries: () => Object.entries(links),
     },
-    find: async (id: string) => sessions.get(id),
-    locate: async (id: string) => {
-      const s = sessions.get(id);
-      return s && { cwd: (s as unknown as Fake).cwd, live: s };
-    },
-    list: async () => ({ sessions: [], projects: [FULL, STATUS, NONE], worktrees: {}, recentProjects: [], permissionModes: [] }) as unknown as ListResult,
     real: (p: string) => p,
     broadcast: vi.fn(),
     catalogues: { ownerOf: () => ({ title: async (s: { id: string }) => titles[s.id] }) },
-    sendPrompt: async (s: { id: string }, text: string) => (sent.push({ id: s.id, text }), undefined),
   } as unknown as AssistantDeps;
   const watch = createWatch(deps, access);
   const call = (name: string, args: Record<string, unknown> = {}, ctx: Record<string, unknown> = {}) => watch.tools.find((t) => t.name === name)!.run({ sessionId: ME, cwd: join(root, "assistant"), ...ctx }, args) as Promise<any>;

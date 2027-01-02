@@ -34,7 +34,7 @@ function daemon(dir: string, clock: { now: number }, o: { fail?: string; nothing
       if (o.nothing) return { nothing: o.nothing };
       const existing = task.target.kind === "session" ? task.target.sessionId : undefined;
       if (existing !== undefined) {
-        const at = await deps.storedSession(existing);
+        const at = await deps.sessions.stored(existing);
         if (at?.archived) throw new ScheduleError("session_archived", "The session is archived");
       }
       const sessionId = existing ?? `s-${pid}-${starts.length + 1}`;
@@ -50,7 +50,7 @@ function daemon(dir: string, clock: { now: number }, o: { fail?: string; nothing
     isAssistantDir: () => false,
     isRepo: () => true,
     sessionState: (id) => (busy.has(id) ? "here" : undefined),
-    hasSession: () => true,
+    sessions: { has: () => true, stored: o.stored ?? (async () => ({ cwd: dir, archived: false })) },
     changed: () => {},
     requests: (id) => requests.get(id) ?? [],
     expire: (id, requestId) => {
@@ -60,7 +60,6 @@ function daemon(dir: string, clock: { now: number }, o: { fail?: string; nothing
     },
     limit: (id) => limit.get(id),
     archive: (id) => void archived.push(id),
-    storedSession: o.stored ?? (async () => ({ cwd: dir, archived: false })),
     targetable: () => undefined,
     inTurn: (id) => busy.has(id),
     notify: (n) => void notes.push(n.body),
@@ -261,14 +260,17 @@ describe("scheduler", () => {
       settings: () => createSettings().get(),
       catalogue: () => ({ startMode: async () => "default" }) as never,
       allowed: (p) => p,
-      createSession: async () => ({ id: "s1", info: () => ({ permissionMode: "default" }) }) as never,
-      sendPrompt: async (_s, text) => void sent.push(text),
+      sessions: {
+        create: async () => ({ id: "s1", info: () => ({ permissionMode: "default" }) }) as never,
+        prompt: async (_s, text) => void sent.push(text),
+        remove: async (id) => void deleted.push(id),
+        stored: async () => undefined,
+        open: async () => ({ session: ({}) as never }),
+        busy: () => undefined,
+      },
+      isAssistantDir: () => false,
       createWorktree: async () => undefined,
-      deleteSession: async (id) => void deleted.push(id),
       link: () => {},
-      storedSession: async () => undefined,
-      openSession: async () => ({}) as never,
-      sessionBusy: () => undefined, isAssistantDir: () => false,
     });
     const task = { id: "t", name: "t", prompt: "p", cwd: dir, target: { kind: "main" }, schedule: { kind: "manual" }, mode: "plan" } as never;
     await expect(start(task, { id: "r" }, { session: async () => {}, wanted: () => true, signal: new AbortController().signal })).rejects.toMatchObject({ code: "set_failed" });
@@ -458,14 +460,17 @@ describe("scheduler", () => {
       settings: () => createSettings().get(),
       catalogue: () => ({ startMode: async () => "default" }) as never,
       allowed: (p) => p,
-      createSession: async () => (created.push("s"), {}) as never,
-      sendPrompt: async () => undefined,
+      sessions: {
+        create: async () => (created.push("s"), {}) as never,
+        prompt: async () => undefined,
+        remove: async () => {},
+        stored: async () => undefined,
+        open: async () => ({ session: ({}) as never }),
+        busy: () => undefined,
+      },
+      isAssistantDir: () => false,
       createWorktree: async () => undefined,
-      deleteSession: async () => {},
       link: () => {},
-      storedSession: async () => undefined,
-      openSession: async () => ({}) as never,
-      sessionBusy: () => undefined, isAssistantDir: () => false,
     });
     const task = { id: "t", name: "t", prompt: "p", cwd: dir, target: { kind: "main" }, schedule: { kind: "manual" }, mode: "bypassPermissions" } as never;
     await expect(start(task, { id: "r" }, { session: async () => {}, wanted: () => true, signal: new AbortController().signal })).rejects.toMatchObject({ code: "bypass_not_allowed" });
@@ -555,13 +560,15 @@ describe("what an existing session target guards", () => {
     const sent: string[] = [];
     const start = createScheduleStart({
       allowed: (p: string) => p,
-      storedSession: async () => ({ cwd: dir, archived: false }),
-      sessionBusy: () => busy,
-      openSession: async () => ({ id: "mine", cwd: dir, info: () => ({ permissionMode: "default" }) }) as never,
-      sendPrompt: async (_s: never, text: string, _i: never, stillWanted: () => boolean) => {
-        busy = "A turn is running in this session";
-        if (!stillWanted()) return { code: "cancelled", message: "cancelled" };
-        sent.push(text);
+      sessions: {
+        stored: async () => ({ cwd: dir, archived: false }),
+        busy: () => busy,
+        open: async () => ({ session: { id: "mine", cwd: dir, info: () => ({ permissionMode: "default" }) } as never }),
+        prompt: async (_s: never, text: string, _i: never, stillWanted: () => boolean) => {
+          busy = "A turn is running in this session";
+          if (!stillWanted()) return { code: "cancelled", message: "cancelled" };
+          sent.push(text);
+        },
       },
     } as never);
     const task = { id: "t", name: "t", prompt: "p", cwd: dir, target: { kind: "session", sessionId: "mine" } } as never;

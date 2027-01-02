@@ -86,11 +86,11 @@ export const helpTools: AssistantToolSet = (deps) => {
 
   /** Where a `ui_open` session argument points: a session of this computer, else of a Side (an optional `<side>:` prefix names it). The clients get the bare id; `side` is the Side's label. */
   async function sessionTarget(arg: string): Promise<{ sessionId: string; side?: string }> {
-    if (await deps.locate(arg)) return { sessionId: arg };
+    if (await deps.sessions.locate(arg)) return { sessionId: arg };
     const scope = sideScopeOf(deps);
     const pre = scope.sidePrefix(arg);
     const id = pre?.rest ?? arg;
-    if (!id || (pre && (await deps.locate(id)))) throw new ToolError(UNKNOWN);
+    if (!id || (pre && (await deps.sessions.locate(id)))) throw new ToolError(UNKNOWN);
     const at = await scope.sessionSideOf(id);
     if (at === null) throw new ToolError("More than one Side has this session id: open it from the sidebar.");
     const notRunning = (label: string) => new ToolError(`${label} is not running: connect it with side_connect, then retry.`);
@@ -102,7 +102,7 @@ export const helpTools: AssistantToolSet = (deps) => {
 
   /** Where a `ui_open` project argument points: a Project of this computer by name or path. */
   async function projectPath(arg: string) {
-    const list = await deps.list();
+    const list = await deps.sessions.list();
     const own = list.projects.filter((p) => !deps.sideOf(p));
     const asPath = arg.startsWith("/") || /^[A-Za-z]:[\\/]/.test(arg);
     const hits = asPath ? own.filter((p) => (deps.real(p) ?? p) === (deps.real(arg) ?? arg)) : own.filter((p) => p.split(/[\\/]/).filter(Boolean).pop() === arg);
@@ -215,7 +215,7 @@ export const helpTools: AssistantToolSet = (deps) => {
             : { step: "login", ok: false, detail: "No Claude login was found.", fix: "Run `claude` in a terminal and sign in with /login, or add a token account in Settings > Engines." },
         );
         steps.push({ step: "account", ok: true, detail: acc.kind === "token" ? `Sessions run on the token account ${acc.name ?? ""}.`.replace("  ", " ") : acc.kind === "cli" ? "Sessions run on the CLI login." : "Sessions run on the default account." });
-        const list = await deps.list();
+        const list = await deps.sessions.list();
         const own = list.projects.filter((p) => !deps.sideOf(p));
         steps.push(own.length ? { step: "first_project", ok: true, detail: `${own.length} project${own.length === 1 ? "" : "s"} added.` } : { step: "first_project", ok: false, detail: "No project is added.", fix: "Open a folder from the + of the sidebar (a git repository works best)." });
         try {

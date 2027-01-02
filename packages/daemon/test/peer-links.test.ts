@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { peerMessageOf, ORCHESTRATION_NOTICE, PEER_LINK, PEER_MESSAGE } from "@claude-ui/protocol";
 import { createOrchestration } from "../src/orchestration.ts";
+import { fakeSessions } from "./fake-sessions.ts";
 import { createSessionSettings } from "../src/session-settings.ts";
 
 type Fake = { id: string; cli: boolean; state: string };
@@ -35,13 +36,13 @@ function setup(o: { remote?: (side: string, msg: unknown) => Promise<void>; link
   const orch = createOrchestration({
     links,
     settings: () => settings as any,
-    sessions,
-    find: async (id) => sessions.get(id),
-    create: (async () => {
-      const s = fakeSession(`new-${made++}`);
-      sessions.set(s.id, s);
-      return s;
-    }) as any,
+    sessions: fakeSessions(sessions, {
+      create: (async () => {
+        const s = fakeSession(`new-${made++}`);
+        sessions.set(s.id, s);
+        return s;
+      }) as any,
+    }),
     agents: async () => [],
     prompt: async (s, t, stillWanted) => {
       await hook.before?.(s.id);

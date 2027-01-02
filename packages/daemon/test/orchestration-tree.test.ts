@@ -3,6 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { BackgroundRunningError } from "../src/engine.ts";
 import { createOrchestration } from "../src/orchestration.ts";
+import { fakeSessions } from "./fake-sessions.ts";
 import { createSessionSettings } from "../src/session-settings.ts";
 
 type Fake = { id: string; cli: boolean; state: string; mode: string; works: boolean };
@@ -38,14 +39,14 @@ function setup(links = createSessionSettings(), cfg: Partial<Cfg> = {}, limits: 
     links,
     settings: () => settings as any,
     limits,
-    sessions,
-    find: async (id) => sessions.get(id),
-    create: (cwd, init) => {
-      const s = fakeSession(`new-${created.length}`);
-      sessions.set(s.id, s);
-      created.push({ cwd, s, init });
-      return s;
-    },
+    sessions: fakeSessions(sessions, {
+      create: (cwd: string, init: any) => {
+        const s = fakeSession(`new-${created.length}`);
+        sessions.set(s.id, s);
+        created.push({ cwd, s, init });
+        return s;
+      },
+    }),
     agents: async (cwd) => {
       agentCalls.push(cwd);
       if (agentBox.fail) throw new Error(agentBox.fail);

@@ -1,4 +1,5 @@
 // The Scheduled task tools (docs/spec.md "Assistant: scheduled tasks", "Scheduled tasks from any session"): one builder; a `ScheduleScope` says whose tasks, folders and modes.
+import type { Sessions } from "./sessions.ts";
 import { z } from "zod";
 import { DEFAULT_ENGINE, EFFORTS, ENGINES, type Effort, type Engine, type PermissionMode, type ScheduledRun, type ScheduledTaskInput, type ScheduledTaskPatch, type ScheduledTaskRow, type ScheduleHistoryResult, type ScheduleSpec } from "@claude-ui/protocol";
 import { nextRuns, scheduleError } from "@claude-ui/protocol/schedule";
@@ -55,7 +56,7 @@ const viewOf = (t: ScheduledTaskRow, project: string): View => ({ name: t.name, 
 
 type Ctx = Pick<DaemonToolCtx, "sessionId" | "cwd">;
 type ScheduleTool = DaemonToolGroup["tools"][number];
-export type ScheduleToolDeps = Pick<AssistantDeps, "scheduler" | "appSettings" | "sessions" | "models"> & { catalogues: Pick<AssistantDeps["catalogues"], "byName"> };
+export type ScheduleToolDeps = Pick<AssistantDeps, "scheduler" | "appSettings" | "models"> & { sessions: Pick<Sessions, "get">; catalogues: Pick<AssistantDeps["catalogues"], "byName"> };
 export type ResolveArgs = Parameters<ReturnType<typeof runSettings>["resolve"]>[1];
 
 type Failure = { code: string; message: string };

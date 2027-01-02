@@ -16,6 +16,7 @@ import { WorktreeError, type CreateWorktreeOptions } from "./git.ts";
 import { BackgroundRunningError } from "./engine.ts";
 import { OPENCODE_MODES } from "./opencode-engine.ts";
 import type { Session, SessionSettings } from "./session.ts";
+import type { Opened, Sessions } from "./sessions.ts";
 import type { Link, SessionSettingsStore } from "./session-settings.ts";
 import { RemoteError, type RemoteWorker, type SideCallMessage, type SideWorkers } from "./side-workers.ts";
 import { TargetError, checkShape, isPathInput, listTargets, resolveTarget, targetDir, targetLabel, type Resolved, type Target, type TargetDeps, type TargetInput } from "./worker-targets.ts";
@@ -162,14 +163,8 @@ export type OrchestrationDeps = {
   settings: () => Settings["orchestration"];
   /** Tests: other limits than ORCHESTRATION_LIMITS, read at each use (a test may change the object). */
   limits?: Partial<typeof ORCHESTRATION_LIMITS>;
-  /** Whether a client shows the session in a tab (a holding subscription): the auto-close keeps its CLI, as the idle close does. */
-  held?: (id: string) => boolean;
-  /** Sessions of this daemon run. */
-  sessions: Map<string, Session>;
-  /** A live session or one restored from its transcript. */
-  find: (id: string) => Promise<Session | undefined>;
-  /** A new session of `engine` in `cwd` (tracked, its project added). */
-  create: (cwd: string, s: Partial<SessionSettings>, engine: Engine) => Promise<Session>;
+  /** The Sessions of this daemon (sessions.ts). `held`: the auto-close keeps the CLI of a shown session, as the idle close does. */
+  sessions: Pick<Sessions, "get" | "values" | "open" | "off" | "create" | "held" | "unload">;
   /** Sends a prompt as session.prompt does (Steering while a turn runs); the reason when it cannot. */
   prompt: (s: Session, text: string, stillWanted?: () => boolean) => Promise<string | undefined>;
   /** The canonical path when it is an existing path inside the daemon's roots. */
@@ -590,7 +585,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
   const stillWaiting = (id: string) => waitingOnWorkers(id) || !!deps.sessions.get(id)?.working();
   /** GH-574: a worker whose turn ended closes its CLI unless the setting is off, it is kept open, a tab shows it, or it still works or waits on workers or events of its own. */
   const finishable = (s: Session) =>
-    deps.settings().closeFinished && !linkOf(s.id)?.keepOpen && !deps.held?.(s.id) && !starting.has(s.id) && !s.working() && !waitingOnWorkers(s.id) && !(queues.get(s.id) ?? []).length;
+    deps.settings().closeFinished && !linkOf(s.id)?.keepOpen && !deps.sessions.held(s.id) && !starting.has(s.id) && !s.working() && !waitingOnWorkers(s.id) && !(queues.get(s.id) ?? []).length;
   /** The cap a new CLI process under coordinator `c` would pass: its root's tree cap, then the total maximum (0 = off). The message, or undefined. */
   const capHit = (c: string) => {
     const { workerCap } = deps.settings();
@@ -635,8 +630,9 @@ export function createOrchestration(deps: OrchestrationDeps) {
     const port = deps.port();
     const loaded = deps.sessions.get(w.id);
     refuseHeldElsewhere(w, n);
-    const s = loaded ?? (await deps.find(w.id));
-    const why = s && !act ? undefined : deps.refusal?.(w.id);
+    const opened: Opened = loaded ? { session: loaded } : await deps.sessions.open(w.id);
+    const s = opened.session;
+    const why = s && !act ? undefined : (deps.sessions.off(w.id) ?? opened.refused)?.message;
     if (why) throw new ToolError(`Worker ${n} cannot be opened: ${why}`, "refused");
     if (!s) throw new ToolError(`Worker ${n} (session ${w.id}) was not found: its transcript is gone or outside the allowed roots.`, "unknown_session");
     if (port !== undefined && w.port !== port) deps.links.set(w.id, { port }, ["port"]);
@@ -1331,7 +1327,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
           // The worker with its first prompt: a new worktree goes again when this throws, so a call stopped before the prompt leaves nothing. A session that stays keeps its folder.
           const link = async (dir: string) => {
             checkLive(signal);
-            s = await deps.create(dir, { model, permissionMode: mode, effort: a.effort as SessionSettings["effort"] | undefined }, engine);
+            s = await deps.sessions.create(dir, { model, permissionMode: mode, effort: a.effort as SessionSettings["effort"] | undefined }, engine);
             try {
               deps.links.set(s.id, { coordinatorId: cur(), name: a.name, cwd: dir, port: deps.port(), ...(agent && { agent }), ...(a.keepOpen && { keepOpen: true as const }), ...deps.inherit?.(cur()) });
             } catch (e) {
@@ -1339,8 +1335,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
               try {
                 deps.links.delete([s.id]);
               } catch {}
-              deps.sessions.delete(s.id);
-              void s.close().catch(() => {});
+              void deps.sessions.unload([s]);
               throw e;
             }
             starting.add(s.id);

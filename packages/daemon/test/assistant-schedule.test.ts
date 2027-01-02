@@ -14,6 +14,7 @@ import { scheduleTools } from "../src/assistant/schedule.ts";
 import { showDaemonCard } from "../src/opencode-shared.ts";
 import { createScheduleStore } from "../src/schedule-store.ts";
 import { createScheduler } from "../src/scheduler.ts";
+import { fakeSessions } from "./fake-sessions.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "asst-sched-")));
 afterAll(() => (rmSync(root, { recursive: true, force: true }), vi.useRealTimers()));
@@ -56,14 +57,13 @@ function setup(o: { mode?: string; full?: string[]; far?: ReturnType<typeof farS
     isAssistantDir: (p) => p === HOME,
     isRepo: () => true,
     sessionState: () => undefined,
-    hasSession: () => true,
+    sessions: { has: () => true, stored: async () => ({ cwd: FULL, archived: false }) },
     changed: () => {},
     requests: () => [],
     expire: () => false,
     limit: () => undefined,
     archive: () => {},
     notify: () => {},
-    storedSession: async () => ({ cwd: FULL, archived: false }),
     targetable: () => undefined,
     inTurn: () => false,
     allowBypass: true,
@@ -72,8 +72,9 @@ function setup(o: { mode?: string; full?: string[]; far?: ReturnType<typeof farS
   const deps = {
     assistantDir: HOME,
     inheritSchedule: () => (o.scheduled ? { fromScheduled: true } : {}),
-    list: async (): Promise<ListResult> => ({ sessions: [], projects: [FULL, NONE], worktrees: {}, recentProjects: [], permissionModes: [] }) as unknown as ListResult,
-    sessions: new Map([[ME, { info: () => ({ permissionMode: mode, ...o.info }) }]]),
+    sessions: fakeSessions(new Map([[ME, { info: () => ({ permissionMode: mode, ...o.info }) }]]), {
+      list: async (): Promise<ListResult> => ({ sessions: [], projects: [FULL, NONE], worktrees: {}, recentProjects: [], permissionModes: [] }) as unknown as ListResult,
+    }),
     real: (p: string) => p,
     models: () => [
       { value: "default", supportsAutoMode: true },

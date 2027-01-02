@@ -55,19 +55,19 @@ function parseKnown(v: unknown): Map<string, string> | undefined | null {
   return out;
 }
 
-export type SessionsAreaContext = Pick<DaemonContext, "sessions" | "findSession" | "restoreRefusal" | "locate" | "titleOf" | "list" | "listVersions" | "sessionIds" | "catalogues" | "rememberEngine" | "rememberLastUsed" | "addProject" | "projects" | "allowed" | "inside" | "refused" | "isRemoving" | "deleting" | "uploads" | "uploadOwnerOf" | "firstSend" | "localFiles" | "localFilesCache" | "mirror" | "holds" | "unhold" | "queue" | "sendPrompt" | "runBash" | "autoContinue" | "turnMarks" | "compactArchive" | "briefDropped" | "briefFailed" | "updateDiscussion" | "endDiscussion" | "cancelDiscussionSend" | "discussionSendTaken" | "dropDiscussionItem" | "outcomeDropped" | "startOutcome" | "startBrief" | "dropQueuedBrief" | "asideOf" | "assistantDir" | "isAssistantDir" | "settings" | "saveSettings" | "inheritSchedule" | "orchestration" | "assistant" | "scheduler" | "deleteSessionById" | "appSettings" | "broadcast" | "broadcastSettings" | "clock" | "perfMon" | "logEpoch" | "media" | "checkArtifact" | "readArtifactPiece" | "scratchpadRoot" | "within" | "transcripts" | "transcriptCwd" | "sessionCwd" | "projectsDir" | "port">;
+export type SessionsAreaContext = Pick<DaemonContext, "sessions" | "listVersions" | "catalogues" | "rememberEngine" | "rememberLastUsed" | "addProject" | "projects" | "allowed" | "inside" | "refused" | "isRemoving" | "uploads" | "uploadOwnerOf" | "firstSend" | "localFiles" | "localFilesCache" | "mirror" | "queue" | "autoContinue" | "turnMarks" | "compactArchive" | "briefDropped" | "briefFailed" | "updateDiscussion" | "endDiscussion" | "cancelDiscussionSend" | "discussionSendTaken" | "dropDiscussionItem" | "outcomeDropped" | "startOutcome" | "startBrief" | "dropQueuedBrief" | "asideOf" | "assistantDir" | "isAssistantDir" | "settings" | "saveSettings" | "inheritSchedule" | "orchestration" | "assistant" | "scheduler" | "appSettings" | "broadcast" | "broadcastSettings" | "clock" | "perfMon" | "logEpoch" | "media" | "checkArtifact" | "readArtifactPiece" | "scratchpadRoot" | "within" | "transcripts" | "transcriptCwd" | "sessionCwd" | "projectsDir" | "port">;
 
 export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): Area<SessionsTypes> {
-  const { assistantDir, isAssistantDir, sessions, findSession, restoreRefusal, locate, titleOf, list, listVersions, sessionIds, catalogues, rememberEngine, rememberLastUsed, addProject, projects, allowed, inside, refused, isRemoving, deleting, uploads, uploadOwnerOf, firstSend, localFiles, localFilesCache, mirror, holds, unhold, queue, sendPrompt, runBash, autoContinue, turnMarks, compactArchive, briefDropped, briefFailed, updateDiscussion, endDiscussion, cancelDiscussionSend, discussionSendTaken, dropDiscussionItem, outcomeDropped, startOutcome, startBrief, dropQueuedBrief, asideOf, settings, saveSettings, inheritSchedule, orchestration, assistant, scheduler, deleteSessionById, appSettings, broadcast, broadcastSettings, clock, perfMon, logEpoch, media, checkArtifact, readArtifactPiece, scratchpadRoot, within, transcripts, transcriptCwd, sessionCwd, projectsDir, port } = ctx;
+  const { assistantDir, isAssistantDir, sessions, listVersions, catalogues, rememberEngine, rememberLastUsed, addProject, projects, allowed, inside, refused, isRemoving, uploads, uploadOwnerOf, firstSend, localFiles, localFilesCache, mirror, queue, autoContinue, turnMarks, compactArchive, briefDropped, briefFailed, updateDiscussion, endDiscussion, cancelDiscussionSend, discussionSendTaken, dropDiscussionItem, outcomeDropped, startOutcome, startBrief, dropQueuedBrief, asideOf, settings, saveSettings, inheritSchedule, orchestration, assistant, scheduler, appSettings, broadcast, broadcastSettings, clock, perfMon, logEpoch, media, checkArtifact, readArtifactPiece, scratchpadRoot, within, transcripts, transcriptCwd, sessionCwd, projectsDir, port } = ctx;
   const unsubscribes = new Map<string, () => void>();
   /** This connection's session feeds: events go to the socket while its buffer allows, else from the log later (feed.ts). */
   const feeds = createFeeds(conn.ws, (e) => conn.send(e));
   let subscribeOrder = 0;
   let searching: AbortController | undefined;
   const find = async (r: Respond, id: string, background = false) => {
-    const s = await findSession(id, background);
-    if (s) return s;
-    const why = restoreRefusal(id) ?? { code: "unknown_session", message: `no session ${id}` };
+    const o = await sessions.open(id, background);
+    if (o.session) return o.session;
+    const why = o.refused ?? { code: "unknown_session", message: `no session ${id}` };
     r.fail(why.code, why.message);
   };
 
@@ -132,7 +132,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
         saveSettings(() => settings.set(id, { coordinatorId: worker.coordinatorId, name: worker.name, cwd, remote: true, ...(worker.agent && { agent: worker.agent }), ...(worker.keepOpen && { keepOpen: true as const }), ...(worker.depth !== undefined && { depth: worker.depth }), ...(worker.fromScheduled && { fromScheduled: true as const }) }));
       } catch (e) {
         // No worker without its link: the Hub gets the error and creates nothing.
-        void deleteSessionById(id);
+        void sessions.remove(id);
         return r.fail("worker_failed", `the worker link was not saved: ${(e as Error).message}`);
       }
       broadcast({ type: "sessions.changed" });
@@ -234,7 +234,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     const span = perfMon.span("session.open");
     try {
       const s = await find(r, msg.sessionId, msg.background === true);
-      const title = s && (await titleOf(s));
+      const title = s && (await sessions.title(s));
       if (!s || conn.ws.readyState !== conn.ws.OPEN) return;
       // The snapshot below is synchronous and reads the plan folders: warm the local settings files first.
       if (!localFilesCache.has(s.cwd)) await localFiles(s.cwd);
@@ -246,8 +246,8 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       // An Aside is held by any subscriber: its popup is open (a reconnect resubscribes in the background otherwise).
       const hold = msg.background !== true || !!asideOf(s.id);
       const keep = (stop: () => void, release: () => void) => {
-        if (hold) holds.set(s.id, (holds.get(s.id) ?? 0) + 1);
-        unsubscribes.set(s.id, () => (stop(), release(), hold && unhold(s.id)));
+        const unhold = hold ? sessions.hold(s.id) : () => {};
+        unsubscribes.set(s.id, () => (stop(), release(), unhold()));
       };
       // Different epoch: the client's seqs belong to an earlier daemon run, so replay everything.
       // Same epoch but ahead of the log: the session was dropped and restored in this run (its seq restarted); the client's seq means nothing, so snapshot.
@@ -366,7 +366,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       skipped = (e as Error).message;
     }
     if (skipped !== undefined) out.compacted = { skipped };
-    return sendPrompt(s, text, images, undefined, out);
+    return sessions.prompt(s, text, images, undefined, out);
   };
   const prompt = async (msg: Msg<"session.prompt">, r: Respond) => {
     const s = await find(r, msg.sessionId);
@@ -401,7 +401,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     compactArchive.cancel(s.id);
     return sendOnce(firstSend, s.id, once, async () => {
       const out: PromptResult = refused !== undefined ? { compacted: { skipped: refused } } : {};
-      const e = compact ? await compactThenSend(s, text, images, out) : await sendPrompt(s, text, images, undefined, out);
+      const e = compact ? await compactThenSend(s, text, images, out) : await sessions.prompt(s, text, images, undefined, out);
       // A refused prompt keeps a usage-limit pause.
       if (!e) queue.release(s.id);
       return { err: e, reply: out };
@@ -456,7 +456,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
   /** A bash mode command, run once per `once` key. A send of the queue is in flight (a prompt awaiting its sync): the command goes behind it, in submit order. */
   const bashOnce = (s: Session, command: string, once: unknown) =>
     sendOnce(firstSend, s.id, once, async () => {
-      const e = queue.sending(s.id) ? { code: "session_busy", message: "queue sending" } : await runBash(s, command);
+      const e = queue.sending(s.id) ? { code: "session_busy", message: "queue sending" } : await sessions.bash(s, command);
       if (e?.code === "session_busy" || e?.code === "external_turn") {
         const q = queue.enqueue(s.id, { text: command.trim(), images: [], bash: true });
         return typeof q === "string" ? { reply: { itemId: q } } : { err: q };
@@ -514,7 +514,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     if (typeof msg.data !== "string" || typeof msg.name !== "string") return r.fail("bad_upload", "name and data (base64) required");
     let owner: string | undefined;
     if (msg.sessionId !== undefined) {
-      if (typeof msg.sessionId !== "string" || !SESSION_DIR.test(msg.sessionId) || deleting.has(msg.sessionId) || !(await locate(msg.sessionId)))
+      if (typeof msg.sessionId !== "string" || !SESSION_DIR.test(msg.sessionId) || sessions.isDeleting(msg.sessionId) || !(await sessions.locate(msg.sessionId)))
         return r.fail("unknown_session", "no such session");
       // After /clear the heir's CLI still reads its parent's folder: the file goes where the CLI can read it.
       owner = uploadOwnerOf(msg.sessionId);
@@ -711,10 +711,10 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
   };
   const listSessions = async (msg: Msg<"session.list">, r: Respond) => {
     // `since` (even empty) = the page understands versions; the hub's own calls send none and get the plain list.
-    return r.reply(typeof msg.since === "string" ? listVersions.encode(await list(), msg.since) : await list());
+    return r.reply(typeof msg.since === "string" ? listVersions.encode(await sessions.list(), msg.since) : await sessions.list());
   };
   const idsOf = async (_msg: Msg<"session.ids">, r: Respond) => {
-    return r.reply({ ids: await sessionIds() } satisfies SessionIdsResult);
+    return r.reply({ ids: await sessions.ids() } satisfies SessionIdsResult);
   };
   const readText = async (msg: Msg<"session.read">, r: Respond) => {
     const int = (v: unknown, min: number, max: number) => v === undefined || (Number.isInteger(v) && (v as number) >= min && (v as number) <= max);
@@ -804,7 +804,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
   const discussionsOf = () => appSettings.get().discussion.byOwner;
   /** Deletes a Point's Aside session (its link too when the session is already gone). */
   const dropPointSession = async (sessionId: string) => {
-    const err = await deleteSessionById(sessionId, true).catch((e: Error) => ({ code: "delete_failed", message: e.message }));
+    const err = await sessions.remove(sessionId, { force: true }).catch((e: Error) => ({ code: "delete_failed", message: e.message }));
     if (err?.code === "unknown_session") saveSettings(() => settings.delete([sessionId]));
     else if (err) console.error(`point session ${sessionId}: delete failed: ${err.message}`);
   };
@@ -927,7 +927,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     // 200: the web title input's maxLength.
     if (msg.type === "session.rename" && (!title || title.length > 200)) return r.fail("bad_title", "title must be 1 to 200 characters");
     if (msg.type === "session.archive" && typeof msg.archived !== "boolean") return r.fail("bad_request", "archived must be a boolean");
-    const at = await locate(msg.sessionId);
+    const at = await sessions.locate(msg.sessionId);
     if (!at) return r.fail("unknown_session", `no session ${msg.sessionId}`);
     if (msg.type === "session.archive") compactArchive.cancel(msg.sessionId);
     try {
@@ -942,7 +942,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     return r.reply({});
   };
   const del = async (msg: Msg<"session.delete">, r: Respond) => {
-    const err = await deleteSessionById(msg.sessionId);
+    const err = await sessions.remove(msg.sessionId);
     return err ? r.fail(err.code, err.message) : r.reply({});
   };
   /** Forks `owner` into an Aside, saves its link (`extra`: more link fields) and sends `prompt`: the session and the id of the prompt's user_text, or the failure. */
@@ -957,7 +957,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       const oi = owner.info();
       // Right after the fork, no await between: a list scan reads the link after its transcript scan.
       saveSettings(() => settings.set(id!, { ownerId: owner.id, ...(!fork.mode && { readOnly: true }), port: port(), model: oi.model, permissionMode: fork.mode ?? "default", effort: oi.effort, ...inheritSchedule(owner.id), ...extra }));
-      const s = await findSession(id);
+      const s = await sessions.find(id);
       if (!s) throw new Error("the fork could not be restored");
       // As sendPrompt does: refused, the fork goes and the text stays with the user.
       await s.ready(prompt, []);
@@ -965,8 +965,8 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       return { session: s.info(), from };
     } catch (e) {
       if (id) {
-        const err = await deleteSessionById(id, true).catch(() => undefined);
-        if (err?.code === "unknown_session" || !(await locate(id))) saveSettings(() => settings.delete([id!]));
+        const err = await sessions.remove(id, { force: true }).catch(() => undefined);
+        if (err?.code === "unknown_session" || !(await sessions.locate(id))) saveSettings(() => settings.delete([id!]));
       }
       return { code: "aside_failed", message: (e as Error).message };
     }
@@ -983,7 +983,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
   /** `/share` and `/unshare` (GH-1310): OpenCode's share link of the session. */
   const share = async (msg: Msg<"session.share">, r: Respond) => {
     if (typeof msg.on !== "boolean") return r.fail("bad_request", "on must be a boolean");
-    const at = await locate(msg.sessionId);
+    const at = await sessions.locate(msg.sessionId);
     if (!at) return r.fail("unknown_session", `no session ${msg.sessionId}`);
     const owner = catalogues.ownerOf(msg.sessionId, at.live);
     if (!owner?.share) return r.fail("share_unsupported", "This engine cannot share a session");
@@ -1008,14 +1008,14 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       id = res.id;
       const oi = source.info();
       saveSettings(() => settings.set(id!, { port: port(), model: oi.model, permissionMode: oi.permissionMode, effort: oi.effort, ...(oi.agent && { agent: oi.agent }), ...inheritSchedule(source.id) }));
-      const s = await findSession(id);
+      const s = await sessions.find(id);
       if (!s) throw new Error("the new session could not be restored");
       broadcast({ type: "sessions.changed" });
       return r.reply({ session: s.info() } satisfies SessionForkResult);
     } catch (e) {
       if (id) {
-        const err = await deleteSessionById(id, true).catch(() => undefined);
-        if (err?.code === "unknown_session" || !(await locate(id))) saveSettings(() => settings.delete([id!]));
+        const err = await sessions.remove(id, { force: true }).catch(() => undefined);
+        if (err?.code === "unknown_session" || !(await sessions.locate(id))) saveSettings(() => settings.delete([id!]));
       }
       return r.fail("fork_failed", (e as Error).message);
     }
@@ -1038,7 +1038,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       const oi = source.info();
       // Right after the creation, no await between: a list scan reads the link after its transcript scan.
       saveSettings(() => settings.set(id!, { port: port(), model: oi.model, permissionMode: oi.permissionMode, effort: oi.effort, ...(oi.agent && { agent: oi.agent }), ...inheritSchedule(source.id) }));
-      const s = await findSession(id);
+      const s = await sessions.find(id);
       if (!s) throw new Error("the new session could not be restored");
       // Workers, queued events and the server's binding follow the user to the new session, as after /clear (orchestration "/clear").
       // A prompt sent while the digest was built may have started a turn: the workers must not move under it.
@@ -1052,15 +1052,15 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       return r.reply({ session: s.info(), tokens: res.tokens, summarised: res.summarised, ...(res.fallback && { fallback: res.fallback }), ...(archived && { source: archived }) } satisfies QuickCompactResult);
     } catch (e) {
       if (id) {
-        const err = await deleteSessionById(id, true).catch(() => undefined);
-        if (err?.code === "unknown_session" || !(await locate(id))) saveSettings(() => settings.delete([id!]));
+        const err = await sessions.remove(id, { force: true }).catch(() => undefined);
+        if (err?.code === "unknown_session" || !(await sessions.locate(id))) saveSettings(() => settings.delete([id!]));
       }
       return r.fail((e as { code?: string }).code === "quick_compact_busy" ? "quick_compact_busy" : "quick_compact_failed", (e as Error).message);
     }
   };
   const asideClose = async (msg: Msg<"aside.close">, r: Respond) => {
     if (typeof msg.sessionId !== "string" || !asideOf(msg.sessionId)) return r.fail("not_an_aside", "this session is not an aside");
-    const err = await deleteSessionById(msg.sessionId, true);
+    const err = await sessions.remove(msg.sessionId, { force: true });
     if (err?.code === "unknown_session") return saveSettings(() => settings.delete([msg.sessionId])), r.reply({});
     // The fork stays (deleted at the next start): the reason is in the log, not only in the page's banner.
     if (err) console.error(`aside ${msg.sessionId}: close failed: ${err.message}`);
@@ -1068,7 +1068,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
   };
   const asideKeep = async (msg: Msg<"aside.keep">, r: Respond) => {
     // `deleting`: with its owner; it can no longer be kept.
-    if (typeof msg.sessionId !== "string" || !asideOf(msg.sessionId) || deleting.has(msg.sessionId)) return r.fail("not_an_aside", "this session is not an aside");
+    if (typeof msg.sessionId !== "string" || !asideOf(msg.sessionId) || sessions.isDeleting(msg.sessionId)) return r.fail("not_an_aside", "this session is not an aside");
     saveSettings(() => settings.set(msg.sessionId, { ownerId: undefined }, ["ownerId"]));
     broadcast({ type: "sessions.changed" });
     return r.reply({});
@@ -1140,7 +1140,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     // An Aside's transcript copies its owner's: its hits would duplicate the owner's.
     const linked = new Map(settings.entries());
     const files = (await transcripts())
-      .filter((t) => t.cwd && inside(t.cwd) && !deleting.has(t.sessionId) && !linked.get(t.sessionId)?.ownerId && (!cwd || trim(inside(t.cwd)!) === trim(cwd)))
+      .filter((t) => t.cwd && inside(t.cwd) && !sessions.isDeleting(t.sessionId) && !linked.get(t.sessionId)?.ownerId && (!cwd || trim(inside(t.cwd)!) === trim(cwd)))
       .sort((a, b) => b.lastModified - a.lastModified)
       .map((t) => ({ sessionId: t.sessionId, cwd: sessionCwd(t.cwd!), title: redact(t.summary), file: transcriptFile(projectsDir, transcriptCwd(t.sessionId, t.cwd!), t.sessionId) }));
     const done = await searchTranscripts(files, query, (r) => conn.send({ type: "sessions.search.result", reqId: msg.reqId, ...r }), { signal: ctl.signal });

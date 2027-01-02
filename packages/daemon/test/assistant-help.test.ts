@@ -8,6 +8,7 @@ import type { ServerMessage } from "@claude-ui/protocol";
 import type { DaemonToolCtx } from "../src/daemon-mcp.ts";
 import type { AssistantDeps } from "../src/assistant/deps.ts";
 import { cliLoggedIn, docsRoot, helpTools, HELP_PAGE, pageText } from "../src/assistant/help.ts";
+import { fakeSessions } from "./fake-sessions.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "help-")));
 const docs = join(root, "docs");
@@ -43,8 +44,10 @@ function setup(o: { projects?: string[]; located?: boolean | ((id: string) => bo
   const answer = (r: unknown) => async (_m: unknown, reply: (r: unknown) => void) => reply(r);
   const deps = {
     assistantDir: join(root, "assistant"),
-    list: async () => ({ projects: o.projects ?? [proj, SECRET], sessions: [], worktrees: {}, recentProjects: [], permissionModes: [] }),
-    locate: async (id: string) => ((typeof o.located === "function" ? !o.located(id) : o.located === false) ? undefined : { cwd: id === "s-secret" ? SECRET : proj }),
+    sessions: fakeSessions(new Map(), {
+      locate: async (id: string) => ((typeof o.located === "function" ? !o.located(id) : o.located === false) ? undefined : { cwd: id === "s-secret" ? SECRET : proj }),
+      list: async () => ({ projects: o.projects ?? [proj, SECRET], sessions: [], worktrees: {}, recentProjects: [], permissionModes: [] }),
+    }),
     real: (p: string) => p,
     sideOf: () => undefined,
     broadcast,

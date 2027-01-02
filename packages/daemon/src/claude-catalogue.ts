@@ -148,7 +148,7 @@ export type ClaudeDeps = {
   /** The draft token of a new-session tab's uploads: the session gets their id (one claim per token). */
   claimUpload(draft: string): string | undefined;
   /** Sessions whose delete is in progress. */
-  deleting: Set<string>;
+  deleting: Pick<ReadonlySet<string>, "has">;
   /** Unloads a session whose transcript was deleted outside the daemon; false when it started again or is being deleted. */
   dropGone(id: string): Promise<boolean>;
   modelListWaitMs?: number;

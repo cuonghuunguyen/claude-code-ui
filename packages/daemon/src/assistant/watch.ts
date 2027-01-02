@@ -73,7 +73,7 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
 
   async function titleOf(id: string) {
     try {
-      const s = deps.sessions.get(id) ?? (await deps.find(id, true));
+      const s = deps.sessions.get(id) ?? (await deps.sessions.find(id, true));
       return s ? (await deps.catalogues.ownerOf(id, s)?.title(s)) || "session" : "session";
     } catch {
       return "session";
@@ -125,7 +125,7 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     if ((epochs.get(assistant) ?? 0) !== epoch) return;
     const more = q.length > names.length ? `, +${q.length - names.length} more` : "";
     const text = `${ASSISTANT_NOTICE} ${q.length} event${q.length === 1 ? "" : "s"}: ${names.join(", ")}${more}. Call session_wait.`;
-    const err = await deps.sendPrompt(a, text, [], () => (epochs.get(assistant) ?? 0) === epoch);
+    const err = await deps.sessions.prompt(a, text, [], () => (epochs.get(assistant) ?? 0) === epoch);
     if (!err) return;
     // The next event, or the Assistant's next turn end, tries again.
     if ((epochs.get(assistant) ?? 0) === epoch) notified.delete(assistant);
@@ -204,7 +204,8 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
   /** A watched session that runs and sends nothing for `stallMinutes` is reported once (orchestration's constant). */
   function sweep(now = Date.now()) {
     const minutes = ORCHESTRATION_LIMITS.stallMinutes;
-    for (const [id, s] of deps.sessions) {
+    for (const s of deps.sessions.values()) {
+      const id = s.id;
       const assistant = watcherOf(id);
       if (!assistant) continue;
       const { at, received } = s.activity();
@@ -287,9 +288,9 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
   /** A session of a Project the Assistant has access to that it may watch: not an Assistant session, not an Aside. Throws unknown / the request_access hint. */
   async function watchable(sessionId: string) {
     const link = linkOf(sessionId);
-    const loc = link?.assistant || link?.ownerId || link?.forkOf || link?.inlineOf ? undefined : await deps.locate(sessionId);
+    const loc = link?.assistant || link?.ownerId || link?.forkOf || link?.inlineOf ? undefined : await deps.sessions.locate(sessionId);
     if (!loc) throw new ToolError(UNKNOWN);
-    const list = await deps.list();
+    const list = await deps.sessions.list();
     const c = norm(loc.cwd);
     let best: { dir: string; name: string } | undefined;
     for (const path of list.projects) {

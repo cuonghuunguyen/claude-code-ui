@@ -49,7 +49,7 @@ export type SessionSide = SideRef & { ready: boolean };
 const LIST_TIMEOUT_MS = 20_000;
 const trim = (p: string) => (p.length > 1 ? p.replace(/[\\/]+$/, "") : p);
 
-export function createSideScope(deps: Pick<AssistantDeps, "sides" | "list" | "real" | "sideOf">) {
+export function createSideScope(deps: Pick<AssistantDeps, "sides" | "sessions" | "real" | "sideOf">) {
   let inflight: Promise<SideLists> | undefined;
 
   async function fetchLists(): Promise<SideLists> {
@@ -119,7 +119,7 @@ export function createSideScope(deps: Pick<AssistantDeps, "sides" | "list" | "re
     const hits: ProjectRef[] = [];
     let l: SideLists | undefined = lists;
     if (want === undefined || want === "local") {
-      for (const p of (await deps.list()).projects) if (!deps.sideOf(p) && (basename(p) === arg || canon(p) === canon(arg))) hits.push({ sideId: LOCAL_SIDE, name: basename(p), path: p });
+      for (const p of (await deps.sessions.list()).projects) if (!deps.sideOf(p) && (basename(p) === arg || canon(p) === canon(arg))) hits.push({ sideId: LOCAL_SIDE, name: basename(p), path: p });
     }
     if (want !== "local") {
       l ??= await sideLists();

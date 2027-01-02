@@ -12,6 +12,7 @@ import { createAccess } from "../src/assistant/access.ts";
 import type { AssistantDeps } from "../src/assistant/deps.ts";
 import { settingsTools } from "../src/assistant/settings.ts";
 import { createSettings } from "../src/settings.ts";
+import { fakeSessions } from "./fake-sessions.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "assist-settings-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -55,7 +56,9 @@ function setup() {
   const access = createAccess(base as never);
   const deps = {
     ...base,
-    list: async () => ({ sessions: [], projects: [...listed], worktrees: { [FULL]: [{ path: FULL, main: true }, { path: WT, main: false, branch: "feature" }] } }) as unknown as ListResult,
+    sessions: fakeSessions(new Map(), {
+      list: async () => ({ sessions: [], projects: [...listed], worktrees: { [FULL]: [{ path: FULL, main: true }, { path: WT, main: false, branch: "feature" }] } }) as unknown as ListResult,
+    }),
     broadcast: vi.fn(),
     settingsWrite: (patch: never) => write(() => appSettings.set(patch)),
     projectSettingsWrite: (cwd: string, o: never) => write(() => appSettings.setProject(LOCAL_SIDE, cwd, o)),

@@ -18,6 +18,7 @@ import { createDaemon } from "../src/server.ts";
 import { createSettings } from "../src/settings.ts";
 import { createSides, runSide, wslSide, type SideProcess } from "../src/sides.ts";
 import { fakeQuery } from "./fake-query.ts";
+import { fakeSessions } from "./fake-sessions.ts";
 
 const BOX = "wsl:Ubuntu";
 const root = realpathSync(mkdtempSync(join(tmpdir(), "asst-git-")));
@@ -78,7 +79,9 @@ function assistant(where: "this computer" | "a Side", granted: string[]) {
     appSettings,
     projects: side ? none : projects,
     sides: side ? sides : undefined,
-    list: async () => (side ? { projects: [], sessions: [], worktrees: {} } : (await call({ type: "session.list" })).result),
+    sessions: fakeSessions(new Map(), {
+      list: async () => (side ? { projects: [], sessions: [], worktrees: {} } : (await call({ type: "session.list" })).result),
+    }),
     allowed: (p: unknown) => {
       const r = typeof p === "string" ? real(p) : undefined;
       return r && (r === root || r.startsWith(`${root}/`)) ? r : undefined;
