@@ -101,13 +101,14 @@ describe("session settings (sessions.json)", () => {
     ["the proof of a subagent", { codexSubagents: { a: { modes: ["default" as const], turns: ["t"] } } }],
     ["the owner of an Aside", { ownerId: "o" }],
     ["the read-only mark of an Aside", { readOnly: true as const }],
+    ["the Peer links of a coordinator", { peerLinks: [{ id: "l", topic: "t", members: [], wakes: 0, at: 0 }] }],
   ])("the entry cap never removes %s, and such entries take no place of others", { tags: ["regression"] }, (_, link) => {
     const s = createSessionSettings({ file: file(), max: 2 });
     for (const id of ["p1", "p2", "p3"]) s.set(id, link);
     for (const id of ["a", "b", "c"]) s.set(id, { permissionMode: "plan" });
     expect(s.ids()).toEqual(["p1", "p2", "p3", "b", "c"]);
     // Without it the entry counts again.
-    s.set("p1", { codexForks: {}, codexSubagents: {}, ownerId: undefined, readOnly: undefined });
+    s.set("p1", { codexForks: {}, codexSubagents: {}, ownerId: undefined, readOnly: undefined, peerLinks: undefined });
     s.set("d", { permissionMode: "plan" });
     expect(s.ids()).toEqual(["p2", "p3", "p1", "d"]);
   });

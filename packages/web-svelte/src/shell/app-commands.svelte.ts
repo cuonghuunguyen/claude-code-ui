@@ -15,7 +15,7 @@ import { markKeyUsed, resetAllKeyTips } from "@web/key-tips.ts";
 import { ALL } from "@web/workspaces.ts";
 import { paletteOrder, statusIcon, statusLabel } from "@web/mcp.ts";
 import { promptPreview } from "@web/assistant-requests.ts";
-import { noticeMarker } from "@web/notice-marker.ts";
+import { noticeMarker, peerText } from "@web/notice-marker.ts";
 import { askPanel } from "@web/panel-ask.ts";
 import { inDir } from "@web/paths.ts";
 import { isPaneRef } from "@web/pane-ref.ts";
@@ -491,7 +491,7 @@ export function createCmds(app: App): CmdsSlice {
               modes: modesOf(shown.permissionModes, view?.model ?? shown.model, conn.modelsOf(engineOf(shown), shown.cwd), capabilitiesOf(shown)),
               capabilities: capabilitiesOf(shown),
               running: view?.state === "running" || view?.state === "needs_input" || (view?.state === "idle" && !!view.working && !view.externalTurn && !!capabilitiesOf(shown).idleStop),
-              prompts: timeline(view!).flatMap((i) => (i.kind === "part" && i.part.type === "user_text" && !((ws.isCoordinator(shown.id) || !!conn.list.find((x) => x.id === shown.id)?.assistant) && noticeMarker(i.part.text)) && !quickCompactOf(i.part.text) && !continuedOf(i.part.text) && foldedTag(i.part.text) !== "handoff" ? [{ id: i.part.id, text: promptPreview(i.part.text) }] : [])),
+              prompts: timeline(view!).flatMap((i) => (i.kind === "part" && i.part.type === "user_text" && !((ws.isCoordinator(shown.id) || !!conn.list.find((x) => x.id === shown.id)?.assistant) && noticeMarker(i.part.text)) && !peerText(i.part.text) && !quickCompactOf(i.part.text) && !continuedOf(i.part.text) && foldedTag(i.part.text) !== "handoff" ? [{ id: i.part.id, text: promptPreview(i.part.text) }] : [])),
             }
           : undefined,
       runInBackground:

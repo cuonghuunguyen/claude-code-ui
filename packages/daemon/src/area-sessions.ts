@@ -1,6 +1,7 @@
 // Area: sessions and what hangs on them (`session.*`, `sessions.search`, `fs.upload`, `permission.respond`, `question.respond`, `models.list`,
 // `project.*`, `back.*`, `aside.*`, `worker.*`, `artifact.preview`): the remainder of the dispatched types.
 // Per-connection state: the session subscriptions and feeds and the running transcript search; `close` releases them.
+import { PEER_TEXT_MAX } from "./peer-links.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -1083,6 +1084,34 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     saveSettings(() => settings.set(msg.sessionId, { keepOpen: msg.keepOpen || undefined }, ["keepOpen"]));
     return r.reply({});
   };
+  // Peer links (docs/spec.md "Peer links"): what a Hub asks of this daemon as its Side. A browser has no business here.
+  let detachHub: (() => void) | undefined;
+  const short = (x: unknown, max = 200) => typeof x === "string" && x.length > 0 && x.length <= max;
+  const hubOnly = (r: Respond) => (conn.fromHub ? false : (r.fail("bad_request", "for the hub only"), true));
+  const peerAttach = async (_msg: Msg<"peer.attach">, r: Respond) => {
+    if (hubOnly(r)) return;
+    detachHub ??= orchestration.peers.attachHub((m) => conn.send(m));
+    return r.reply({});
+  };
+  const peerTree = async (msg: Msg<"peer.tree">, r: Respond) => {
+    if (hubOnly(r)) return;
+    if (!short(msg.sessionId)) return r.fail("bad_request", "sessionId must be a string");
+    return r.reply(orchestration.peers.tree(msg.sessionId));
+  };
+  const peerDeliver = async (msg: Msg<"peer.deliver">, r: Respond) => {
+    if (hubOnly(r)) return;
+    const text = msg.text === undefined || short(msg.text, PEER_TEXT_MAX);
+    const intro = msg.intro === undefined || short(msg.intro, 100_000);
+    if (!short(msg.sessionId) || !short(msg.from) || !short(msg.name, 500) || typeof msg.wake !== "boolean" || !text || !intro) return r.fail("bad_request", "bad Peer message");
+    const out = await orchestration.peers.fromHub(msg);
+    return "code" in out ? r.fail(out.code, out.message) : r.reply(out);
+  };
+  const peerAnswer = async (msg: Msg<"peer.answer">, r: Respond) => {
+    if (hubOnly(r)) return;
+    if (!short(msg.id)) return r.fail("bad_request", "id must be a string");
+    orchestration.peers.answered(msg);
+    return r.reply({});
+  };
   const rewind = async (msg: Msg<"session.rewindPreview" | "session.rewind">, r: Respond) => {
     const s = await find(r, msg.sessionId);
     if (!s) return;
@@ -1190,6 +1219,10 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     "worker.close": worker,
     "worker.remove": worker,
     "worker.keepOpen": workerKeepOpen,
+    "peer.attach": peerAttach,
+    "peer.tree": peerTree,
+    "peer.deliver": peerDeliver,
+    "peer.answer": peerAnswer,
     "session.rewindPreview": rewind,
     "session.rewind": rewind,
     "sessions.search": search,
@@ -1213,6 +1246,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     close() {
       unsubscribes.forEach((u) => u());
       searching?.abort();
+      detachHub?.();
     },
   };
 }

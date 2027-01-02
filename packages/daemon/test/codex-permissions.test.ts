@@ -650,7 +650,8 @@ describe("Codex reports a turn late", () => {
     s.notify("turn/started", "t3");
     s.notify("turn/completed", "t3", "completed");
     await compact("c2");
-    // What waits for a stricter mode runs after a Stop, a notice does not.
+    s.session.prompt("[claude-ui peer message] from=A name=a\nwake up");
+    // What waits for a stricter mode runs after a Stop, a notice and a Peer message do not.
     await s.session.setPermissionMode("default");
     void s.session.interrupt();
     s.notify("turn/completed", "c2", "interrupted");

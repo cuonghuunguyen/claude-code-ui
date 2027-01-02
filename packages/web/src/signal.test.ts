@@ -30,6 +30,11 @@ describe("signalItems", () => {
     expect(shape(items)).toEqual(["1 tool call · Edit 1", "b", "1 tool call · Edit 1"]);
   });
 
+  it("a Peer message that was sent stays out of the fold", () => {
+    const items = fold([call("r1", "Read"), call("p", "mcp__orchestration__peer_send"), call("r2", "Read")]);
+    expect(shape(items)).toEqual(["1 tool call · Read 1", "p", "1 tool call · Read 1"]);
+  });
+
   it("a context group counts its calls and folds with its neighbours", () => {
     const items = fold([call("r1", "Read"), call("r2", "Read"), call("g", "Grep"), call("e", "Edit")]);
     expect(items).toHaveLength(1);

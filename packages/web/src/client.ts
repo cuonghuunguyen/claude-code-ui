@@ -179,6 +179,8 @@ export function connect(opts: {
     if (m.type === "daemon_stale") return opts.onStale?.(m.note), false;
     if (m.type === "daemon_slept") return opts.onSlept?.(m), false;
     if (m.type === "assistant.open") return opts.onAssistantOpen?.(m), false;
+    // For a Hub daemon only (docs/spec.md "Peer links"); a browser never attaches.
+    if (m.type === "peer.request") return false;
     if (m.type === "sessions.search.result" || m.type === "project.clone.progress") return streams.get(m.reqId)?.(m), false;
     const p = m.reqId ? pending.get(m.reqId) : undefined;
     // A reply that arrives after its socket went down: markDown already rejected the request.

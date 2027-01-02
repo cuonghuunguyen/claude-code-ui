@@ -1601,6 +1601,8 @@ export function createRouter(opts: {
     if (m.type === "daemon_hello") return;
     // The Hub's own client (side-schedules.ts) tells the browsers, after it has read the new list.
     if (m.type === "schedule.changed") return;
+    // Only the Hub's own client (side-workers.ts) takes these.
+    if (m.type === "peer.request") return;
     // The Side's whole settings never reach the browser (they would replace the Hub's): its Back marks and Discussions join the Hub's view.
     if (m.type === "settings_changed") return sides.setRecords(id, m.settings);
     // A side deletes its own sessions from the list only.

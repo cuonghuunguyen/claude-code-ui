@@ -1,6 +1,6 @@
 # Workers message each other only over a Peer link
 
-Two or more Workers of one Worker tree can send each other Peer messages after a Coordinator above all of them made a **Peer link**. The text goes straight into the receiver's turn. A finished receiver is woken with the role and rights it had, and may change code. Status: accepted, not built yet.
+Two or more Workers of one Worker tree can send each other Peer messages after a Coordinator above all of them made a **Peer link**. The text goes straight into the receiver's turn. A finished receiver is woken with the role and rights it had, and may change code. Status: accepted.
 
 ## Why
 

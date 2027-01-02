@@ -2,7 +2,7 @@
   import BotIcon from "@lucide/svelte/icons/bot";
   import RotateCcwIcon from "@lucide/svelte/icons/rotate-ccw";
   import UsersIcon from "@lucide/svelte/icons/users";
-  import { ASSISTANT_NOTICE, capabilitiesOf, continuedOf, quickCompactOf, type Discussion, type DiscussionPoint, type Part, type RewindMode, type RewindPreview, type SessionInfo, type Settings } from "@claude-ui/protocol";
+  import { ASSISTANT_NOTICE, capabilitiesOf, continuedOf, PEER_LINK, peerMessageOf, quickCompactOf, type Discussion, type DiscussionPoint, type Part, type RewindMode, type RewindPreview, type SessionInfo, type Settings } from "@claude-ui/protocol";
   import { markFields, markOf, staleTurns, type ReplyFields } from "@web/back-marks.ts";
   import { carriedOf, discussionsOfPart, foldedTag, openDiscussion, pointTag, questionOf } from "@web/discussions.ts";
   import { scheduledPromptOf } from "@claude-ui/protocol";
@@ -18,6 +18,7 @@
   import BriefRow from "./back-panel-brief-row.svelte";
   import DiscussButton from "./discuss-button.svelte";
   import { discussionParts } from "./discussion-parts.svelte";
+  import PeerMessage from "./peer-message.svelte";
   import QuickCompactCard from "./quick-compact-card.svelte";
   import ContinuedCard from "./continued-card.svelte";
   import HandoffRow from "./handoff-row.svelte";
@@ -99,6 +100,11 @@
         <span class="min-w-0 [overflow-wrap:anywhere]">{item.part.text.slice(noticeMarker(item.part.text)!.length).trim()}</span>
       </span>
     </div>
+  {:else if item.part.type === "user_text" && peerMessageOf(item.part.text)}
+    {@const m = peerMessageOf(item.part.text)!}
+    <PeerMessage direction="from" name={m.name} sessionId={m.from} text={m.text} />
+  {:else if item.part.type === "user_text" && item.part.text.startsWith(PEER_LINK)}
+    <PeerMessage direction="link" text={item.part.text.slice(PEER_LINK.length).trim()} />
   {:else if item.part.type === "user_text" && quickCompactOf(item.part.text)}
     <QuickCompactCard text={item.part.text} />
   {:else if item.part.type === "user_text" && continuedOf(item.part.text)}

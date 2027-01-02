@@ -5,7 +5,7 @@ import { limitOfApiError, type LimitStop } from "./opencode-limit.ts";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { inlineNoticeText, inlineOrphan, agentMentions, capabilitiesFromSupport, gapReason, permissionModesFor, type ConfigCapabilities, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type Part, type PermissionMode, type PermissionUpdate, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
+import { inlineNoticeText, inlineOrphan, agentMentions, capabilitiesFromSupport, gapReason, isPeerText, permissionModesFor, type ConfigCapabilities, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type Part, type PermissionMode, type PermissionUpdate, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
 import { ASIDE_NO_EDIT } from "./aside.ts";
 import { AUTO_MODE_COMMANDS, matchAutoModeCommand, runAutoModeCommand, type AutoModeCommand } from "./auto-mode-commands.ts";
 import { buildPolicyPrompt } from "./auto-mode-prompt.ts";
@@ -743,7 +743,9 @@ class OpenCodeSession implements EngineSession {
     this.mapper.own.add(messageID);
     this.revertAt = undefined;
     this.session.emit({ type: "user_text", id: messageID, text, images, at: Date.now() });
-    const start = () => this.start(messageID, text, images);
+    const stops = this.stops.count;
+    // Peer text that waited here starts no turn after another Stop (docs/spec.md "Peer links").
+    const start = () => (isPeerText(text) && this.stops.count !== stops ? undefined : this.start(messageID, text, images));
     if (!afterStop) start();
     else void Promise.race([this.turnEnd?.done, new Promise((r) => setTimeout(r, TURN_END_WAIT_MS))]).then(start);
     return messageID;

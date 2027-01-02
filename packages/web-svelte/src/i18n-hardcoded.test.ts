@@ -17,7 +17,7 @@ const DENY = new Set(
     "className", "class", "id", "key", "type", "role", "href", "src", "rel", "target", "name", "value", "method", "htmlFor", "for", "autoComplete", "inputMode", "enterKeyHint", "lang", "dir", "form", "accept", "pattern",
     "d", "viewBox", "fill", "stroke", "xmlns", "variant", "size", "side", "align", "kind", "mode", "testId",
     // Component props that take an id, a command name, a state or an HTML/SVG enum.
-    "area", "as", "command", "controls", "describedBy", "field", "from", "grouping", "ids", "initial", "language", "path", "resize", "scope", "sendMode", "state", "surface", "tier", "toolName",
+    "area", "as", "command", "controls", "describedBy", "direction", "field", "from", "grouping", "ids", "initial", "language", "path", "resize", "scope", "sendMode", "state", "surface", "tier", "toolName",
     "loading", "preload", "referrerPolicy", "sandbox", "orientation", "autoCapitalize", "autoCorrect", "preserveAspectRatio", "vectorEffect", "strokeWidth", "cx", "cy",
     // Svelte and HTML attributes that are written lower-case or are not words.
     "this", "style", "slot", "tabindex", "width", "height", "min", "max", "step", "rows", "cols", "maxlength", "minlength", "decoding", "crossorigin", "media", "download", "transform", "points", "x", "y", "r", "rx", "ry",

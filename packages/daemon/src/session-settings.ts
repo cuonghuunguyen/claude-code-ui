@@ -15,6 +15,10 @@ export const MAX_SETTINGS = 1000;
  */
 export const PRUNE_GRACE_MS = 24 * 60 * 60 * 1000;
 
+/** A worker a Peer link names (peer-links.ts). `path`: its worker names below the link's coordinator; `told`: it got the line about its Peers. */
+export type PeerMember = { id: string; path: string; task: string; when: string; told?: true };
+/** `wakes`: Wakes used since it was made or renewed. */
+export type PeerLink = { id: string; topic: string; members: PeerMember[]; wakes: number; at: number };
 /**
  * Orchestration links (orchestration.ts): a worker has its coordinator's ID, its name, its cwd and the port of the daemon that
  * started it. A coordinator is any session that has a worker. (Files from before may still hold `role: "coordinator"`: ignored.)
@@ -46,6 +50,10 @@ export type Link = { coordinatorId?: string; name?: string; cwd?: string; port?:
   archiveWhenIdle?: true;
   /** GH-574: worker_start / worker_keep_open keepOpen: no auto-close after a turn. */
   keepOpen?: true;
+  /** On a coordinator: the Peer links it made between its workers (docs/spec.md "Peer links"). */
+  peerLinks?: PeerLink[];
+  /** On a worker: the user or its coordinator stopped it; no Peer message enters it until a prompt that is not daemon text. */
+  stopped?: true;
   /** GH-851: a coordinator's open detached questions (question parts): restored as open cards after a daemon restart, dropped once the answer is delivered. */
   questions?: StoredQuestion[];
   /** Assistant (docs/spec.md "Assistant"): this session is an Assistant session (its cwd is the assistant folder). */
@@ -83,7 +91,7 @@ export function createSessionSettings({ file, max = MAX_SETTINGS, now = Date.now
    * An entry that holds what nothing else knows; it goes with its session. Open detached questions (GH-1077: the answer must still be claimable and restorable); Codex: the proof that a
    * subagent or a Fork run was made here, which a delete and a stricter mode need; an Aside that is not kept (its owner deletes it) or is read-only.
    */
-  const needed = (e: Entry) => !!e.questions?.length || [e.codexForks, e.codexSubagents].some((r) => Object.keys(r ?? {}).length > 0) || !!e.ownerId || !!e.readOnly;
+  const needed = (e: Entry) => !!e.questions?.length || [e.codexForks, e.codexSubagents].some((r) => Object.keys(r ?? {}).length > 0) || !!e.ownerId || !!e.readOnly || !!e.peerLinks?.length;
   /** Puts `entry` last (most recently changed) and drops the oldest entries past `max`; those that are `needed` stay and do not count. */
   const touch = (d: Stored, id: string, entry: Entry) => {
     delete d[id];
@@ -113,6 +121,15 @@ export function createSessionSettings({ file, max = MAX_SETTINGS, now = Date.now
         const next = fn(old?.questions ?? []);
         if (!old?.questions?.length && !next.length) return;
         touch(d, id, { ...old, questions: next.length ? next : undefined, saved: now() });
+      });
+    },
+    /** As questions(), for the Peer links of coordinator `id`. */
+    peerLinks(id: string, fn: (stored: PeerLink[]) => PeerLink[]) {
+      store.change((d) => {
+        const old = d[id];
+        const next = fn(old?.peerLinks ?? []);
+        if (!old?.peerLinks?.length && !next.length) return;
+        touch(d, id, { ...old, peerLinks: next.length ? next : undefined, saved: now() });
       });
     },
     delete: remove,

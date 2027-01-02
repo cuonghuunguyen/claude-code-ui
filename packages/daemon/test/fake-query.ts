@@ -237,6 +237,8 @@ export function questionQuery({ prompt, options }: { prompt: AsyncIterable<SDKUs
 
 export const interrupts: number[] = [];
 
+/** cancelAsyncMessage() calls of interruptQuery, each with whether the turn was interrupted already. */
+export const withdrawn: { uuid: string; afterInterrupt: boolean }[] = [];
 /**
  * Fake query() for steering and interrupt: echoes every input message at once (replay), also mid-turn (steering).
  * Each turn starts a Bash call that runs until interrupt(); a prompt starting with "ask" (permission) or "question" (AskUserQuestion) waits in canUseTool instead,
@@ -248,6 +250,7 @@ export function interruptQuery({ prompt, options }: { prompt: AsyncIterable<SDKU
   let wake = () => {};
   const emit = (m: unknown) => (out.push(m as SDKMessage), wake());
   let stop: (() => void) | undefined;
+  let interrupted = false;
   let bg: Promise<void> | undefined;
   const turn = async (text: string) => {
     if (text === "hi") return turns[0]!.forEach(emit);
@@ -290,7 +293,8 @@ export function interruptQuery({ prompt, options }: { prompt: AsyncIterable<SDKU
   })();
   return Object.assign(q, {
     supportedCommands: async () => [],
-    interrupt: async () => (interrupts.push(1), stop?.(), { still_queued: [] }),
+    interrupt: async () => (interrupts.push(1), (interrupted = true), stop?.(), { still_queued: [] }),
+    cancelAsyncMessage: async (uuid: string) => (withdrawn.push({ uuid, afterInterrupt: interrupted }), true),
     // After a turn the CLI replays its /model echo (recorded in development-docs/FIX-A/model-probe.log).
     setModel: async (m: string) =>
       emit({ type: "user", isReplay: true, uuid: randomUUID(), session_id: "x", parent_tool_use_id: null, message: { role: "user", content: `<local-command-stdout>Set model to \`${m} (claude-${m})\`</local-command-stdout>` } }),

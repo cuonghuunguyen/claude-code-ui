@@ -42,10 +42,23 @@ claude plugin install orchestration@claude-ui
 
 Hoặc dùng hộp thoại Plugin. Reviewer cần skill `pr-review`; nghiệm thu dùng `playwright-cli`.
 
+## Worker nhắn tin cho nhau {#workers-that-message-each-other}
+
+Các worker có công việc phụ thuộc nhau có thể trao đổi trực tiếp. Hãy yêu cầu coordinator, ví dụ "liên kết worker server và worker web để chúng thống nhất giao thức". Coordinator tạo một **Peer link** kèm chủ đề, và ghi cho từng worker công việc của nó và khi nào nên nhắn cho nó.
+
+- Tin nhắn đi thẳng vào lượt của worker kia. Worker đã xong được đánh thức và có thể sửa mã, tối đa 3 lần cho mỗi liên kết; sau đó coordinator quyết định có gia hạn liên kết hay không.
+- Liên kết cũng bao gồm các worker bên dưới worker được liên kết.
+- Worker bạn đã dừng không bị đánh thức.
+- Khi đạt giới hạn số worker, việc đánh thức chờ đến khi có worker kết thúc.
+- Coordinator không bị đánh thức bởi các tin nhắn này. Nó có thể đọc chúng, và sự kiện kết thúc lượt của worker được đánh thức ghi tên người đánh thức.
+- Ở cả hai phiên, tin nhắn hiện thành một hàng riêng kèm liên kết tới phiên kia.
+- Tin nhắn là từ worker, không phải từ bạn: nó không cấp quyền cho bên nhận.
+- Worker trên side tham gia được khi side đó chạy Claude UI cùng phiên bản hoặc mới hơn.
+
 ## Công cụ worker {#the-worker-tools}
 
 <details>
-<summary>12 công cụ mà coordinator nhận được (một máy chủ MCP bên trong daemon)</summary>
+<summary>14 công cụ điều phối (một máy chủ MCP bên trong daemon)</summary>
 
 | Công cụ | Tác dụng |
 | --- | --- |
@@ -58,6 +71,11 @@ Hoặc dùng hộp thoại Plugin. Reviewer cần skill `pr-review`; nghiệm th
 | `worker_close` | Đóng tiến trình Claude của worker (phiên vẫn còn) |
 | `worker_keep_open` | Giữ tiến trình Claude của worker sau các lượt của nó |
 | `worker_remove` | Xóa vĩnh viễn phiên của worker đã xong |
+| `worker_targets` | Liệt kê các thư mục worker khởi động được |
+| `peer_link` | Liên kết worker để chúng nhắn tin cho nhau, hoặc gia hạn liên kết |
+| `peer_unlink` | Kết thúc liên kết |
+| `peer_list` | Xem liên kết, số lần đánh thức còn lại và tin nhắn |
+| `peer_send` | Worker đã liên kết dùng: gửi tin cho worker khác |
 
 </details>
 
