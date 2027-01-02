@@ -17,7 +17,7 @@ import { BackgroundRunningError } from "./engine.ts";
 import { OPENCODE_MODES } from "./opencode-engine.ts";
 import type { Session, SessionSettings } from "./session.ts";
 import type { Link, SessionSettingsStore } from "./session-settings.ts";
-import { RemoteError, type RemoteWorker, type SideWorkers } from "./side-workers.ts";
+import { RemoteError, type RemoteWorker, type SideCallMessage, type SideWorkers } from "./side-workers.ts";
 import { TargetError, checkShape, isPathInput, listTargets, resolveTarget, targetDir, targetLabel, type Resolved, type Target, type TargetDeps, type TargetInput } from "./worker-targets.ts";
 
 export const SERVER = "orchestration";
@@ -30,6 +30,8 @@ const NAME = /^[a-z0-9-]{1,40}$/;
 /** An agent type name: a project or user agent, or a plugin agent as plugin:agent. */
 const PATH = /^[a-z0-9-]{1,40}(\/[a-z0-9-]{1,40}){1,9}$/;
 const AGENT = /^[A-Za-z0-9_.-]{1,100}(:[A-Za-z0-9_.-]{1,100}){0,3}$/;
+/** worker_start `peers`. */
+type PeerStart = { link?: string; topic?: string; task: string; when: string; with?: { name: string; task: string; when: string }[] };
 /** worker_stop and worker_close wait this long for the worker to leave running / needs_input. */
 const STOP_WAIT_MS = 10_000;
 /** No bypassPermissions or dontAsk from the tool. Absent: the coordinator's mode (bypass gives auto). A mode above the coordinator's passes only through the user's worker_start card (docs/spec.md Orchestration). */
@@ -642,6 +644,12 @@ export function createOrchestration(deps: OrchestrationDeps) {
     starting,
     placeHit: (c) => capHit(c) ?? childrenHit(c),
     sideLabel,
+    ...(deps.remote && {
+      remote: {
+        info: (side: string) => deps.remote!.workers.sides().find((x) => x.id === side),
+        call: <T>(side: string, msg: SideCallMessage) => deps.remote!.workers.call<T>(side, msg),
+      },
+    }),
     ...(deps.peerWaitMs !== undefined && { waitMs: deps.peerWaitMs }),
   });
   /** Per worker: whose Peer message started the turn that runs. */
@@ -980,7 +988,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
   function forgetState(id: string) {
     clearTimeout(reachTimers.get(id));
     reachTimers.delete(id);
-    peers.removed(id);
+    void peers.removed(id);
     for (const m of [bindings, queues, aliases, epochs, lastText, lastActivity, open, noStart, stalled, waiting, lastTurnEnd, ticks, wokenBy] as Map<string, unknown>[]) m.delete(id);
     for (const set of [served, notified, renoticed, warming]) set.delete(id);
   }
@@ -1075,7 +1083,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
     if (err?.code === "cancelled") throw new ToolError(STOPPED_CALL);
     if (err) throw new ToolError(err.code === "session_running" ? busy : `Worker ${n} was not removed: ${err.message}`, err.code);
     // Its entry is gone now (a lost transcript calls no forget).
-    peers.removed(w.id);
+    await peers.removed(w.id);
   }
   /** A worker on a Side is gone there: the Hub's link, subscription and state go. `deleted`: its session was deleted on the Side. */
   function dropRemote(id: string, deleted: boolean) {
@@ -1095,7 +1103,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
    * Nothing stays behind when a step before the prompt fails: the Side's session and a worktree made for it are removed.
    */
   async function startRemote(o: {
-    a: { name: string; prompt: string; effort?: string; keepOpen?: boolean };
+    a: { name: string; prompt: string; effort?: string; keepOpen?: boolean; peers?: PeerStart };
     side: { id: string; label: string };
     t: Resolved;
     /** Of the name's reservation. */
@@ -1114,6 +1122,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
     let created: string | undefined;
     let prompting = false;
     let dir: string | undefined;
+    let peerLink: string | undefined;
     try {
       if (t.kind === "new") {
         try {
@@ -1145,16 +1154,20 @@ export function createOrchestration(deps: OrchestrationDeps) {
       try {
         checkLive(signal);
         prompting = true;
+        if (a.peers) peerLink = await startPeers(cur(), a.name, a.peers);
+        const first = peers.withIntro(w.id, a.prompt);
         const before = w.activity().progress;
-        const err = await promptTo(w, a.prompt);
+        const err = await promptTo(w, first.text);
         if (err) throw new ToolError(`Worker ${a.name} was created but its first prompt failed: ${err}`);
+        first.told();
         armNoStart(w, before);
       } finally {
         starting.delete(w.id);
       }
+      if (peerLink) await peers.tell(cur(), peerLink);
       const daemonNote = deps.buildNote?.();
       const where = t.kind === "new" ? { project: t.project, worktree: basename(folder) } : { ...(t.entry && { project: t.entry.project }), ...(t.entry && !t.entry.main && { worktree: t.entry.worktree }) };
-      return { name: a.name, sessionId: w.id, side: side.label, engine, cwd: folder, ...where, ...(worktree && { branch: worktree.branch }), ...(agent && { agent }), mode, ...(a.keepOpen && { keepOpen: true }), ...(note && { modeNote: note }), ...(daemonNote && { daemonNote }) };
+      return { name: a.name, sessionId: w.id, side: side.label, engine, cwd: folder, ...where, ...(worktree && { branch: worktree.branch }), ...(agent && { agent }), mode, ...(a.keepOpen && { keepOpen: true }), ...(note && { modeNote: note }), ...(peerLink && { peerLink }), ...(daemonNote && { daemonNote }) };
     } catch (e) {
       if (!prompting) await undoRemote(side.id, created, t.kind === "new" && worktree ? { repo: t.projectPath, path: worktree.path, branch: worktree.branch } : undefined, e);
       throw e;
@@ -1194,7 +1207,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
   /** A worker_start was stopped before the worker had its prompt: its session goes. The reason when it stays. */
   async function undoStopped(s: Session): Promise<string | undefined> {
     const err = await deps.remove(s.id, () => !used(s)).catch((e: Error) => e);
-    if (!err) peers.removed(s.id);
+    if (!err) await peers.removed(s.id);
     return err && ("code" in err && err.code === "cancelled" ? USED : err.message);
   }
 
@@ -1204,11 +1217,14 @@ export function createOrchestration(deps: OrchestrationDeps) {
   const when = z.string().trim().min(1).max(300);
   const peerWorker = z.object({ name: z.union([name, z.string().regex(PATH, "name must be a worker name or a path of worker names such as a/b")]), task, when });
   /** worker_start `peers`, before anything is created. */
-  function checkPeers(coordinator: string, p: { link?: string; topic?: string; with?: { name: string }[] }, self: string) {
+  async function checkPeers(coordinator: string, p: PeerStart, self: string) {
     if (p.link !== undefined ? p.topic !== undefined || p.with : !p.topic || !p.with) throw new ToolError("peers needs either link, or topic and with.");
     if (p.with?.some((w) => w.name === self)) throw new ToolError("peers.with names the other workers, not the new one.");
-    peers.check(coordinator, p.link, (p.with ?? []).map((w) => w.name));
+    await peers.check(coordinator, p.link, (p.with ?? []).map((w) => w.name));
   }
+  /** Links the worker `name` that worker_start just made. */
+  const startPeers = (coordinator: string, name: string, p: PeerStart) =>
+    peers.link(coordinator, { link: p.link, topic: p.topic, workers: [{ name, task: p.task, when: p.when }, ...(p.with ?? [])] });
 
   /** The coordinator's tools, bound to its session ID, or to a binding a /clear moves to the new session (handOver). */
   const codexText = () => codexOn() ? " Codex workers take `model` from Codex's own list and no `agent` (put the role in the prompt) or `side`; in mode default the user is asked for every command, so pass acceptEdits or auto for work without questions." : "";
@@ -1249,7 +1265,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
           // The cheap checks first (no git, no CLI); repeated below after the awaits, where a parallel call may have taken the place.
           if (workers(coordinator).some((w) => w.name === a.name)) throw new ToolError(`A worker named ${a.name} exists already.`);
           checkLimits(coordinator);
-          if (a.peers) checkPeers(coordinator, a.peers, a.name);
+          if (a.peers) await checkPeers(coordinator, a.peers, a.name);
           // Turned off after these tools were loaded.
           if (a.engine === "codex" && !codexOn()) throw new ToolError(CODEX_OFF);
           const engine = engineOf(coordinator, a.engine);
@@ -1268,7 +1284,8 @@ export function createOrchestration(deps: OrchestrationDeps) {
           const models = remoteModels ?? deps.models();
           coordinator = cur(); // a /clear during the awaits moved the tree: check and reserve under the current ID
           const key = `${coordinator}\0${a.name}`;
-          if (a.peers && side) throw new ToolError(`peers is not available for a worker on ${side.label}: it runs an older Claude UI that cannot pass Peer messages. Update it (Settings > Sides).`);
+          if (a.peers && side && !remoteSides().find((x) => x.id === side.id)?.peerMessages)
+            throw new ToolError(`peers is not available for a worker on ${side.label}: it runs an older Claude UI that cannot pass Peer messages. Update it (Settings > Sides).`);
           if (reserved.has(key) || workers(coordinator).some((w) => w.name === a.name)) throw new ToolError(`A worker named ${a.name} exists already.`);
           checkLimits(coordinator);
           const model = openCode || codex ? a.model : normModel(a.model, models);
@@ -1319,10 +1336,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
             cwd = dir;
             const before = s.activity().progress;
             try {
-              if (a.peers) {
-                const { link: to, topic: about, task: does, when: at, with: others = [] } = a.peers;
-                peerLink = peers.link(cur(), { link: to, topic: about, workers: [{ name: a.name, task: does, when: at }, ...others] });
-              }
+              if (a.peers) peerLink = await startPeers(cur(), a.name, a.peers);
               const first = peers.withIntro(s.id, a.prompt);
               failure = matchAutoModeCommand(a.prompt) ? AGENT_COMMAND_REFUSAL : await promptLocal(s, first.text, signal);
               if (!failure) first.told();
@@ -1594,7 +1608,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
         async (a, { signal }) => {
           checkLive(signal);
           const coordinator = cur();
-          const id = peers.link(coordinator, a);
+          const id = await peers.link(coordinator, a);
           await peers.tell(coordinator, id);
           return peers.row(coordinator, id);
         },

@@ -130,7 +130,7 @@ void ((w: WebSocket): Conn => w);
 export const MAX_FRAME_BYTES = 64 * 1024 * 1024;
 
 /** `daemon_hello.caps` of this build (GH-575): a Hub starts workers on a Side only when it lists remoteWorkers. */
-export const DAEMON_CAPS = ["remoteWorkers", SCHEDULES_CAP];
+export const DAEMON_CAPS = ["remoteWorkers", SCHEDULES_CAP, "peerMessages"];
 
 /** Transcript restores running at once. */
 const MAX_RESTORES = 2;
@@ -1752,6 +1752,7 @@ export function createDaemon(opts: {
         onEvent: (w, e) => orchestration.observe(w, e),
         onGone: (id) => orchestration.droppedRemote(id),
         onReach: (w, change) => orchestration.remoteState(w, change),
+        onPeer: (side, m) => void orchestration.peers.fromSide(side, m),
         onSide: { up: (id, caps) => sideSchedules?.up(id, caps), down: (id) => sideSchedules?.down(id), message: (id) => sideSchedules?.changed(id) },
       })
     : undefined;

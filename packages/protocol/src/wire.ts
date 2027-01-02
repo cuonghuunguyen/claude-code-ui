@@ -453,6 +453,18 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "aside.keep"; sessionId: string }
   /** A Hub keeps a worker open (worker_keep_open): `keepOpen` true keeps the CLI after each turn. Reply `{}`; errors not_worker. */
   | { type: "worker.keepOpen"; sessionId: string; keepOpen: boolean }
+  /** Peer links (docs/spec.md "Peer links", "on a Side"), Hub to Side only (bad_request from a browser). This connection takes the Side's `peer.request`s. Reply `{}`. */
+  | { type: "peer.attach" }
+  /** The workers below `sessionId` on the Side. Reply PeerTreeResult. */
+  | { type: "peer.tree"; sessionId: string }
+  /**
+   * A Peer message for worker `sessionId` of the Side: `name` is the sender's Peer name, `wake` false = the link has no wake left, `intro` = the
+   * line about its Peers. Without `text` only the intro is steered in (`idle` when the worker runs no turn). Reply PeerDeliverResult; errors
+   * peer_stopped, peer_no_wake, unknown_session, peer_failed (`message` is the reason).
+   */
+  | { type: "peer.deliver"; sessionId: string; from: string; name: string; text?: string; waits?: boolean; wake: boolean; intro?: string }
+  /** The Hub's answer to a `peer.request`. Reply `{}`. */
+  | { type: "peer.answer"; id: string; result?: PeerAnswerResult; error?: { code: string; message: string } }
   /** Web app Remove worker: as `worker_remove` (session and transcript deleted, link dropped, worktree kept). Reply `{}`; errors not_worker, unknown_worker, held_elsewhere, session_running, has_workers, background_running, delete_failed. Broadcasts `sessions.changed`. */
   | { type: "worker.remove"; sessionId: string }
   /**
@@ -823,6 +835,11 @@ export type SnapshotWire = Omit<Snapshot, "page" | "aux"> & { refs?: true; page:
 export const KNOWN_MAX = 5000;
 export const KNOWN_ID_MAX = 200;
 export const KNOWN_HASH_MAX = 16;
+export type PeerTreeResult = { workers: { id: string; path: string; chain: string[] }[] };
+export type PeerDelivery = "reply" | "running turn" | "wake" | "waiting" | "idle";
+export type PeerDeliverResult = { delivered: PeerDelivery };
+/** `resolve`: only `sessionId`, the session `to` names. */
+export type PeerAnswerResult = { sessionId: string; delivered?: PeerDelivery; note?: string };
 export type PageResult = { page: TimelinePage };
 export type MediaResult = { dataUrl: string };
 export type EditsResult = { parts: PosPart[] };
@@ -832,7 +849,9 @@ export type ServerMessage =
   | Event
   | { type: "reply"; reqId: string; result: unknown }
   /** The first message on every connection (before `plan_usage`): this daemon's persistent identity (`<config dir>/daemon-id`) and the epoch of its event log. A side daemon's hello is not relayed by the Hub. */
-  | { type: "daemon_hello"; daemonId: string; logEpoch: string; /** What this build supports beyond the base protocol: `remoteWorkers` = `session.create.worker`, `worker.keepOpen`. Absent from older daemons. */ caps?: string[] }
+  | { type: "daemon_hello"; daemonId: string; logEpoch: string; /** What this build supports beyond the base protocol: `remoteWorkers` = `session.create.worker`, `worker.keepOpen`; `peerMessages` = the `peer.*` messages. Absent from older daemons. */ caps?: string[] }
+  /** A worker of this Side sends a Peer message over a link of the Hub; only to a connection that sent `peer.attach`. `via`: the Hub's worker it is or is below. Answered with `peer.answer`. */
+  | { type: "peer.request"; id: string; op: "resolve" | "send"; via: string; from: string; to: string; text?: string; waits?: boolean }
   /** A watched file changed on disk; `path` as given in `fs.watch`, `mtime` 0 when it was deleted. */
   | { type: "fs.changed"; path: string; mtime: number }
   /** Sent to every connection after a rename, archive, delete, project open or project remove, worktree create or remove: refetch `session.list`. `deleted`: drop that session.

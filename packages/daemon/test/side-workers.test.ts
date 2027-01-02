@@ -295,6 +295,85 @@ describe("a worker on a Side started by a scheduled session", () => {
   }, 40000);
 });
 
+describe("Peer links between a Hub's workers and a Side's", () => {
+  const as = (orchestration: typeof hubD.orchestration, id: string) => async (name: string, input: object) => {
+    const r = (await orchestration.tools(id).find((t) => t.name === name)!.handler(input as never, {})) as { content: { text: string }[]; isError?: boolean };
+    return r.isError ? { error: r.content[0]!.text } : JSON.parse(r.content[0]!.text);
+  };
+  const got = (text: string) => runs.flatMap((r) => r.texts).filter((t) => t.includes(text));
+  const idle = async (name: string) => vi.waitFor(async () => expect((await run("worker_list", {})).workers.find((w: { name: string }) => w.name === name)).toMatchObject({ state: "idle" }), { timeout: 8000 });
+
+  it("messages go both ways, to nested workers too, with a wait across, three wakes, and a refusal while the Side is away", async () => {
+    await hub.start("wsl:Ubuntu");
+    await vi.waitFor(async () => expect((await run("worker_targets", {})).targets.some((e: { side?: string }) => e.side === LABEL)).toBe(true), { timeout: 8000, interval: 500 });
+    const a = await run("worker_start", { name: "a", cwd: hubRoot, prompt: "hold" });
+    const b = await run("worker_start", { name: "b", project: repo, prompt: "hi", side: LABEL });
+    await idle("b");
+    const c = await as(side.orchestration, b.sessionId)("worker_start", { name: "c", cwd: repo, prompt: "hi" });
+    const task = { task: "t", when: "w" };
+    const link = await run("peer_link", { topic: "t", workers: [{ name: "a", ...task }, { name: "b", ...task }] });
+    const fromA = as(hubD.orchestration, a.sessionId);
+    const fromB = as(side.orchestration, b.sessionId);
+    const fromC = as(side.orchestration, c.sessionId);
+
+    // Hub to Side: b is finished and is woken; the Hub sees whose message it was.
+    expect(await fromA("peer_send", { to: "b", text: "one from a" })).toMatchObject({ to: "b", sessionId: b.sessionId, delivered: "wake" });
+    await vi.waitFor(() => expect(got("one from a")).toHaveLength(1), { timeout: 8000 });
+    await vi.waitFor(async () => expect((await wait({ names: ["b"], timeoutMs: 500 })).events).toContainEqual(expect.objectContaining({ type: "turn_end", wokenBy: "a" })), { timeout: 8000 });
+
+    // Side to Hub, into a running turn (the fake ends a held turn with it), and a worker below b both ways.
+    await idle("a");
+    await run("worker_send", { name: "a", text: "hold" });
+    expect(await fromC("peer_send", { to: "a", text: "one from c" })).toMatchObject({ sessionId: a.sessionId, delivered: "running turn" });
+    await vi.waitFor(() => expect(got("one from c").length).toBeGreaterThan(0), { timeout: 8000 });
+    expect(got("one from c")[0]).toContain("name=b/c");
+    await idle("a");
+    expect(await fromA("peer_send", { to: "b/c", text: "two from a" })).toMatchObject({ sessionId: c.sessionId });
+    await vi.waitFor(() => expect(got("two from a")).toHaveLength(1), { timeout: 8000 });
+
+    // A wait on the Side for a reply from the Hub.
+    await idle("a");
+    await run("worker_send", { name: "a", text: "hold" });
+    const waiting = fromB("peer_send", { to: "a", text: "which port?", waitForReply: true });
+    await vi.waitFor(() => expect(got("which port?")).toHaveLength(1), { timeout: 8000 });
+    expect(await fromA("peer_send", { to: "b", text: "4613" })).toMatchObject({ delivered: "reply" });
+    expect(await waiting).toMatchObject({ sessionId: a.sessionId, reply: "4613" });
+
+    // The link has no wake left for a finished worker.
+    let last: { error?: string; delivered?: string } = {};
+    for (let i = 0; i < 4 && !last.error; i++) {
+      await idle("b");
+      last = await fromA("peer_send", { to: "b", text: `more ${i}` });
+    }
+    expect(last.error).toMatch(/used its 3 wakes, and b is finished/);
+    expect((await run("peer_list", { link: link.link })).links[0].wakesLeft).toBe(0);
+
+    pipe.kill();
+    await vi.waitFor(() => expect(hub.list().find((x) => x.id === "wsl:Ubuntu")!.state).not.toBe("ready"), { timeout: 5000 });
+    expect((await fromA("peer_send", { to: "b", text: "away" })).error).toMatch(/b runs on .*, which is not connected/);
+    await hub.start("wsl:Ubuntu");
+    await vi.waitFor(async () => expect((await run("worker_list", {})).workers.find((w: { name: string }) => w.name === "b").unreachable).toBeUndefined(), { timeout: 8000 });
+    await run("peer_unlink", { link: link.link });
+    await wait({ timeoutMs: 500 });
+  }, 90000);
+
+  it("a Side that cannot pass Peer messages is named with the next step", async () => {
+    const old = handSide(["remoteWorkers"]);
+    const oldHub = createSides({ targets: [wslSide("Older")], spawn: () => old.proc, posixLocal: true });
+    const c = randomUUID();
+    const file = join(cfg, "older-sessions.json");
+    const saved = Date.now();
+    writeFileSync(file, JSON.stringify({ w1: { coordinatorId: c, name: "w1", cwd: "/side/p", side: "wsl:Older", saved } }));
+    const d = createDaemon({ webRoot, token, roots: [hubRoot], appSettings: hubSettings, query: workerQuery as never, projects: createProjects(), settingsFile: file, history, listCache: false, modelListWaitMs: 0, sides: oldHub });
+    await oldHub.start("wsl:Older");
+    await vi.waitFor(() => expect(old.got.map((m) => m.type)).toContain("session.subscribe"), { timeout: 8000 });
+    expect((await as(d.orchestration, c)("peer_link", { topic: "t", workers: [{ name: "w1", task: "t", when: "w" }] })).error).toBe("w1 runs on WSL: Older, which runs an older Claude UI that cannot pass Peer messages. Update it (Settings > Sides).");
+    expect(old.got.map((m) => m.type)).not.toContain("peer.attach");
+    d.close();
+    oldHub.close();
+  });
+});
+
 /** A Side driven by hand: its hello (with or without caps), its list, and what the Hub sent it. */
 function handSide(caps?: string[], epoch = "e", failOn?: string, onGot?: (type: string) => void) {
   const stdin = new PassThrough();

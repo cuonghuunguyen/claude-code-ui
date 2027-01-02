@@ -116,7 +116,8 @@ export class RemoteWorker {
   }
 }
 
-export type RemoteSideInfo = { id: string; label: string; ready: boolean; remoteWorkers: boolean };
+export type RemoteSideInfo = { id: string; label: string; ready: boolean; remoteWorkers: boolean; peerMessages: boolean };
+type PeerRequest = Extract<ServerMessage, { type: "peer.request" }>;
 
 export type SideWorkersDeps = {
   sides: Sides;
@@ -128,6 +129,8 @@ export type SideWorkersDeps = {
   onGone?: (id: string, side: string) => void;
   /** A Side's pipe came back or dropped: its subscribed workers' reachability changed (orchestration.ts remoteState). */
   onReach?: (w: RemoteWorker, change: "unreachable" | "back" | "restarted") => void;
+  /** A worker of a Side sends a Peer message over a link of this Hub. */
+  onPeer?: (side: string, m: PeerRequest) => void;
   /** The hub links to workers on Sides: `{ id, cwd, side }`; their subscriptions start when the Side attaches. */
   links: () => { id: string; cwd: string; side: string }[];
   callMs?: number;
@@ -213,6 +216,7 @@ export function createSideWorkers(deps: SideWorkersDeps) {
       return;
     }
     if (m.type === "schedule.changed") return deps.onSide?.message(side, m);
+    if (m.type === "peer.request") return deps.onPeer?.(side, m);
     if (m.type === "sessions.changed") {
       if (m.deleted !== undefined) {
         const w = workers.get(m.deleted);
@@ -339,7 +343,11 @@ export function createSideWorkers(deps: SideWorkersDeps) {
       const conn = sides.open(id, (m) => onMessage(id, m));
       if (!conn) return void conns.delete(id);
       c.conn = conn;
-      void hello.then(() => adopt(id));
+      void hello.then(() => {
+        // An old Side does not know the message; a failure means its workers cannot reach Peers, which peer_send on the Side says.
+        if (conns.get(id) === c && c.caps?.includes("peerMessages")) call(id, { type: "peer.attach" }).catch(() => {});
+        return adopt(id);
+      });
     },
     detach(id: string) {
       const c = conns.get(id);
@@ -372,7 +380,7 @@ export function createSideWorkers(deps: SideWorkersDeps) {
     forget,
     /** Every Side the Hub knows, ready or not, with whether it can run workers for this Hub (`daemon_hello.caps`). */
     sides: (): RemoteSideInfo[] =>
-      sides.list().map((s) => ({ id: s.id, label: s.label, ready: conns.has(s.id), remoteWorkers: !!conns.get(s.id)?.caps?.includes("remoteWorkers") })),
+      sides.list().map((s) => ({ id: s.id, label: s.label, ready: conns.has(s.id), remoteWorkers: !!conns.get(s.id)?.caps?.includes("remoteWorkers"), peerMessages: !!conns.get(s.id)?.caps?.includes("peerMessages") })),
     close() {
       sides.removeRouter(router);
       for (const c of conns.values()) clearTimeout(c.refresh);

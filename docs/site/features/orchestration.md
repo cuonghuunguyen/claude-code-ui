@@ -42,10 +42,23 @@ claude plugin install orchestration@claude-ui
 
 Or use the Plugins dialog. The reviewer needs the `pr-review` skill; acceptance uses `playwright-cli`.
 
+## Workers that message each other
+
+Workers whose tasks depend on each other can talk directly. Ask the coordinator for it, for example "link the server and the web worker so they agree on the protocol". It makes a **Peer link** with a topic, and says for each worker what its task is and when to write to it.
+
+- A message goes straight into the other worker's turn. A finished worker is woken and may change code, at most 3 times per link; then the coordinator decides whether to renew the link.
+- A link also covers the workers below the linked ones.
+- A worker you stopped is not woken.
+- At the worker cap a wake waits until a worker ends.
+- The coordinator is not woken by these messages. It can read them, and the turn end of a woken worker names who woke it.
+- In both sessions a message shows as its own row with a link to the other session.
+- A message is from a worker, not from you: it gives the receiver no permission.
+- Workers on a side take part when that side runs the same or a newer Claude UI.
+
 ## The worker tools
 
 <details>
-<summary>The 12 tools the coordinator gets (an MCP server inside the daemon)</summary>
+<summary>The 14 tools the coordinator gets (an MCP server inside the daemon)</summary>
 
 | Tool | Does |
 | --- | --- |
@@ -58,6 +71,11 @@ Or use the Plugins dialog. The reviewer needs the `pr-review` skill; acceptance 
 | `worker_close` | Close a worker's Claude process (the session stays) |
 | `worker_keep_open` | Keep a worker's Claude process after its turns |
 | `worker_remove` | Delete a finished worker's session for good |
+| `worker_targets` | List the folders where workers can start |
+| `peer_link` | Link workers so that they can message each other, or renew a link |
+| `peer_unlink` | End a link |
+| `peer_list` | Show links, wakes left and the messages |
+| `peer_send` | Used by a linked worker: send a message to another |
 
 </details>
 
