@@ -34,7 +34,8 @@ import type { createConfig } from "./config.ts";
 import type { createMcpCallbacks } from "./mcp-callback.ts";
 import type { createPlugins } from "./plugins.ts";
 import type { createListVersions } from "./list-versions.ts";
-import type { createPromptQueue } from "./prompt-queue.ts";
+import type { PromptQueue } from "./prompt-queue.ts";
+import type { Discussions } from "./discussions.ts";
 import type { createSessionSettings } from "./session-settings.ts";
 import type { Assistant } from "./assistant/index.ts";
 import type { createOrchestration } from "./orchestration.ts";
@@ -143,18 +144,10 @@ export type DaemonContext = {
   localFilesCache: Map<string, string[]>;
   /** Follows the session's transcript file for changes made by a terminal CLI; the function releases it. */
   mirror(s: Session): () => void;
-  queue: ReturnType<typeof createPromptQueue>;
-  briefDropped(sessionId: string, item: { brief?: string } | undefined): unknown;
+  queue: PromptQueue;
+  /** Discussion mode (discussions.ts). */
+  discussions: Discussions;
   briefFailed(sessionId: string, partId: string, why: string, at?: number): unknown;
-  outcomeDropped(item: { outcome?: string } | undefined): unknown;
-  /** Done on a Point: its outcome turn in the Point session `s`. */
-  startOutcome(s: Session, pointId: string): Promise<unknown>;
-  /** discussion.end: the failure, or undefined. */
-  endDiscussion(owner: Session, id: string, carry?: { text: string; images?: string[] }): Promise<{ code: string; message: string } | undefined>;
-  updateDiscussion(owner: Session, id: string): { code: string; message: string } | undefined;
-  cancelDiscussionSend(ownerId: string, id: string): { ok: true; carry?: string } | { code: string; message: string };
-  discussionSendTaken(ownerId: string, id: string): string | undefined;
-  dropDiscussionItem(ownerId: string, id: string): void;
   startBrief(s: Session, partId: string, refresh: boolean): Promise<unknown>;
   dropQueuedBrief(sessionId: string, partId: string): void;
   /** The owner of an Aside, undefined for any other session. */
