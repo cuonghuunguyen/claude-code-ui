@@ -1423,6 +1423,11 @@ describe("orchestration", () => {
     expect(await state(w.sessionId)).not.toBe("needs_input");
   });
 
+  it("the messages between a Hub and its Side are refused from a browser", async () => {
+    for (const m of [{ type: "peer.attach" }, { type: "peer.tree", sessionId: "s" }, { type: "peer.deliver", sessionId: "s", from: "f", name: "n", text: "t", wake: true }, { type: "peer.answer", id: "i" }] as const)
+      expect(await c.request(m)).toMatchObject({ type: "error", code: "bad_request", message: "for the hub only" });
+  });
+
   it("worker_stop denies a worker's permission request", async () => {
     enable();
     const coord = await coordinator();
@@ -1437,6 +1442,12 @@ describe("orchestration", () => {
     stopped.mockRestore();
     const part = await until(() => [...c.inbox].reverse().find((m) => m.type === "event" && m.sessionId === w.sessionId && m.part.type === "permission_request" && m.part.settled));
     expect((part as Extract<ServerMessage, { type: "event" }>).part).toMatchObject({ settled: true, escalated: true, decision: "deny" });
+    // Peer text in the message queue (it gets there during a quick compact) does not go out after the Stop; the next one does.
+    expect((await c.request({ type: "session.enqueue", sessionId: w.sessionId, text: "[claude-ui peer message] from=A name=a\nwake up" })).type).toBe("reply");
+    expect((await c.request({ type: "session.enqueue", sessionId: w.sessionId, text: "from the user" })).type).toBe("reply");
+    const sent = () => c.inbox.flatMap((m) => (m.type === "event" && m.sessionId === w.sessionId && m.part.type === "user_text" ? [m.part.text] : []));
+    await until(() => sent().includes("from the user"));
+    expect(sent().filter((t) => t.startsWith("[claude-ui peer"))).toEqual([]);
   });
 
   it("worker_close stops a worker waiting on a request, then closes it", async () => {

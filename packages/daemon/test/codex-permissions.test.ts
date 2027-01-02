@@ -630,13 +630,6 @@ describe("Codex reports a turn late", () => {
     expect(texts(s)).toEqual(["first", "goes next"]);
     expect(s.of("turn/steer")).toEqual([]);
     expect(s.notices()).toEqual(['Codex did not read "delete everything" before the turn ended. Send it again.']);
-    // A queued Peer message of another worker starts no turn either.
-    await compact("c3", "[claude-ui peer message] from=A name=a\nwake up");
-    void s.session.interrupt();
-    await s.flush();
-    s.notify("turn/completed", "c3", "interrupted");
-    await s.flush();
-    expect(texts(s)).toEqual(["first", "goes next"]);
   });
 
   it("a worker notice waits for the end of /compact, starts no turn after a Stop of it, and is refused during a rewind", async () => {
@@ -657,7 +650,8 @@ describe("Codex reports a turn late", () => {
     s.notify("turn/started", "t3");
     s.notify("turn/completed", "t3", "completed");
     await compact("c2");
-    // What waits for a stricter mode runs after a Stop, a notice does not.
+    s.session.prompt("[claude-ui peer message] from=A name=a\nwake up");
+    // What waits for a stricter mode runs after a Stop, a notice and a Peer message do not.
     await s.session.setPermissionMode("default");
     void s.session.interrupt();
     s.notify("turn/completed", "c2", "interrupted");

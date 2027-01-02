@@ -16,7 +16,7 @@ const LOG_MAX = 100;
 const HUB_MS = 60_000;
 
 const NO_LINK = "You have no Peer link. Ask your coordinator to link you with that worker (peer_link); until then report to your coordinator.";
-const STOPPED = (to: string) => `${to} was stopped by the user or its coordinator and is not woken. Report to your coordinator.`;
+export const STOPPED = (to: string) => `${to} was stopped by the user or its coordinator and is not woken. Report to your coordinator.`;
 const NO_WAKE = (to: string) => `This link has used its ${PEER_WAKES} wakes, and ${to} is finished. Report to your coordinator: it can renew the link.`;
 const OLD_SIDE = (to: string, side: string) => `${to} runs on ${side}, which runs an older Claude UI that cannot pass Peer messages. Update it (Settings > Sides).`;
 
@@ -72,7 +72,7 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
   const waitMs = deps.waitMs ?? PEER_WAIT_MS;
   /** As a Side: the connections of Hubs that take requests, and the requests that wait for an answer. */
   const hubs = new Set<(m: ServerMessage) => void>();
-  const asked = new Map<string, (a: Asked) => void>();
+  const asked = new Map<string, { hub: (m: ServerMessage) => void; answer: (a: Asked) => void }>();
   /** `${waiter}\0${peer}` of a peer_send with waitForReply. */
   const waits = new Map<string, (r: { text: string } | Error) => void>();
   /** Accepted messages that wait for a free place, per receiver. */
@@ -213,6 +213,12 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
   };
   const markTold = (coordinator: string, linkId: string, id: string) => change(coordinator, linkId, (l) => ({ ...l, members: l.members.map((m) => (m.id === id ? { ...m, told: true } : m)) }));
 
+  /** A Stop can take an intro back before the model read it: it goes with the next prompt again. */
+  const untell = (id: string) => {
+    for (const [c, e] of deps.links.entries())
+      if (e.peerLinks?.some((l) => l.members.some((m) => m.id === id && m.told))) save(c, (ls) => ls.map((l) => ({ ...l, members: l.members.map(({ told, ...m }) => (told && m.id !== id ? { ...m, told } : m)) })));
+  };
+
   /** `text` with the intro of every link `id` was not told of; `told` after the worker took the prompt. A slash command stays as it is. */
   const withIntro = (id: string, text: string): { text: string; told: () => void } => {
     const pending = text.trimStart().startsWith("/") ? [] : untold(id);
@@ -245,8 +251,8 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
     for (const m of link.members) {
       if (m.told) continue;
       const node = tree.nodes.find((n) => n.id === m.id);
-      // Only its Side knows a worker below one of its workers.
-      if (node?.nested) {
+      // Its Side decides whether it runs: a link alone starts no turn.
+      if (node?.side) {
         try {
           const r = await relay(node, m.path).call<PeerDeliverResult>(node.side!, { type: "peer.deliver", sessionId: m.id, from: coordinator, name: "coordinator", wake: false, intro: intro(m, link) });
           if (r.delivered !== "idle") markTold(coordinator, linkId, m.id);
@@ -330,13 +336,14 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
     const s = await deps.worker(l.coordinatorId!, l.name!);
     await waking.get(node.id);
     checkLive(signal);
+    // Before the cap and the wakes are looked at; the prompt asks again (orchestration.ts refusesPeerText).
+    if (deps.linkOf(s.id)?.stopped) throw new ToolError(STOPPED(to), "peer_stopped");
     // No await from here to the mark: a parallel message sees this one.
     if (busy(s) || deps.starting.has(s.id)) {
       const err = await prompt(s, textOf(o, false), signal);
       if (err) throw new ToolError(`Not sent to ${to}: ${err}`);
       return "running turn";
     }
-    if (deps.linkOf(s.id)?.stopped) throw new ToolError(STOPPED(to), "peer_stopped");
     const queued = parked.get(s.id);
     if (queued) {
       queued.push(o);
@@ -478,25 +485,28 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
 
   /** As a Side: puts `req` to every Hub connection; the Hub whose worker it is answers. */
   function askHub(req: Omit<PeerRequest, "type" | "id">, signal?: AbortSignal): Promise<PeerAnswerResult> {
-    const id = randomUUID();
+    // One ID per Hub: an answer, or a disconnect, counts for that Hub only.
+    const ids = new Map([...hubs].map((hub) => [randomUUID() as string, hub]));
     return new Promise((resolve, reject) => {
-      let left = hubs.size;
+      let left = ids.size;
       let error: string | undefined;
       const done = () => {
         clearTimeout(timer);
         signal?.removeEventListener("abort", abort);
-        asked.delete(id);
+        for (const id of ids.keys()) asked.delete(id);
       };
       const fail = (message: string) => (done(), reject(new ToolError(message)));
       const abort = () => fail(STOPPED_CALL);
       const timer = setTimeout(() => fail(error ?? NO_ANSWER(req.op)), deps.hubMs ?? HUB_MS);
       signal?.addEventListener("abort", abort, { once: true });
-      asked.set(id, (a) => {
+      const answer = (id: string) => (a: Asked) => {
+        asked.delete(id);
         if (a.result) return done(), resolve(a.result);
         if (a.error && a.error.code !== "not_mine") error = a.error.code === "gone" ? NO_ANSWER(req.op) : a.error.message;
         if (--left <= 0) fail(error ?? NO_LINK);
-      });
-      for (const send of hubs) send({ type: "peer.request", id, ...req });
+      };
+      for (const [id, hub] of ids) asked.set(id, { hub, answer: answer(id) });
+      for (const [id, hub] of ids) hub({ type: "peer.request", id, ...req });
     });
   }
 
@@ -516,13 +526,25 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
     return exchange(from, hit.node.id, a.to, a.waitForReply, signal, () => dispatch(hit, from, { to: a.to, text: a.text, waits: !!a.waitForReply }, signal));
   }
 
-  /** As a Hub: a Peer message of a worker on `side`. Every path answers. */
+  /** A Stop of worker `id`: it is told its Peers again, also by the Hubs whose links cover it. */
+  function stopped(id: string) {
+    untell(id);
+    const via = topRemote(id);
+    if (via) for (const hub of hubs) hub({ type: "peer.request", id: randomUUID(), op: "stopped", via, from: id, to: "" });
+  }
+
+  /** As a Hub: a Peer message, or the Stop, of a worker on `side`. Every path of a message answers. */
   async function fromSide(side: string, m: PeerRequest) {
     const answer = async (a: Asked) => {
       await deps.remote?.call(side, { type: "peer.answer", id: m.id, ...a }).catch((e: Error) => console.warn(`orchestration: Peer answer to ${deps.sideLabel(side)} not sent: ${e.message}`));
     };
     try {
-      if (deps.linkOf(m.via)?.side !== side) return await answer({ error: { code: "not_mine", message: "not a worker of this Hub" } });
+      const ours = deps.linkOf(m.via)?.side === side;
+      if (m.op === "stopped") {
+        if (ours && (m.from === m.via || (await reach(m.from, m.via)).spots.some((s) => s.me.side === side && s.me.chain.includes(m.via)))) untell(m.from);
+        return;
+      }
+      if (!ours) return await answer({ error: { code: "not_mine", message: "not a worker of this Hub" } });
       const { spots, away } = await reach(m.from, m.via);
       // Only workers at or below the one it came through: a Side speaks for its own workers only.
       const hit = pick(spots.filter((s) => s.me.side === side && s.me.chain.includes(m.via)), away, m.from, m.to);
@@ -592,10 +614,7 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
     if (!parked.has(id)) return;
     const there = !!head.node.side;
     const running = busy(s) || deps.starting.has(id);
-    if (!running) {
-      if (!there && l.stopped) return gone(STOPPED(l.name));
-      if (!s.live() && !l.remote && deps.placeHit(l.coordinatorId)) return;
-    }
+    if (!running && !s.live() && !l.remote && deps.placeHit(l.coordinatorId)) return;
     const list = parked.get(id)!;
     parked.delete(id);
     if (running) refund();
@@ -775,13 +794,13 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
     /** As a Side: this Hub connection takes requests; returns its detach. */
     attachHub(send: (m: ServerMessage) => void) {
       hubs.add(send);
-      // A connection that ends answers none of the open requests.
+      // A connection that ends answers none of its open requests.
       return () => {
         if (!hubs.delete(send)) return;
-        for (const [id, answer] of [...asked]) answer({ id, error: { code: "gone", message: "" } } as Parameters<typeof answer>[0]);
+        for (const { hub, answer } of [...asked.values()]) if (hub === send) answer({ error: { code: "gone", message: "" } });
       };
     },
-    answered: (a: { id: string } & Asked) => asked.get(a.id)?.(a),
+    answered: (a: { id: string } & Asked) => asked.get(a.id)?.answer(a),
     /** As a Side: the workers below `id` here. */
     tree: (id: string): PeerTreeResult => ({ workers: localBelow(id).map((n) => ({ id: n.id, path: n.path, chain: n.chain })) }),
     check,
@@ -793,6 +812,7 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
     withIntro,
     flush,
     waiting: (id: string) => parked.has(id),
+    stopped,
     removed,
     moved,
     shutdown() {

@@ -1456,8 +1456,20 @@ describe("Session steering and interrupt", () => {
     const peer = events.at(-2)!.part as { id: string };
     s.prompt("also say BANANA");
     withdrawn.length = 0;
+    const stop = s.interrupt();
+    // One that comes while the first is taken back does not stay either.
+    const late = s.prompt("[claude-ui peer link] Topic: x");
+    await stop;
+    expect(withdrawn).toEqual([peer.id, late].map((uuid) => ({ uuid, afterInterrupt: false })));
+  });
+
+  it("every Stop is reported before the Engine acts on it, also one of an idle session: its next turn can be on its way", async () => {
+    const stops: string[] = [];
+    const s = started({ query: interruptQuery as never, onStop: () => void stops.push(s.info().state) });
+    void s.interrupt();
+    await vi.waitFor(() => expect(s.info().state).toBe("idle"));
     await s.interrupt();
-    expect(withdrawn).toEqual([{ uuid: peer.id, afterInterrupt: false }]);
+    expect(stops).toEqual(["running", "idle"]);
   });
 
   it("after an interrupt the same session runs the next prompt", async () => {

@@ -1675,6 +1675,34 @@ describe("OpenCode orchestration", { timeout: TEST_MS }, () => {
     await until(() => d.requests("POST", `/session/${other.sessionId}/prompt_async`).some((r) => r.body.parts[0].text.startsWith("[claude-ui peer message]") && r.body.parts[0].text.includes("port 4613")));
   });
 
+  it("a Peer message starts no turn of an OpenCode worker after its Stop: one sent while the Stop is under way, and one that waited when Stop came again", { tags: ["regression"] }, async () => {
+    const d = await boot({ script: ["abort", "abort", "text"], env: { FAKE_OPENCODE_ABORT_DELAY_MS: "1500" } });
+    await on(d);
+    const body = await attached(d, (await d.open()).id);
+    const c = await mcpClient(body.config.url, body.config.headers.authorization);
+    const start = async (name: string) => json(await c.callTool({ name: "worker_start", arguments: { name, cwd: d.project, prompt: "do it", keepOpen: true } })).sessionId as string;
+    const texts = (id: string) => d.requests("POST", `/session/${id}/prompt_async`).map((r) => r.body.parts[0].text as string);
+    const w1 = await start("w1");
+    await until(() => texts(w1).length === 1);
+    const w2 = await start("w2");
+    await until(() => texts(w2).length === 1);
+    await c.callTool({ name: "peer_link", arguments: { topic: "t", workers: [{ name: "w1", task: "a", when: "b" }, { name: "w2", task: "c", when: "d" }] } });
+    await until(() => texts(w2).length === 2);
+    const a = (await attached(d, w1)).config;
+    const from = await mcpClient(a.url, a.headers.authorization);
+    const send = (text: string) => from.callTool({ name: "peer_send", arguments: { to: "w2", text } }) as Promise<{ isError?: boolean; content: { text: string }[] }>;
+    await d.ok({ type: "session.interrupt", sessionId: w2 });
+    const refused = await send("sent during the Stop");
+    expect(refused.content[0]!.text).toMatch(/w2 was stopped/);
+    // The user goes on, so a Peer may write again; both wait for the end of the stopped turn. Then Stop again.
+    await d.ok({ type: "session.prompt", sessionId: w2, text: "go on" });
+    expect((await send("waits for the end")).isError).toBeFalsy();
+    await d.ok({ type: "session.interrupt", sessionId: w2 });
+    await until(() => texts(w2).includes("go on"));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(texts(w2).filter((t) => t.startsWith("[claude-ui peer message]"))).toEqual([]);
+  });
+
   it("a worker_start that is stopped while it makes the worktree leaves no worktree, branch or worker", { tags: ["regression"] }, async () => {
     const d = await boot({ script: ["text"] });
     await on(d);

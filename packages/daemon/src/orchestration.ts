@@ -6,10 +6,10 @@ import { statSync } from "node:fs";
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { checkLive, STOPPED_CALL, ToolError as DaemonToolError } from "./daemon-mcp.ts";
 import { ToolError } from "./tool-error.ts";
-import { createPeerLinks, PEER_TEXT_MAX } from "./peer-links.ts";
+import { createPeerLinks, PEER_TEXT_MAX, STOPPED } from "./peer-links.ts";
 import { isDaemonText } from "./auto-mode-transcript.ts";
 import { z } from "zod";
-import { EFFORTS, WORKER_ENGINES, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, peerMessageOf, type AgentInfo, type Engine, type Event, type ModelInfo, type Part, type PermissionMode, type SessionListItem, type SessionState, type Settings, type Worktree, type WorktreeCreateResult } from "@claude-ui/protocol";
+import { EFFORTS, WORKER_ENGINES, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, isPeerText, peerMessageOf, type AgentInfo, type Engine, type Event, type ModelInfo, type Part, type PermissionMode, type SessionListItem, type SessionState, type Settings, type Worktree, type WorktreeCreateResult } from "@claude-ui/protocol";
 import { basename } from "node:path";
 import { MAX_READ, MAX_TEXT, PAGE, cut, partText, readMore, replay, turnError } from "./session-text.ts";
 import { WorktreeError, type CreateWorktreeOptions } from "./git.ts";
@@ -421,11 +421,20 @@ export function createOrchestration(deps: OrchestrationDeps) {
     }
   };
   const sideLabel = (id: string) => deps.remote?.workers.sides().find((x) => x.id === id)?.label ?? id;
-  /** Throws when the call was stopped before the prompt went out. */
+  /**
+   * The stop rule (docs/spec.md "Peer links"): text of another worker or an intro never enters a stopped worker, running or not. Every path ends in a
+   * prompt, and this is asked right before the Engine takes it, with no await between: a Stop comes before it (refused here) or after it (the Engine
+   * takes back what the model did not read).
+   */
+  const refusesPeerText = (id: string, text: string) => isPeerText(text) && !!linkOf(id)?.stopped;
+  /** Throws when the call, or the worker that gets Peer text, was stopped before the prompt went out. */
   const promptLocal = async (s: Session, text: string, signal?: AbortSignal): Promise<string | undefined> => {
-    let stopped = false;
-    const err = await deps.prompt(s, text, () => !(stopped = !!signal?.aborted));
-    if (err && stopped) throw new ToolError(STOPPED_CALL);
+    let why: ToolError | undefined;
+    const err = await deps.prompt(s, text, () => {
+      why = signal?.aborted ? new ToolError(STOPPED_CALL) : refusesPeerText(s.id, text) ? new ToolError(STOPPED(linkOf(s.id)?.name ?? s.id), "peer_stopped") : undefined;
+      return !why;
+    });
+    if (err && why) throw why;
     return err;
   };
   /** Sends `text` to a worker as session.prompt does; the reason when it cannot. */
@@ -712,10 +721,12 @@ export function createOrchestration(deps: OrchestrationDeps) {
     }
   }
 
-  /** Stop of a worker (the user, worker_stop, worker_close): no Peer message wakes it. */
+  /** Stop of a worker (the user, worker_stop, worker_close), called before the Engine stops the turn: from here no Peer text enters it (refusesPeerText). */
   function stopped(id: string) {
     const l = linkOf(id);
-    if (l?.coordinatorId && !l.stopped) setStopped(id, true);
+    if (!l?.coordinatorId) return;
+    if (!l.stopped) setStopped(id, true);
+    peers.stopped(id);
   }
   function setStopped(id: string, on: boolean) {
     try {
@@ -1630,6 +1641,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
   return {
     observe,
     stopped,
+    refusesPeerText,
     peers,
     /** Whether a question of session `id` is detached: orchestration is on and the session has workers (any link state). */
     detachesQuestion: (id: string) => deps.settings().enabled && workers(id).length > 0,

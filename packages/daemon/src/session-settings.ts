@@ -52,7 +52,7 @@ export type Link = { coordinatorId?: string; name?: string; cwd?: string; port?:
   keepOpen?: true;
   /** On a coordinator: the Peer links it made between its workers (docs/spec.md "Peer links"). */
   peerLinks?: PeerLink[];
-  /** On a worker: the user or its coordinator stopped it; no Peer message wakes it until a normal turn end or a prompt that is not daemon text. */
+  /** On a worker: the user or its coordinator stopped it; no Peer message enters it until a prompt that is not daemon text. */
   stopped?: true;
   /** GH-851: a coordinator's open detached questions (question parts): restored as open cards after a daemon restart, dropped once the answer is delivered. */
   questions?: StoredQuestion[];

@@ -1,7 +1,7 @@
 // The Codex Engine (docs/spec.md "Codex engine"): experimental. A session is a thread of the daemon's app-server.
 import { CODEX_APP_COMMANDS } from "./app-command-tables.ts";
 import { randomUUID } from "node:crypto";
-import { capabilitiesFromSupport, CODEX_OFF, EFFORTS, gapReason, inlineNoticeText, inlineOrphan, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, PEER_LINK, PEER_MESSAGE, permissionModesFor, type Effort, type EffortLevel, type Part, type PermissionMode, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable, type TokenUsage } from "@claude-ui/protocol";
+import { capabilitiesFromSupport, CODEX_OFF, EFFORTS, gapReason, inlineNoticeText, inlineOrphan, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, isPeerText, permissionModesFor, type Effort, type EffortLevel, type Part, type PermissionMode, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable, type TokenUsage } from "@claude-ui/protocol";
 import { isAside } from "./aside.ts";
 import { BackgroundRunningError, gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { DeniedRetryError } from "./denied-retry.ts";
@@ -169,7 +169,7 @@ const NO_USAGE: TokenUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens:
 const isNotice = (m: Pick<Message, "text">) => [ORCHESTRATION_NOTICE, ORCHESTRATION_KEEPWARM].some((p) => m.text.startsWith(p));
 
 /** What a Stop drops from the queue: a notice, and a Peer message or intro (no worker's text starts a turn after it). */
-const dropsAtStop = (m: Pick<Message, "text">) => isNotice(m) || [PEER_MESSAGE, PEER_LINK].some((p) => m.text.startsWith(p));
+const dropsAtStop = (m: Pick<Message, "text">) => isNotice(m) || isPeerText(m.text);
 
 /** What is kept of a turn that ended here, or that a rewind cut: its mode can be unknown. */
 type Past = Partial<Pick<Turn, "mode" | "stopped" | "over">> & {

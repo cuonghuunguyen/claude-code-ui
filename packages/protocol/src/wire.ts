@@ -175,6 +175,8 @@ export const ORCHESTRATION_KEEPWARM = "[claude-ui keep-warm]";
 export const PEER_MESSAGE = "[claude-ui peer message]";
 /** Start of the message that tells a linked worker its Peers. */
 export const PEER_LINK = "[claude-ui peer link]";
+/** Text another worker caused: a Peer message or the line about a worker's Peers. */
+export const isPeerText = (text: string) => text.startsWith(PEER_MESSAGE) || text.startsWith(PEER_LINK);
 export type PeerMessage = { from: string; name: string; wake: boolean; waits: boolean; text: string };
 export const peerMessageText = (m: PeerMessage) =>
   `${PEER_MESSAGE} from=${m.from} name=${m.name}${m.wake ? " wake" : ""}${m.waits ? " waits" : ""}\n` +
@@ -850,8 +852,8 @@ export type ServerMessage =
   | { type: "reply"; reqId: string; result: unknown }
   /** The first message on every connection (before `plan_usage`): this daemon's persistent identity (`<config dir>/daemon-id`) and the epoch of its event log. A side daemon's hello is not relayed by the Hub. */
   | { type: "daemon_hello"; daemonId: string; logEpoch: string; /** What this build supports beyond the base protocol: `remoteWorkers` = `session.create.worker`, `worker.keepOpen`; `peerMessages` = the `peer.*` messages. Absent from older daemons. */ caps?: string[] }
-  /** A worker of this Side sends a Peer message over a link of the Hub; only to a connection that sent `peer.attach`. `via`: the Hub's worker it is or is below. Answered with `peer.answer`. */
-  | { type: "peer.request"; id: string; op: "resolve" | "send"; via: string; from: string; to: string; text?: string; waits?: boolean }
+  /** A worker of this Side sends a Peer message over a link of the Hub; only to a connection that sent `peer.attach`. `via`: the Hub's worker it is or is below. Answered with `peer.answer`. `stopped`: worker `from` was stopped, it is told its Peers again (`to` empty, no answer). */
+  | { type: "peer.request"; id: string; op: "resolve" | "send" | "stopped"; via: string; from: string; to: string; text?: string; waits?: boolean }
   /** A watched file changed on disk; `path` as given in `fs.watch`, `mtime` 0 when it was deleted. */
   | { type: "fs.changed"; path: string; mtime: number }
   /** Sent to every connection after a rename, archive, delete, project open or project remove, worktree create or remove: refetch `session.list`. `deleted`: drop that session.

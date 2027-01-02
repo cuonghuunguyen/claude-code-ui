@@ -203,6 +203,70 @@ describe("Peer links", () => {
     expect(await t.send("A", "b")).toMatchObject({ delivered: "wake" });
   });
 
+  it("while a Stop is under way nothing of a Peer goes in, on any path, and no wake is used", { tags: ["regression"] }, async () => {
+    const refused = { error: expect.stringMatching(/b was stopped by the user or its coordinator and is not woken/) };
+    const wakesLeft = async (t: ReturnType<typeof setup>) => (await t.call("C", "peer_list")).links[0].wakesLeft;
+    // The Engine has not confirmed the end of the turn yet: the worker still shows as running.
+    const t = setup();
+    t.worker("a", { state: "running" });
+    t.worker("b", { state: "running" });
+    await t.link("a", "b");
+    t.prompts.length = 0;
+    t.orch.stopped("B");
+    expect(await t.send("A", "b")).toMatchObject(refused);
+    // A new or changed link steers no intro in; it goes with the next prompt of the coordinator.
+    expect((await t.link("a", "b")).peers).toMatchObject([{ name: "a", told: true }, { name: "b", told: false }]);
+    expect(t.got("B")).toEqual([]);
+    expect(t.prompts.filter(([id]) => id === "B")).toEqual([]);
+
+    // The Stop comes while the message is on its way: to a running worker, and as the Wake of a finished one.
+    for (const state of ["running", "idle"]) {
+      const u = setup();
+      u.worker("a", { state: "running" });
+      u.worker("b", { state });
+      await u.link("a", "b");
+      u.prompts.length = 0;
+      u.hook.before = (id) => void (id === "B" && u.orch.stopped("B"));
+      expect(await u.send("A", "b")).toMatchObject(refused);
+      expect(u.prompts).toEqual([]);
+      expect(await wakesLeft(u)).toBe(3);
+    }
+
+    // No place free: refused, not put in the waiting line.
+    const full = setup({ workerCap: 1 });
+    full.worker("a", { state: "running" });
+    full.worker("b", { live: false });
+    await full.link("a", "b");
+    full.orch.stopped("B");
+    expect(await full.send("A", "b")).toMatchObject(refused);
+
+    // A message that waits for a free place, and the worker runs again when it is stopped.
+    const w = setup({ workerCap: 2 });
+    w.worker("a", { state: "running" });
+    w.worker("x", { state: "running" });
+    const b = w.worker("b", { live: false });
+    await w.link("a", "b");
+    expect(await w.send("A", "b", "waits")).toMatchObject({ delivered: "waiting" });
+    Object.assign(b, { state: "running", cli: true });
+    w.orch.stopped("B");
+    w.orch.observe(b, { part: { type: "session_state", id: "session_state", state: "running" } } as any);
+    await tick();
+    expect(w.got("B")).toEqual([]);
+    expect((await w.call("C", "peer_list")).links[0]).toMatchObject({ waiting: 0, wakesLeft: 3 });
+  });
+
+  it("a worker is told its Peers again after a Stop, which can take the intro back unread", { tags: ["regression"] }, async () => {
+    const t = setup();
+    t.worker("a", { state: "running" });
+    t.worker("b", { state: "running" });
+    await t.link("a", "b");
+    t.orch.stopped("B");
+    t.finish("B");
+    await t.call("C", "worker_send", { name: "b", text: "go on" });
+    expect(t.prompts.at(-1)![1]).toMatch(/^go on\n\n\[claude-ui peer link\][^]*- a: task of a/);
+    expect((await t.call("C", "peer_list")).links[0].peers).toMatchObject([{ told: true }, { told: true }]);
+  });
+
   it("waitForReply returns the reply as the result of the call, for two workers that wait for each other", async () => {
     const t = setup();
     t.worker("a", { state: "running" });
@@ -387,6 +451,22 @@ describe("Peer links", () => {
     expect(t.prompts.at(-1)![1]).toContain("(woken by a)");
   });
 
+  it("a waiting message that cannot be sent gives its wake back", async () => {
+    const t = setup({ workerCap: 2 });
+    t.worker("a", { state: "running" });
+    t.worker("x", { state: "running" });
+    t.worker("b", { live: false });
+    await t.link("a", "b");
+    await t.send("A", "b", "1");
+    expect((await t.call("C", "peer_list")).links[0].wakesLeft).toBe(2);
+    t.hook.before = () => {
+      throw new Error("spawn failed");
+    };
+    await t.call("C", "worker_close", { name: "x" });
+    await tick();
+    expect((await t.call("C", "peer_list")).links[0]).toMatchObject({ waiting: 0, wakesLeft: 3 });
+  });
+
   it("the text of a worker cannot pass for an intro or another message, and is not cut in the row", async () => {
     const t = setup();
     t.worker("a", { state: "running" });
@@ -419,6 +499,23 @@ describe("Peer links", () => {
     await tick();
     detach();
     expect((await sent).error).toBe("The Hub did not answer. The message may have arrived: do not send it again.");
+  });
+
+  it("as a Side with two Hubs: one that answered, or got no request, and disconnects ends no call that the other still handles", { tags: ["regression"] }, async () => {
+    const t = setup();
+    t.worker("a", { state: "running" });
+    t.links.set("A", { remote: true });
+    const asked: { id: string }[] = [];
+    const detach = t.orch.peers.attachHub((m) => void asked.push(m as never));
+    t.orch.peers.attachHub((m) => void asked.push(m as never));
+    const sent = t.send("A", "b");
+    await tick();
+    const late = t.orch.peers.attachHub(() => {});
+    t.orch.peers.answered({ id: asked[0]!.id, error: { code: "not_mine", message: "" } });
+    detach();
+    late();
+    t.orch.peers.answered({ id: asked[1]!.id, result: { sessionId: "B", delivered: "running turn" } });
+    expect(await sent).toMatchObject({ delivered: "running turn" });
   });
 
   it("as a Hub: a Side speaks only for the workers at or below the one it came through", async () => {

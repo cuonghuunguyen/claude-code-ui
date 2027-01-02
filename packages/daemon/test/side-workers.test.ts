@@ -348,6 +348,21 @@ describe("Peer links between a Hub's workers and a Side's", () => {
     expect(last.error).toMatch(/used its 3 wakes, and b is finished/);
     expect((await run("peer_list", { link: link.link })).links[0].wakesLeft).toBe(0);
 
+    // A Stop on the Side: the Side refuses for the Hub, and the Hub tells the worker its Peers again with the next prompt. A link starts no turn there.
+    await run("peer_link", { link: link.link });
+    await run("worker_send", { name: "b", text: "hold" });
+    // The Stop is under way there: the Hub still sees it running, and a changed link steers nothing in.
+    side.orchestration.stopped(b.sessionId);
+    expect((await run("peer_link", { link: link.link, topic: "changed" })).peers).toMatchObject([{ name: "a" }, { name: "b", told: false }]);
+    await run("worker_stop", { name: "b" });
+    expect((await fromA("peer_send", { to: "b", text: "after the stop" })).error).toMatch(/b was stopped/);
+    const peers = async () => (await run("peer_list", { link: link.link })).links[0].peers;
+    await vi.waitFor(async () => expect(await peers()).toMatchObject([{ name: "a" }, { name: "b", told: false }]), { timeout: 8000 });
+    await run("worker_send", { name: "b", text: "go on" });
+    await vi.waitFor(() => expect(got("go on")[0]).toContain("[claude-ui peer link]"), { timeout: 8000 });
+    expect(got("after the stop")).toEqual([]);
+    expect(got("Topic: changed").filter((t) => t.includes("- a: t."))).toHaveLength(1);
+
     pipe.kill();
     await vi.waitFor(() => expect(hub.list().find((x) => x.id === "wsl:Ubuntu")!.state).not.toBe("ready"), { timeout: 5000 });
     expect((await fromA("peer_send", { to: "b", text: "away" })).error).toMatch(/b runs on .*, which is not connected/);

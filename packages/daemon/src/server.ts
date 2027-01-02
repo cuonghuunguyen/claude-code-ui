@@ -1192,6 +1192,8 @@ export function createDaemon(opts: {
       const s = sessions.get(id);
       if (!s) return { code: "session_not_live", message: `no session ${id}` };
       if (item.discussion) return sendAnnounce(s, item);
+      // Queued during a quick compact, and the worker was stopped since: dropped.
+      if (orchestration.refusesPeerText(id, item.text)) return undefined;
       const err = item.bash ? await runBash(s, item.text) : await sendPrompt(s, item.text, item.images);
       if (!err && !item.bash) autoContinue.cancel(id);
       // As a prompt sent at once: the session the user goes on with is not archived.
@@ -1781,6 +1783,7 @@ export function createDaemon(opts: {
     prompt: async (s, text, stillWanted) => {
       autoContinue.cancel(s.id);
       if (s.quickCompacting()) {
+        if (stillWanted && !stillWanted()) return "cancelled";
         const q = queue.enqueue(s.id, { text, images: [] });
         return typeof q === "string" ? undefined : q.message;
       }

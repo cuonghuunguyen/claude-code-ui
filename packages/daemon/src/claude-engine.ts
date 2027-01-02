@@ -38,7 +38,9 @@ import {
   type Question,
   type RewindMode,
   type RewindPreview,
-  type SupportTable, PEER_LINK, PEER_MESSAGE } from "@claude-ui/protocol";
+  type SupportTable,
+  isPeerText,
+} from "@claude-ui/protocol";
 import { ToolError } from "./daemon-mcp.ts";
 import type { ForkResult } from "./inline-types.ts";
 import { sharedDirs } from "./shared-dirs.ts";
@@ -965,7 +967,7 @@ export class ClaudeSession implements EngineSession {
     this.timeline.push(uuid);
     this.checkpoints.set(uuid, this.lastAssistant);
     this.session.emit({ type: "user_text", id: uuid, text, images, at: Date.now() });
-    if (this.session.currentState() !== "idle" && (text.startsWith(PEER_MESSAGE) || text.startsWith(PEER_LINK))) this.peerSteered.add(uuid);
+    if (this.session.currentState() !== "idle" && isPeerText(text)) this.peerSteered.add(uuid);
     this.session.setState(this.session.pendingCount() ? "needs_input" : "running");
     if (!this.query) this.start();
     const content = images.length
@@ -1045,7 +1047,7 @@ export class ClaudeSession implements EngineSession {
     if (this.session.currentState() === "idle" && (this.tasks.size || this.cliTurn)) return this.resetWorking();
     this.dropApprovals();
     if (!this.query || (this.session.currentState() !== "running" && this.session.currentState() !== "needs_input")) return;
-    if (this.peerSteered.size) await this.withdrawPeerMessages();
+    while (this.peerSteered.size) await this.withdrawPeerMessages();
     this.session.interruptPending();
     await this.query?.interrupt();
     // Stop on a turn whose end the session missed (GH-239): an idle CLI sends no result for the interrupt.
