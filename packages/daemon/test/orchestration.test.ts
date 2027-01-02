@@ -12,7 +12,8 @@ import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-a
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ORCHESTRATION_NOTICE, QUESTION_ANSWER, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type PermissionMode, type PushPayload, type ServerMessage } from "@claude-ui/protocol";
-import { INSTRUCTIONS, MAX_WAIT_MS, workerMode } from "../src/orchestration.ts";
+import { INSTRUCTIONS, workerMode } from "../src/orchestration.ts";
+import { MAX_WAIT_MS } from "../src/wait-limit.ts";
 import { createDaemon } from "../src/server.ts";
 import { Session } from "../src/session.ts";
 import { createSettings } from "../src/settings.ts";

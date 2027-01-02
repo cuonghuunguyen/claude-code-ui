@@ -8,6 +8,15 @@ When("I allow the permission request", async ({ page }) => {
   await page.getByTestId("permission-panel").getByRole("button", { name: "Allow once" }).click({ timeout: TURN_MS });
 });
 
+When("I allow the permission request always", async ({ page }) => {
+  await page.getByTestId("permission-panel").getByRole("button", { name: "Allow always" }).click({ timeout: TURN_MS });
+});
+
+// The panel covers the composer toolbar: its own Stop is the one the user has.
+When("I stop the turn from the permission card", async ({ page }) => {
+  await page.getByTestId("permission-stop").click({ timeout: TURN_MS });
+});
+
 When("I deny the permission request", async ({ page }) => {
   await page.getByTestId("permission-panel").getByRole("button", { name: "Deny" }).click({ timeout: TURN_MS });
 });

@@ -52,3 +52,30 @@ Feature: OpenCode 2 engine (GH-863)
       | width | height |
       | 1440  | 900    |
       | 390   | 844    |
+
+  Scenario: OpenCode 2 deny, Stop and allow always on a permission card
+    Given the viewport is 1440x900
+    And OpenCode 2 is set up in a scratch project with a local fake model
+    And I choose the engine "OpenCode"
+    When I pick the permission mode "Ask before edits"
+    And I send the first prompt "Run danger"
+    Then I see a permission request
+    When I deny the permission request
+    Then the permission request is gone
+    And the "echo danger" tool call is denied
+    And the turn has finished
+    And I capture "denied"
+    When I send "Run unsure"
+    Then I see a permission request
+    And I capture "open-card"
+    When I stop the turn from the permission card
+    Then the permission request is gone
+    And the turn has finished
+    And I capture "stopped"
+    When I send "Run echo"
+    Then I see a permission request
+    When I allow the permission request always
+    Then the permission request is gone
+    And the "echo hi" tool call is finished
+    And the turn has finished
+    And I capture "allowed-always"
