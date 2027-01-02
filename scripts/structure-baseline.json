@@ -1,7 +1,7 @@
 {
   "files": {
     "packages/daemon/src/addons.ts": 891,
-    "packages/daemon/src/area-sessions.ts": 1252,
+    "packages/daemon/src/area-sessions.ts": 1106,
     "packages/daemon/src/claude-engine.ts": 1934,
     "packages/daemon/src/codex-engine.ts": 2246,
     "packages/daemon/src/git-write.ts": 1000,
@@ -10,7 +10,7 @@
     "packages/daemon/src/opencode2-engine.ts": 2565,
     "packages/daemon/src/orchestration.ts": 1877,
     "packages/daemon/src/peer-links.ts": 831,
-    "packages/daemon/src/server.ts": 3300,
+    "packages/daemon/src/server.ts": 2546,
     "packages/daemon/src/session.ts": 881,
     "packages/daemon/src/sides.ts": 2140,
     "packages/protocol/src/wire.ts": 1827,

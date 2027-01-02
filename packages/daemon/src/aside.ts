@@ -1,6 +1,10 @@
-// Aside (docs/spec.md "Aside"): fork point of a session's transcript for /btw.
+// Aside (docs/spec.md "Aside"): fork point of a session's transcript for /btw, and its creation.
 import { connect } from "node:net";
 import type { SessionMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { SessionInfo } from "@claude-ui/protocol";
+import type { DaemonContext } from "./daemon-context.ts";
+import type { Session } from "./session.ts";
+import type { Fail } from "./sessions.ts";
 
 /** Tools removed while an Aside is read-only (until its permission mode changes; stays after Keep as session). */
 export const ASIDE_NO_EDIT = ["Edit", "Write", "NotebookEdit"];
@@ -45,3 +49,33 @@ export const portListening = (port: number, host = "127.0.0.1", timeoutMs = 3000
     sock.once("connect", () => done(true));
     sock.once("error", (e: NodeJS.ErrnoException) => done(e.code !== "ECONNREFUSED"));
   });
+
+export type AsideDeps = Pick<DaemonContext, "sessions" | "catalogues" | "settings" | "saveSettings" | "inheritSchedule" | "port">;
+
+/** Forks `owner` into an Aside, saves its link (`extra`: more link fields) and sends `prompt`: the session and the id of the prompt's user_text, or the failure. */
+export async function spawnAside(deps: AsideDeps, owner: Session, title: string, prompt: string, extra: { pointOf?: string } = {}): Promise<{ session: SessionInfo; from: string } | Fail> {
+  const { sessions, catalogues, settings, saveSettings, inheritSchedule, port } = deps;
+  const catalogue = catalogues.ownerOf(owner.id, owner);
+  if (!catalogue) return { code: "aside_failed", message: `no engine for session ${owner.id}` };
+  let id: string | undefined;
+  try {
+    const fork = await catalogue.forkForAside(owner, title);
+    if ("unavailable" in fork) return { code: "aside_unavailable", message: fork.unavailable };
+    id = fork.id;
+    const oi = owner.info();
+    // Right after the fork, no await between: a list scan reads the link after its transcript scan.
+    saveSettings(() => settings.set(id!, { ownerId: owner.id, ...(!fork.mode && { readOnly: true }), port: port(), model: oi.model, permissionMode: fork.mode ?? "default", effort: oi.effort, ...inheritSchedule(owner.id), ...extra }));
+    const s = await sessions.find(id);
+    if (!s) throw new Error("the fork could not be restored");
+    // As sendPrompt does: refused, the fork goes and the text stays with the user.
+    await s.ready(prompt, []);
+    const from = s.prompt(prompt) ?? "";
+    return { session: s.info(), from };
+  } catch (e) {
+    if (id) {
+      const err = await sessions.remove(id, { force: true }).catch(() => undefined);
+      if (err?.code === "unknown_session" || !(await sessions.locate(id))) saveSettings(() => settings.delete([id!]));
+    }
+    return { code: "aside_failed", message: (e as Error).message };
+  }
+}

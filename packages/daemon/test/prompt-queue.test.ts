@@ -229,15 +229,15 @@ describe("held item (Discussion announce)", () => {
     expect(sent).toHaveLength(3);
     q.hold("s");
     expect(q.sends("s")).toBe(false);
-    const waits = createPromptQueue({ ready: () => true, itemReady: () => false, send: async () => undefined, show: () => {} });
-    waits.enqueue("s", { text: "a", images: [] });
+    const waits = createPromptQueue({ ready: () => true, kinds: () => ({ discussion: { noun: "discussion", ready: () => false } }), send: async () => undefined, show: () => {} });
+    waits.enqueue("s", { text: "a", images: [], discussion: "d" });
     expect(waits.sends("s")).toBe(false);
   });
 
   it("a head item that is not ready holds the queue until refresh; order is kept", { tags: ["contract"] }, async () => {
     const gate = { open: false };
     const sent: string[] = [];
-    const q = createPromptQueue({ ready: () => true, itemReady: (_id, i) => !i.discussion || gate.open, send: async (_id, i) => (sent.push(i.text || `discussion:${i.discussion}`), undefined), show: () => {} });
+    const q = createPromptQueue({ ready: () => true, kinds: () => ({ discussion: { noun: "discussion", ready: () => gate.open } }), send: async (_id, i) => (sent.push(i.text || `discussion:${i.discussion}`), undefined), show: () => {} });
     q.enqueue("s", { text: "", images: [], discussion: "d1" });
     q.enqueue("s", { text: "after", images: [] });
     await flush();

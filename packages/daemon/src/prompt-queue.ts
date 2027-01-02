@@ -7,32 +7,54 @@ export type QueueItem = { id: string; text: string; images: string[]; bash?: tru
 const RETRYABLE = new Set(["session_not_live", "external_turn", "session_busy", "bash_running", "cancelled"]);
 export type QueueHeld = { reason: "usage_limit" | "not_live"; until?: number };
 type Err = { code: string; message: string };
+/** What an item the daemon made (brief, outcome turn, announce turn) does other than a typed message. */
+export type QueueKind = {
+  /** Names the item in a refusal: "The <noun> waits for the current turn to end". */
+  noun: string;
+  /** The item may be sent now; default yes. */
+  ready?(ownerId: string, item: QueueItem): boolean;
+  /** Sends the item; default: as a prompt. */
+  send?(ownerId: string, item: QueueItem): Promise<Err | undefined>;
+  /** Extra fields of the shown item. */
+  chip?(ownerId: string, item: QueueItem): Pick<ShownItem, "discussionChip"> | undefined;
+  /** The user deleted the item: the text handed back to the prompt box, undefined = the item's own text. */
+  removed?(ownerId: string, item: QueueItem): string | undefined | void;
+};
+export type QueueKinds = Partial<Record<"brief" | "outcome" | "discussion", QueueKind>>;
+export type ShownItem = QueueItem & { discussionChip?: { id: string; points: number; waiting: boolean; pending: number } };
+export type PromptQueue = ReturnType<typeof createPromptQueue>;
 type Entry = { items: QueueItem[]; held?: QueueHeld; timer?: NodeJS.Timeout; inflight: boolean; /** Send nows running: like inflight, no kick sends meanwhile. */ now: number };
 
 export function createPromptQueue(o: {
   /** The session takes a prompt as a new turn now. */
   ready: (id: string) => boolean;
   /** Sends the item like session.prompt (a bash item runs like session.bash); the reason when it is not taken. */
-  /** The item may be sent now (a Discussion item waits for its outcomes); default yes. */
-  itemReady?: (id: string, item: QueueItem) => boolean;
   send: (id: string, item: QueueItem) => Promise<Err | undefined>;
-  show: (id: string, items: QueueItem[], held: QueueHeld | undefined) => void;
+  show: (id: string, items: ShownItem[], held: QueueHeld | undefined) => void;
+  /** The kinds of daemon-made items; a function, they are made after the queue. */
+  kinds?: () => QueueKinds;
 }) {
   const map = new Map<string, Entry>();
   const entry = (id: string) => map.get(id) ?? (map.set(id, { items: [], inflight: false, now: 0 }), map.get(id)!);
+  const kindOf = (item: QueueItem) => {
+    const kinds = o.kinds?.();
+    return item.brief ? kinds?.brief : item.outcome ? kinds?.outcome : item.discussion ? kinds?.discussion : undefined;
+  };
+  const itemReady = (id: string, item: QueueItem) => kindOf(item)?.ready?.(id, item) ?? true;
+  const send = (id: string, item: QueueItem) => kindOf(item)?.send?.(id, item) ?? o.send(id, item);
   const show = (id: string) => {
     const e = map.get(id);
-    o.show(id, e ? [...e.items] : [], e?.held);
+    o.show(id, e ? e.items.map((i) => ({ ...i, ...kindOf(i)?.chip?.(id, i) })) : [], e?.held);
   };
   const clearTimer = (e: Entry) => (clearTimeout(e.timer), (e.timer = undefined));
 
   async function run(id: string) {
     const e = map.get(id);
-    if (!e || e.inflight || e.now || e.held || !e.items.length || !o.ready(id) || o.itemReady?.(id, e.items[0]!) === false) return;
+    if (!e || e.inflight || e.now || e.held || !e.items.length || !o.ready(id) || !itemReady(id, e.items[0]!)) return;
     const item = e.items.shift()!;
     e.inflight = true;
     show(id);
-    const err = await o.send(id, item).catch((x): Err => ({ code: "prompt_failed", message: String(x) }));
+    const err = await send(id, item).catch((x): Err => ({ code: "prompt_failed", message: String(x) }));
     e.inflight = false;
     if (!err) return;
     item.error = RETRYABLE.has(err.code) ? undefined : err.message;
@@ -42,6 +64,15 @@ export function createPromptQueue(o: {
   }
   // Deferred: a kick comes from inside event emission and must not start a prompt there.
   const kick = (id: string) => void queueMicrotask(() => void run(id));
+
+  function take(id: string, itemId: string): QueueItem | undefined {
+    const e = map.get(id);
+    const at = e?.items.findIndex((i) => i.id === itemId) ?? -1;
+    if (!e || at < 0) return undefined;
+    const [item] = e.items.splice(at, 1);
+    show(id);
+    return item;
+  }
 
   return {
     /** The new item's id, or the reason it is refused. */
@@ -54,13 +85,17 @@ export function createPromptQueue(o: {
       kick(id);
       return full.id;
     },
-    take(id: string, itemId: string): QueueItem | undefined {
-      const e = map.get(id);
-      const at = e?.items.findIndex((i) => i.id === itemId) ?? -1;
-      if (!e || at < 0) return undefined;
-      const [item] = e.items.splice(at, 1);
-      show(id);
-      return item;
+    take,
+    /** The user deletes an item: its kind is told; `text` goes back to the prompt box. */
+    remove(id: string, itemId: string): { item: QueueItem; text: string } | undefined {
+      const item = take(id, itemId);
+      return item && { item, text: kindOf(item)?.removed?.(id, item) ?? item.text };
+    },
+    /** Why Send now is refused during a turn: an item of a kind never steers into a running turn. */
+    turnOnly(id: string, itemId: string): string | undefined {
+      const item = map.get(id)?.items.find((i) => i.id === itemId);
+      const noun = item && kindOf(item)?.noun;
+      return noun ? `The ${noun} waits for the current turn to end` : undefined;
     },
     /** Send now: sends the item at once (also while a turn runs); a failed send puts it back at its place. */
     async sendNow(id: string, itemId: string): Promise<Err | undefined> {
@@ -70,7 +105,7 @@ export function createPromptQueue(o: {
       const [item] = e.items.splice(at, 1);
       show(id);
       e.now++;
-      const err = await o.send(id, item!).catch((x): Err => ({ code: "prompt_failed", message: String(x) }));
+      const err = await send(id, item!).catch((x): Err => ({ code: "prompt_failed", message: String(x) }));
       e.now--;
       if (err) {
         e.items.splice(Math.min(at, e.items.length), 0, item!);
@@ -91,7 +126,7 @@ export function createPromptQueue(o: {
       const e = map.get(id);
       if (!e) return false;
       if (e.inflight || e.now > 0) return true;
-      if (e.held || !e.items.length || e.items[0]!.error || !o.ready(id) || o.itemReady?.(id, e.items[0]!) === false) return false;
+      if (e.held || !e.items.length || e.items[0]!.error || !o.ready(id) || !itemReady(id, e.items[0]!)) return false;
       kick(id);
       return true;
     },
