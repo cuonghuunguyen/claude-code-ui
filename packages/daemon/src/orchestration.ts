@@ -20,10 +20,9 @@ import type { Opened, Sessions } from "./sessions.ts";
 import type { Link, SessionSettingsStore } from "./session-settings.ts";
 import { RemoteError, type RemoteWorker, type SideCallMessage, type SideWorkers } from "./side-workers.ts";
 import { TargetError, checkShape, isPathInput, listTargets, resolveTarget, targetDir, targetLabel, type Resolved, type Target, type TargetDeps, type TargetInput } from "./worker-targets.ts";
+import { MAX_WAIT_MS } from "./wait-limit.ts";
 
 export const SERVER = "orchestration";
-/** Longest `worker_wait`; the coordinator's turn holds its query open meanwhile. */
-export const MAX_WAIT_MS = 30 * 60_000;
 const DEFAULT_WAIT_MS = 5 * 60_000;
 /** Undelivered events kept per coordinator; the oldest go first. */
 const MAX_QUEUE = 200;

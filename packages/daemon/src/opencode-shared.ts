@@ -2,7 +2,7 @@
 // timeouts), the permission cards of their tools and the wait for a running call. Only code that is the same for both versions lives here.
 import { isAside } from "./aside.ts";
 import { ASSISTANT_SERVER, DAEMON_SERVER, type McpEngine, type PermissionDetails } from "./daemon-mcp.ts";
-import { MAX_WAIT_MS } from "./orchestration.ts";
+import { MAX_WAIT_MS } from "./wait-limit.ts";
 import type { SessionOpts } from "./session.ts";
 
 /** The daemon's MCP servers a session attaches to OpenCode: orchestration, `claude-ui` (daemon-mcp.ts) and the Assistant's own `assistant`. */

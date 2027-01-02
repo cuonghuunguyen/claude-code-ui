@@ -1,7 +1,7 @@
 // The Assistant (docs/spec.md "Assistant"): an Assistant session is a Claude session whose cwd is the daemon's assistant folder.
 // It gets its own MCP server `assistant` (never the orchestration one), the user settings scope only, and its notes at each prompt.
 import { ASSISTANT_SERVER, createDaemonMcp, type DaemonToolCtx } from "../daemon-mcp.ts";
-import { MAX_WAIT_MS } from "../orchestration.ts";
+import { MAX_WAIT_MS } from "../wait-limit.ts";
 import { createAccess } from "./access.ts";
 import { requestsOf } from "./access-tools.ts";
 import type { AssistantDeps } from "./deps.ts";

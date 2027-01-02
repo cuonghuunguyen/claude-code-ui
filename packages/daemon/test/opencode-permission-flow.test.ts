@@ -26,7 +26,7 @@ beforeEach(() => void vi.stubEnv("XDG_CONFIG_HOME", mkdtempSync(join(tmpdir(), "
 afterEach(() => vi.unstubAllEnvs());
 
 function rig(version: 1 | 2) {
-  /** The permission replies OpenCode got, in order. `slow`: a reply to these asks finishes at `finish(id)`.. */
+  /** The permission replies OpenCode got, in order. `slow`: a reply to these asks finishes at `finish(id)`. */
   const replies: string[] = [];
   const slow = new Map<string, () => void>();
   const slowIds = new Set<string>();
