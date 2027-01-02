@@ -20,6 +20,9 @@ const STOPPED = (to: string) => `${to} was stopped by the user or its coordinato
 const NO_WAKE = (to: string) => `This link has used its ${PEER_WAKES} wakes, and ${to} is finished. Report to your coordinator: it can renew the link.`;
 const OLD_SIDE = (to: string, side: string) => `${to} runs on ${side}, which runs an older Claude UI that cannot pass Peer messages. Update it (Settings > Sides).`;
 
+const NO_ANSWER = (op: string) => `The Hub did not answer. ${op === "send" ? "The message may have arrived: do not send it again." : "Nothing was sent."}`;
+/** A worker's text cannot pass for the daemon's own Peer markers. */
+const plain = (text: string) => text.replace(/\[(claude-ui peer (?:message|link))\]/g, "($1)");
 const AWAY = (to: string, side: string) => `${to} runs on ${side}, which is not connected. Report to your coordinator.`;
 
 /** A worker below a coordinator. `path`: worker names from the coordinator's own worker down to it; `chain`: their session IDs. `nested`: only the Side knows it. */
@@ -408,7 +411,7 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
   /** Delivers over the link of `hit` and logs it. */
   async function dispatch(hit: { spot: Spot; node: Node }, from: string, a: { to: string; text: string; waits: boolean }, signal?: AbortSignal) {
     const { spot, node } = hit;
-    const msg: PeerMessage = { from, name: address(node.id, from, spot.me.path), wake: false, waits: a.waits, text: a.text };
+    const msg: PeerMessage = { from, name: address(node.id, from, spot.me.path), wake: false, waits: a.waits, text: plain(a.text) };
     const entry: Entry = { at: Date.now(), from: spot.me.path, to: node.path, text: a.text, result: "" };
     const delivered = await receive({ msg, node, linkId: spot.link.id, coordinator: spot.coordinator, entry }, a.to, budgetOf(spot.coordinator, spot.link.id), signal);
     entry.result = delivered;
@@ -486,11 +489,11 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
       };
       const fail = (message: string) => (done(), reject(new ToolError(message)));
       const abort = () => fail(STOPPED_CALL);
-      const timer = setTimeout(() => fail(error ?? NO_LINK), deps.hubMs ?? HUB_MS);
+      const timer = setTimeout(() => fail(error ?? NO_ANSWER(req.op)), deps.hubMs ?? HUB_MS);
       signal?.addEventListener("abort", abort, { once: true });
       asked.set(id, (a) => {
         if (a.result) return done(), resolve(a.result);
-        if (a.error && a.error.code !== "not_mine") error = a.error.message;
+        if (a.error && a.error.code !== "not_mine") error = a.error.code === "gone" ? NO_ANSWER(req.op) : a.error.message;
         if (--left <= 0) fail(error ?? NO_LINK);
       });
       for (const send of hubs) send({ type: "peer.request", id, ...req });
@@ -560,29 +563,34 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
     waiter?.(new ToolError(`Not sent to ${o.entry?.to ?? receiver}: ${why}`));
   };
 
-  /** Sends what waits for one receiver, through all checks again. Nothing changes while the caps are still full. */
+  /** Sends what waits for one receiver, each message through all checks again. Nothing changes while the caps are still full. */
   async function flushOne(id: string) {
-    const first = parked.get(id)?.[0];
-    if (!first) return;
-    const budget = first.hub ? { refund: () => {} } : budgetOf(first.coordinator, first.linkId);
+    const head = parked.get(id)?.[0];
+    if (!head) return;
+    // The first message paid a Wake when it was parked. A Hub's message: the Hub counts.
+    const budget = (o: Outgoing): Budget => (o.hub ? { spend: () => true, refund: () => {} } : budgetOf(o.coordinator, o.linkId));
+    let paid: Outgoing | undefined = head;
+    const refund = () => {
+      if (paid) budget(paid).refund();
+      paid = undefined;
+    };
     const gone = (why: string) => {
       const list = parked.get(id);
       parked.delete(id);
-      budget.refund();
+      refund();
       for (const o of list ?? []) drop(id, o, why);
     };
-    // A Hub's message: the Hub judged its link.
-    const covers = async () => (await reach(id)).spots.some((s) => s.link.id === first.linkId && s.covered.some((n) => n.id === first.msg.from));
     const l = deps.linkOf(id);
-    if (!l?.coordinatorId || !l.name || (!first.hub && !(await covers()))) return gone("the Peer link ended");
+    if (!l?.coordinatorId || !l.name) return gone("the Peer link ended");
     let s: H;
     try {
       s = await deps.worker(l.coordinatorId, l.name);
     } catch (e) {
       return gone((e as Error).message);
     }
+    const { spots } = await reach(id);
     if (!parked.has(id)) return;
-    const there = !!first.node.side;
+    const there = !!head.node.side;
     const running = busy(s) || deps.starting.has(id);
     if (!running) {
       if (!there && l.stopped) return gone(STOPPED(l.name));
@@ -590,10 +598,25 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
     }
     const list = parked.get(id)!;
     parked.delete(id);
-    // The first message paid a Wake: refunded when the worker runs already.
-    if (running) budget.refund();
-    for (const [i, o] of list.entries()) {
-      const wake = i === 0 && !running;
+    if (running) refund();
+    let woke = running;
+    for (const o of list) {
+      // A Hub's message: the Hub judged its link.
+      if (!o.hub && !spots.some((x) => x.link.id === o.linkId && x.covered.some((n) => n.id === o.msg.from))) {
+        if (paid === o) refund();
+        drop(id, o, "the Peer link ended");
+        continue;
+      }
+      // The first message that gets through is the Wake.
+      const wake = !woke;
+      if (wake && paid !== o) {
+        refund();
+        if (!budget(o).spend()) {
+          drop(id, o, NO_WAKE(l.name));
+          continue;
+        }
+        paid = o;
+      }
       let delivered: PeerDelivery = wake ? "wake" : "running turn";
       let err: string | undefined;
       const before = s.activity().progress;
@@ -604,12 +627,16 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
         err = (e as Error).message;
       }
       if (err) {
-        if (wake) budget.refund();
+        if (wake) refund();
         drop(id, o, err);
-      } else {
-        if (there && delivered === "wake") deps.armNoStart(s, before);
-        if (o.entry) o.entry.result = delivered;
+        continue;
       }
+      if (wake) {
+        woke = true;
+        if (delivered !== "wake") refund();
+        else if (there) deps.armNoStart(s, before);
+      }
+      if (o.entry) o.entry.result = delivered;
     }
   }
 
@@ -646,7 +673,7 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
   };
 
   /** peer_link: a new link, or a renewal (wakes back to 0) with workers added or changed. Throws before anything is changed. */
-  async function link(coordinator: string, a: { link?: string; topic?: string; workers?: { name: string; task: string; when: string }[] }) {
+  async function link(coordinator: string, a: { link?: string; topic?: string; workers?: { name: string; task: string; when: string }[] }, o: { keepWakes?: boolean } = {}) {
     const current = await live(coordinator);
     const tree = await below(coordinator);
     const given = (a.workers ?? []).map((w) => {
@@ -664,7 +691,7 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
       id: old?.id ?? `peer-${randomUUID().slice(0, 8)}`,
       topic: a.topic ?? old!.topic,
       members: [...members.values()].map((m) => (changed ? { id: m.id, path: m.path, task: m.task, when: m.when } : m)),
-      wakes: 0,
+      wakes: o.keepWakes ? (old?.wakes ?? 0) : 0,
       at: old?.at ?? Date.now(),
     };
     deps.links.peerLinks(coordinator, (ls) => (old ? ls.map((l) => (l.id === next.id ? next : l)) : [...ls, next]));
@@ -748,7 +775,11 @@ export function createPeerLinks<H extends Handle>(deps: PeerDeps<H>) {
     /** As a Side: this Hub connection takes requests; returns its detach. */
     attachHub(send: (m: ServerMessage) => void) {
       hubs.add(send);
-      return () => void hubs.delete(send);
+      // A connection that ends answers none of the open requests.
+      return () => {
+        if (!hubs.delete(send)) return;
+        for (const [id, answer] of [...asked]) answer({ id, error: { code: "gone", message: "" } } as Parameters<typeof answer>[0]);
+      };
     },
     answered: (a: { id: string } & Asked) => asked.get(a.id)?.(a),
     /** As a Side: the workers below `id` here. */

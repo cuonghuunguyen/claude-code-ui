@@ -728,7 +728,8 @@ export function createOrchestration(deps: OrchestrationDeps) {
   /** Follows every tracked session's live events; a worker's turn end, denied call, stall and error go to its coordinator. */
   function observe(s: Handle, { part: p }: Event) {
     lastActivity.set(s.id, Date.now());
-    if (isLocal(s) && linkOf(s.id)?.stopped && (p.type === "turn_result" || (p.type === "user_text" && !p.parentId && !isDaemonText(p.text)))) setStopped(s.id, false);
+    // Only a prompt of the user or the coordinator lifts the mark: the end of a turn can be one of a turn that daemon text started.
+    if (isLocal(s) && p.type === "user_text" && !p.parentId && !isDaemonText(p.text) && linkOf(s.id)?.stopped) setStopped(s.id, false);
     if (p.type === "session_state" && p.state === "running" && peers.waiting(s.id)) setImmediate(() => void peers.flush(s.id));
     if (p.type === "assistant_text" && !p.parentId) return void lastText.set(s.id, { id: p.id, text: p.text });
     if (p.type === "user_text" && !p.parentId) {
@@ -1224,7 +1225,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
   }
   /** Links the worker `name` that worker_start just made. */
   const startPeers = (coordinator: string, name: string, p: PeerStart) =>
-    peers.link(coordinator, { link: p.link, topic: p.topic, workers: [{ name, task: p.task, when: p.when }, ...(p.with ?? [])] });
+    peers.link(coordinator, { link: p.link, topic: p.topic, workers: [{ name, task: p.task, when: p.when }, ...(p.with ?? [])] }, { keepWakes: true });
 
   /** The coordinator's tools, bound to its session ID, or to a binding a /clear moves to the new session (handOver). */
   const codexText = () => codexOn() ? " Codex workers take `model` from Codex's own list and no `agent` (put the role in the prompt) or `side`; in mode default the user is asked for every command, so pass acceptEdits or auto for work without questions." : "";

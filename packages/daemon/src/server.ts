@@ -467,11 +467,11 @@ export function createDaemon(opts: {
     scheduledEnd: (id: string) => scheduler.notifies(id),
     allowBypass: opts.allowBypass,
     onFileEdit: (path: string, original: string) => localHistory.before(path, "agent", original),
-    // `live` of the session list changed (CLI started or dropped).
     onStop: (id: string) => orchestration.stopped(id),
     detachQuestion: (id: string) => orchestration.detachesQuestion(id),
     questionAnswered: (s: Session, text: string) => orchestration.questionAnswered(s.id, text),
     questionStore,
+    // `live` of the session list changed (CLI started or dropped).
     onLiveChange: (id: string) => {
       broadcast({ type: "sessions.changed" });
       orchestration.liveChanged(id);

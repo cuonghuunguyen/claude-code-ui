@@ -58,7 +58,7 @@ Workers whose tasks depend on each other can talk directly. Ask the coordinator 
 ## The worker tools
 
 <details>
-<summary>The 14 tools the coordinator gets (an MCP server inside the daemon)</summary>
+<summary>The 14 orchestration tools (an MCP server inside the daemon)</summary>
 
 | Tool | Does |
 | --- | --- |

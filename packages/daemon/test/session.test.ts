@@ -16,7 +16,7 @@ import { sharedFixture } from "./shared-dirs-fixture.ts";
 import { createPerf, setPerf } from "../src/perf.ts";
 import { createUpdater, RESTART_CODE } from "../src/update.ts";
 import { DETACHED_RESULT } from "../src/coordinator-question.ts";
-import { aborts, askInput, bashSuggestion, calls, checkpointFiles, clearQuery, clearState, closed, controlCalls, fakeCommands, fakeQuery, fakeUsage, limitQuery, limitState, usageCalls, firstTurnLastAssistant, history, inputs, interruptQuery, interrupts, parallelPermissionQuery, permissionQuery, permissionResults, questionQuery, rewinds, setModelCalls, stopped, foregroundBashQuery, backgrounded, deniedQuery, hookResults, ruleCheck } from "./fake-query.ts";
+import { aborts, askInput, bashSuggestion, calls, checkpointFiles, clearQuery, clearState, closed, controlCalls, fakeCommands, fakeQuery, fakeUsage, limitQuery, limitState, usageCalls, firstTurnLastAssistant, history, inputs, interruptQuery, interrupts, parallelPermissionQuery, permissionQuery, permissionResults, questionQuery, rewinds, setModelCalls, stopped, foregroundBashQuery, backgrounded, deniedQuery, hookResults, ruleCheck, withdrawn } from "./fake-query.ts";
 
 const until = (events: Event[], pred: (e: Event) => boolean) =>
   new Promise<void>((resolve) => {
@@ -1448,6 +1448,16 @@ describe("Session steering and interrupt", () => {
     expect(lastPart(events, q.id)).toEqual({ ...q, settled: true });
     expect(permissionResults.at(-1)).toMatchObject({ behavior: "deny" });
     expect(s.answer(q.requestId, {})).toBe(false);
+  });
+
+  it("Stop takes back the Peer messages that wait in the CLI, before the interrupt; the user's own steering stays", async () => {
+    const { s, events } = await running();
+    s.prompt("[claude-ui peer message] from=A name=a\nwake up");
+    const peer = events.at(-2)!.part as { id: string };
+    s.prompt("also say BANANA");
+    withdrawn.length = 0;
+    await s.interrupt();
+    expect(withdrawn).toEqual([{ uuid: peer.id, afterInterrupt: false }]);
   });
 
   it("after an interrupt the same session runs the next prompt", async () => {

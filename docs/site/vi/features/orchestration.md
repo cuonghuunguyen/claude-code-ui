@@ -58,7 +58,7 @@ Các worker có công việc phụ thuộc nhau có thể trao đổi trực ti�
 ## Công cụ worker {#the-worker-tools}
 
 <details>
-<summary>14 công cụ mà coordinator nhận được (một máy chủ MCP bên trong daemon)</summary>
+<summary>14 công cụ điều phối (một máy chủ MCP bên trong daemon)</summary>
 
 | Công cụ | Tác dụng |
 | --- | --- |

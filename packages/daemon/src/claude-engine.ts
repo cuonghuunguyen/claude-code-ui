@@ -38,8 +38,7 @@ import {
   type Question,
   type RewindMode,
   type RewindPreview,
-  type SupportTable,
-} from "@claude-ui/protocol";
+  type SupportTable, PEER_LINK, PEER_MESSAGE } from "@claude-ui/protocol";
 import { ToolError } from "./daemon-mcp.ts";
 import type { ForkResult } from "./inline-types.ts";
 import { sharedDirs } from "./shared-dirs.ts";
@@ -284,6 +283,8 @@ export class ClaudeSession implements EngineSession {
    * command moved to the background (GH-485) and of a background inline task (GH-1075). `turn` false: appended without a turn (a kill, a stop).
    */
   private notices: { turn: boolean; content: string }[] = [];
+  /** uuids of the Peer messages and intros steered into a running turn: a Stop takes the waiting ones back. */
+  private peerSteered = new Set<`${string}-${string}-${string}-${string}-${string}`>();
   /** Background inline runs (GH-1075) by call id. `silent`: close or /clear stopped it; its end sends no notice. `progress`: the runner's latest (`inline_task_output`). */
   private readonly bgInline = new Map<string, BgInline>();
   /** Foreground inline runs that can still move to the background (GH-1075 slice 5), by call id: the card's button and the time limit. */
@@ -964,6 +965,7 @@ export class ClaudeSession implements EngineSession {
     this.timeline.push(uuid);
     this.checkpoints.set(uuid, this.lastAssistant);
     this.session.emit({ type: "user_text", id: uuid, text, images, at: Date.now() });
+    if (this.session.currentState() !== "idle" && (text.startsWith(PEER_MESSAGE) || text.startsWith(PEER_LINK))) this.peerSteered.add(uuid);
     this.session.setState(this.session.pendingCount() ? "needs_input" : "running");
     if (!this.query) this.start();
     const content = images.length
@@ -1043,10 +1045,30 @@ export class ClaudeSession implements EngineSession {
     if (this.session.currentState() === "idle" && (this.tasks.size || this.cliTurn)) return this.resetWorking();
     this.dropApprovals();
     if (!this.query || (this.session.currentState() !== "running" && this.session.currentState() !== "needs_input")) return;
+    if (this.peerSteered.size) await this.withdrawPeerMessages();
     this.session.interruptPending();
-    await this.query.interrupt();
+    await this.query?.interrupt();
     // Stop on a turn whose end the session missed (GH-239): an idle CLI sends no result for the interrupt.
     setTimeout(() => void this.checkStale(true), INTERRUPT_GRACE_MS).unref();
+  }
+
+  /**
+   * Peer messages that wait in the CLI's queue would start a turn of their own after the Stop (docs/spec.md "Peer links").
+   * Taken back before the interrupt: after it the CLI takes the next queued message at once. One the model has read stays.
+   */
+  private async withdrawPeerMessages() {
+    const query = this.query as (Query & { cancelAsyncMessage?: (uuid: string) => Promise<boolean> }) | undefined;
+    const uuids = [...this.peerSteered];
+    this.peerSteered.clear();
+    await Promise.all(
+      uuids.map(async (uuid) => {
+        if (!(await query?.cancelAsyncMessage?.(uuid).catch((e: Error) => void console.warn(`session ${this.id}: Peer message not withdrawn: ${e.message}`)))) return;
+        // The transcript never gets it: a rewind or sync must not look for it.
+        const at = this.timeline.lastIndexOf(uuid);
+        if (at >= 0) this.timeline.splice(at, 1);
+        this.checkpoints.delete(uuid);
+      }),
+    );
   }
 
   /**
