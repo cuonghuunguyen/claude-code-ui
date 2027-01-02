@@ -6,7 +6,6 @@ import { runBash } from "./bash.ts";
 import type { EngineCatalogue } from "./engine-catalogue.ts";
 import { projectOverrides } from "./project-overrides.ts";
 import { CHECK_TIMEOUT_MS, runNote } from "./schedule-rules.ts";
-import type { Session } from "./session.ts";
 import type { Link } from "./session-settings.ts";
 
 /** Why a run did not start: `code` and `message` go on its record. */

@@ -1,6 +1,6 @@
 // Everything an Assistant tool may reach of the daemon (docs/spec.md "Assistant"). Built once in server.ts; the slice files
 // (observe.ts, drive.ts, ...) read only what they need, so a test fakes only that.
-import type { Effort, Engine, ModelInfo, PermissionMode, ProjectOverrides, ServerMessage, SettingsPatch, SettingsResult, Worktree } from "@claude-ui/protocol";
+import type { ModelInfo, ProjectOverrides, ServerMessage, SettingsPatch, SettingsResult, Worktree } from "@claude-ui/protocol";
 import type { Sessions } from "../sessions.ts";
 import type { SessionSettingsStore } from "../session-settings.ts";
 import type { createSettings } from "../settings.ts";
