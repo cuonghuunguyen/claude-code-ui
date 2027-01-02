@@ -11,6 +11,7 @@
     "start": "tsx packages/daemon/src/main.ts",
     "dev": "npm run dev -w @claude-ui/daemon & npm run dev -w @claude-ui/web-svelte",
     "typecheck": "npm run typecheck --workspaces --if-present && tsc -p docs/site",
+    "check:structure": "tsx scripts/structure-check.ts",
     "e2e": "npm run e2e -w @claude-ui/e2e --",
     "e2e:steps": "npm run steps -w @claude-ui/e2e",
     "e2e:stop": "npm run stop -w @claude-ui/e2e --",
