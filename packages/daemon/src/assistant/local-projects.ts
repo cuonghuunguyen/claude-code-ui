@@ -15,7 +15,7 @@ export function localProjects(deps: AssistantDeps, access: Access) {
 
   /** Every Project of this daemon with its linked worktrees, ones without access too: a session of a no-access Project nested in one with access must match its own Project (`need` then refuses), not the parent. */
   async function projectsOf(): Promise<Proj[]> {
-    const list = await deps.list();
+    const list = await deps.sessions.list();
     return list.projects
       .map((path) => ({
         name: basename(path),

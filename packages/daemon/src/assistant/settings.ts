@@ -41,7 +41,7 @@ export const settingsTools: AssistantToolSet = (deps, access) => {
   const abs = (p: string) => p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p);
 
   async function projectsOf(): Promise<Proj[]> {
-    const list = await deps.list();
+    const list = await deps.sessions.list();
     return list.projects
       .filter((raw) => !deps.sideOf(raw))
       .map((raw) => ({

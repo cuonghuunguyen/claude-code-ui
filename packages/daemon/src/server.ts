@@ -1875,9 +1875,6 @@ export function createDaemon(opts: {
       return s && { cwd: s.cwd };
     },
     sessions,
-    find: sessions.find,
-    locate: sessions.locate,
-    list: sessions.list,
     links: settings,
     inheritSchedule: (id) => lineage.inherit(id),
     appSettings,
@@ -1893,12 +1890,9 @@ export function createDaemon(opts: {
       const key = accountKeyOf(assistantDir);
       return { kind: key === "cli" ? "cli" : key ? "token" : "default", ...(key && key !== "cli" && { name: accountNameOf(key) }), envToken: usesOauthToken(process.env), cliLogin: cliLoggedIn() };
     },
-    sendPrompt: sessions.prompt,
-    createSession: sessions.create,
     cancelContinue: (id) => autoContinue.cancel(id),
     models: () => knownModels(),
     catalogues,
-    deleteSessionById: (id, force) => sessions.remove(id, { force }),
     createIn,
     removeIn,
     scheduler: () => scheduler,
@@ -1930,18 +1924,9 @@ export function createDaemon(opts: {
       settings: () => appSettings.get(),
       catalogue: (engine) => catalogues.byName(engine),
       allowed: (p) => allowed(p),
-      createSession: sessions.create,
-      sendPrompt: sessions.prompt,
+      sessions,
       createWorktree: (cwd, o) => createIn(cwd, o),
-      deleteSession: (id) => sessions.remove(id, { force: true }),
       link: (id, link) => settings.set(id, link),
-      storedSession: sessions.stored,
-      openSession: async (id) => {
-        const o = await sessions.open(id);
-        if (o.session) return o.session;
-        throw new ScheduleError(o.refused?.code ?? "session_failed", o.refused?.message ?? "The session could not be opened");
-      },
-      sessionBusy: sessions.busy,
       isAssistantDir,
       allowBypass: opts.allowBypass,
     }),
@@ -1961,7 +1946,6 @@ export function createDaemon(opts: {
         ?.send({ ...(sessionId ? { sessionId } : { sessionId: "scheduled", tag: `schedule-${taskId}` }), title, body, ...(always && { always }) })
         .catch((e) => console.error("scheduled run: push failed:", (e as Error).message));
     },
-    storedSession: sessions.stored,
     targetable: (id) => {
       const l = settings.get(id);
       if (l?.assistant) return "An Assistant session cannot run a scheduled task";
@@ -1981,7 +1965,7 @@ export function createDaemon(opts: {
       // Another daemon's turn, or a CLI that outlived its daemon.
       return (!s && claimLive(settings.get(id)?.busy)) || (!s && cliTurnRunning(claudeDir, id)) ? "elsewhere" : undefined;
     },
-    hasSession: (id) => sessions.has(id),
+    sessions,
     changed: () => broadcast({ type: "schedule.changed" }),
     allowBypass: opts.allowBypass,
     now: opts.scheduler?.now,

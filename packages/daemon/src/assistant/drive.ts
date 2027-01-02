@@ -23,7 +23,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
   /** A session of a Full-access Project: not an Assistant session, not an Aside. Refused while its Engine is off, like the user's own requests (engine-off.ts); `stop`: not then. */
   async function target(sessionId: string, stop = false) {
     const link = deps.links.get(sessionId);
-    const loc = link?.assistant || link?.ownerId || link?.forkOf || link?.inlineOf ? undefined : await deps.locate(sessionId);
+    const loc = link?.assistant || link?.ownerId || link?.forkOf || link?.inlineOf ? undefined : await deps.sessions.locate(sessionId);
     if (!loc) throw new ToolError(UNKNOWN);
     const scope = await fullScope(loc.cwd);
     const off = stop ? undefined : deps.catalogues.ownerOf(sessionId, loc.live)?.off?.();
@@ -32,13 +32,13 @@ export const driveTools: AssistantToolSet = (deps, access) => {
   }
   async function live(sessionId: string, stop = false) {
     await target(sessionId, stop);
-    const s = deps.sessions.get(sessionId) ?? (await deps.find(sessionId));
+    const s = deps.sessions.get(sessionId) ?? (await deps.sessions.find(sessionId));
     if (!s) throw new ToolError("The session transcript is gone.");
     return s;
   }
   const titleOf = async (id: string) => {
     try {
-      const s = deps.sessions.get(id) ?? (await deps.find(id, true));
+      const s = deps.sessions.get(id) ?? (await deps.sessions.find(id, true));
       return s ? (await deps.catalogues.ownerOf(id, s)?.title(s)) || "session" : "session";
     } catch {
       return "session";
@@ -55,7 +55,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     const steering = busy(s);
     // As a user's send does: a scheduled automatic continue would otherwise follow the Assistant's text.
     deps.cancelContinue(s.id);
-    const err = await deps.sendPrompt(s, (prefix ? ASSISTANT_ORIGIN : "") + text);
+    const err = await deps.sessions.prompt(s, (prefix ? ASSISTANT_ORIGIN : "") + text);
     if (err) throw new ToolError(`Not sent: ${err.message}`);
     // Only a prompt that was taken marks the session as driven.
     mark(s.id, from);
@@ -101,12 +101,12 @@ export const driveTools: AssistantToolSet = (deps, access) => {
         const off = engineOff(engine);
         if (off) throw new ToolError(off);
         const { model, mode, note } = resolve(ctx.sessionId, { engine, model: a.model, mode: a.mode, prompt: a.prompt });
-        const s = await deps.createSession(dir.cwd, { model, permissionMode: mode, effort: a.effort }, engine);
+        const s = await deps.sessions.create(dir.cwd, { model, permissionMode: mode, effort: a.effort }, engine);
         // Before the prompt: its CLI reads which tools it has at the start.
         const inherited = deps.inheritSchedule?.(ctx.sessionId);
         if (inherited?.fromScheduled) deps.links.set(s.id, inherited);
         const watched = a.watch !== false;
-        const err = await deps.sendPrompt(s, ASSISTANT_ORIGIN + a.prompt);
+        const err = await deps.sessions.prompt(s, ASSISTANT_ORIGIN + a.prompt);
         if (err) throw new ToolError(`Session ${s.id} was created but its first prompt failed: ${err.message}`);
         mark(s.id, ctx.sessionId, watched);
         changed();
@@ -329,7 +329,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
       title: async (_c, i) => `Delete session "${await titleOf(String(i.sessionId))}"`,
       run: async (_ctx, a: { sessionId: string }) => {
         await target(a.sessionId);
-        const err = await deps.deleteSessionById(a.sessionId);
+        const err = await deps.sessions.remove(a.sessionId);
         if (err) throw new ToolError(err.code === "session_running" ? `Session ${a.sessionId} is running or waiting for input: interrupt it first.` : `Not deleted: ${err.message}`);
         changed();
         return { deleted: true };

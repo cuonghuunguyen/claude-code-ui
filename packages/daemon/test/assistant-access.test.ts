@@ -14,6 +14,7 @@ import { debugTools } from "../src/assistant/debug.ts";
 import { driveTools } from "../src/assistant/drive.ts";
 import { observeTools } from "../src/assistant/observe.ts";
 import { createSettings } from "../src/settings.ts";
+import { fakeSessions } from "./fake-sessions.ts";
 
 const tmp = (p: string) => realpathSync(mkdtempSync(join(tmpdir(), p)));
 const ASSISTANT = tmp("asst-access-cfg-");
@@ -115,13 +116,14 @@ function world() {
   const session = { emit: (p: Part) => emitted.push(p) } as never;
   const deps = {
     appSettings, assistantDir: ASSISTANT,
-    sessions: new Map([["assistant-1", session]]),
-    find: async () => undefined,
-    list: async () => ({ projects: [symlink, api] }),
+    sessions: fakeSessions(new Map([["assistant-1", session]]), {
+      find: async () => undefined,
+      list: async () => ({ projects: [symlink, api] }),
+      prompt: async (_s: unknown, text: string) => (prompts.push(text), undefined),
+    }),
     real,
     sideOf: () => undefined,
     broadcastSettings: vi.fn(),
-    sendPrompt: async (_s: unknown, text: string) => (prompts.push(text), undefined),
   } as unknown as AssistantDeps;
   const tool = accessTools(deps, access)[0]!;
   const settle = (sessionId: string, requestId: string, approve: boolean, items?: string[]) => requestsOf(deps, access).settle(sessionId, requestId, approve, items);
@@ -256,17 +258,18 @@ describe("Side projects", () => {
     const session = { emit: (p: Part) => emitted.push(p) } as never;
     const deps = {
       appSettings, assistantDir: ASSISTANT, sides,
-      sessions: new Map([["assistant-1", session]]),
-      find: async () => undefined,
-      locate: async () => undefined,
+      sessions: fakeSessions(new Map([["assistant-1", session]]), {
+        find: async () => undefined,
+        locate: async () => undefined,
+        list: async () => ({ projects: local, sessions: [], worktrees: {} }),
+        prompt: async (_s: unknown, text: string) => (prompts.push(text), undefined),
+      }),
       plans: () => ({ current: () => undefined }),
-      list: async () => ({ projects: local, sessions: [], worktrees: {} }),
       links: { get: () => undefined },
       transcripts: async () => files,
       transcriptFileOf: (id: string) => files.find((f) => f.sessionId === id)!.file,
       real: (p: string) => p, sideOf: () => undefined,
       broadcastSettings: vi.fn(),
-      sendPrompt: async (_s: unknown, text: string) => (prompts.push(text), undefined),
     } as unknown as AssistantDeps;
     const call = (tools: ReturnType<typeof observeTools>, name: string, args: object) => tools.find((t) => t.name === name)!.run({ sessionId: "assistant-1", cwd: ASSISTANT }, args);
     const ask = (args: object) => call(accessTools(deps, access), "request_access", { reason: "look", ...args }) as Promise<{ requestId: string }>;
@@ -756,10 +759,13 @@ describe("a project without access nested in a project with access", () => {
     const live = { id: "s1", info: () => ({ state: "idle" }), live: () => true, activity: () => ({ at: Date.now() }), subscribe: () => () => {} };
     const deps = {
       assistantDir: ASSISTANT,
-      list: async () => ({ sessions, projects: [outer, inner], worktrees: {} }),
-      sessions: new Map([["s1", live]]), find: async () => live, locate: async () => ({ cwd: inner }),
+      sessions: fakeSessions(new Map([["s1", live]]), {
+        find: async () => live,
+        locate: async () => ({ cwd: inner }),
+        list: async () => ({ sessions, projects: [outer, inner], worktrees: {} }),
+        prompt: vi.fn(),
+      }),
       links: { get: () => undefined }, allowed: (p: string) => p, real: (p: string) => p, sideOf: () => undefined,
-      sendPrompt: vi.fn(),
     } as unknown as AssistantDeps;
     const call = (tools: ReturnType<typeof observeTools>, name: string, args: object) => tools.find((t) => t.name === name)!.run({ sessionId: "asst", cwd: ASSISTANT }, args);
     const observe = observeTools(deps, access);
@@ -772,7 +778,7 @@ describe("a project without access nested in a project with access", () => {
     const drive = driveTools(deps, access);
     await expect(call(drive, "session_send", { sessionId: "s1", text: "hi" })).rejects.toThrow("call request_access");
     await expect(call(drive, "session_start", { cwd: inner, prompt: "x" })).rejects.toThrow("call request_access");
-    expect(deps.sendPrompt).not.toHaveBeenCalled();
+    expect(deps.sessions.prompt).not.toHaveBeenCalled();
   });
 });
 

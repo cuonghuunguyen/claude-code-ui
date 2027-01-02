@@ -1,4 +1,5 @@
 // One start of a Scheduled run (docs/spec.md "Scheduled tasks"): the settings of this moment, the folder or a new worktree, the session and its prompt.
+import type { Sessions } from "./sessions.ts";
 import { statSync } from "node:fs";
 import { DEFAULT_ENGINE, type Engine, type PermissionMode, type ScheduledTask, type Settings } from "@claude-ui/protocol";
 import { runBash } from "./bash.ts";
@@ -34,17 +35,10 @@ export type ScheduleStartDeps = {
   allowed(path: string): string | undefined;
   isAssistantDir(path: string): boolean;
   allowBypass?: boolean;
-  createSession(cwd: string, initial: Parameters<EngineCatalogue["create"]>[1], engine: Engine): Promise<Session>;
-  sendPrompt(s: Session, text: string, images: string[], stillWanted: () => boolean, out: { local?: true }): Promise<{ code: string; message: string } | undefined>;
+  /** The Sessions of this daemon (sessions.ts). */
+  sessions: Pick<Sessions, "create" | "prompt" | "remove" | "stored" | "open" | "busy">;
   createWorktree(cwd: string, o: { onCreated: (r: { path: string }) => Promise<void> }): Promise<unknown>;
-  deleteSession(id: string): Promise<unknown>;
   link(id: string, link: Pick<Link, "scheduled" | "assistant">): void;
-  /** The session as stored; undefined: deleted. Throws when that is unknown. */
-  storedSession(id: string): Promise<{ cwd: string; archived: boolean } | undefined>;
-  /** Opens the session; throws the reason it cannot. */
-  openSession(id: string): Promise<Session>;
-  /** Why the session takes no scheduled prompt now. */
-  sessionBusy(id: string): string | undefined;
 };
 
 const isDir = (p: string) => {
@@ -87,23 +81,25 @@ export function createScheduleStart(deps: ScheduleStartDeps): Start {
 
   /** A turn in a session of the user's: it keeps its own settings, and nothing of it is deleted, renamed or archived here. */
   async function intoSession(task: ScheduledTask, hooks: StartHooks, id: string): ReturnType<Start> {
-    const at = await deps.storedSession(id);
+    const at = await deps.sessions.stored(id);
     if (!at) throw new ScheduleError("session_deleted", "The session was deleted");
     if (at.archived) throw new ScheduleError("session_archived", "The session is archived");
     const cwd = folderOf(at.cwd);
     const skip = (message: string) => ({ skipped: { code: "session_busy", message } });
-    let busy = deps.sessionBusy(id);
+    let busy = deps.sessions.busy(id);
     // Before the check command, so it does not run for nothing.
     if (busy) return skip(busy);
     const nothing = await checked(task, cwd, hooks);
     if (nothing) return { nothing };
-    const s = await deps.openSession(id);
+    const o = await deps.sessions.open(id);
+    if (!o.session) throw new ScheduleError(o.refused?.code ?? "session_failed", o.refused?.message ?? "The session could not be opened");
+    const s = o.session;
     if (s.info().permissionMode === "bypassPermissions" && !deps.allowBypass) throw new ScheduleError("bypass_not_allowed", "The session is in Bypass permissions, which this daemon does not allow (--allow-bypass)");
-    if ((busy = deps.sessionBusy(id))) return skip(busy);
+    if ((busy = deps.sessions.busy(id))) return skip(busy);
     await hooks.session(s.id, s.cwd, true);
     const sent: { local?: true } = {};
     // Asked again after the sync, right before the prompt: a scheduled prompt never steers a turn.
-    const err = await deps.sendPrompt(s, `${task.prompt}\n\n${runNote(task.name)}`, [], () => hooks.wanted() && !(busy = deps.sessionBusy(id)), sent);
+    const err = await deps.sessions.prompt(s, `${task.prompt}\n\n${runNote(task.name)}`, [], () => hooks.wanted() && !(busy = deps.sessions.busy(id)), sent);
     if (err) {
       if (busy || ["external_turn", "bash_running", "session_busy"].includes(err.code)) return skip(busy ?? err.message);
       throw new ScheduleError(err.code, err.message);
@@ -135,7 +131,7 @@ export function createScheduleStart(deps: ScheduleStartDeps): Start {
     if (mode === "bypassPermissions" && !deps.allowBypass) throw bypassRefused();
     let out: { sessionId: string; local: boolean } | undefined;
     const body = async (dir: string) => {
-      const s = await deps.createSession(dir, { model, permissionMode: mode, ...(effort !== undefined && { effort }), title: task.name }, engine);
+      const s = await deps.sessions.create(dir, { model, permissionMode: mode, ...(effort !== undefined && { effort }), title: task.name }, engine);
       try {
         // Before any await: OpenCode attaches its tool server with the first request, and reads this.
         deps.link(s.id, { scheduled: { taskId: task.id, runId: run.id }, ...(assistant && { assistant: true as const }) });
@@ -145,11 +141,11 @@ export function createScheduleStart(deps: ScheduleStartDeps): Start {
         const got = s.info();
         if (mode !== undefined && got.permissionMode !== mode && !(mode === "plan" && got.agent === "plan")) throw new ScheduleError("set_failed", `The session did not take the permission mode ${mode}`);
         const sent: { local?: true } = {};
-        const err = await deps.sendPrompt(s, `${task.prompt}\n\n${runNote(task.name)}`, [], hooks.wanted, sent);
+        const err = await deps.sessions.prompt(s, `${task.prompt}\n\n${runNote(task.name)}`, [], hooks.wanted, sent);
         if (err) throw new ScheduleError(err.code, err.message);
         out = { sessionId: s.id, local: !!sent.local };
       } catch (e) {
-        await deps.deleteSession(s.id);
+        await deps.sessions.remove(s.id, { force: true });
         throw e;
       }
     };

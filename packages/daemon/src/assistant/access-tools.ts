@@ -110,7 +110,7 @@ function createRequests(deps: AssistantDeps, access: Access) {
   }
 
   const notify = async (s: Session, text: string) => {
-    const err = await deps.sendPrompt(s, `${ASSISTANT_NOTICE} ${text}`);
+    const err = await deps.sessions.prompt(s, `${ASSISTANT_NOTICE} ${text}`);
     if (err) console.error(`assistant: access answer not delivered: ${err.message}`);
   };
 
@@ -144,7 +144,7 @@ function createRequests(deps: AssistantDeps, access: Access) {
     if (p.settling) return { code: "not_found", message: "This request is already answered." };
     if (p.card.items && items?.some((i) => !p.rows.some((r) => r.id === i))) return { code: "bad_request", message: "unknown item" };
     p.settling = true;
-    const s = deps.sessions.get(sessionId) ?? (await deps.find(sessionId));
+    const s = deps.sessions.get(sessionId) ?? (await deps.sessions.find(sessionId));
     if (!s) {
       p.settling = false;
       return { code: "not_found", message: "The Assistant session is gone." };

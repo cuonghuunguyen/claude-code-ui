@@ -13,6 +13,7 @@ import { createAttachServer } from "../src/side-daemon.ts";
 import type { SideProcess } from "../src/sides.ts";
 import { fakeQuery, permissionQuery } from "./fake-query.ts";
 import { claudeUi, connect, LABEL, ok, SIDE, sideWorld, START, task, tmp, type Client } from "./side-hub-harness.ts";
+import { fakeSessions } from "./fake-sessions.ts";
 
 vi.spyOn(console, "log").mockImplementation(() => {});
 vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -222,8 +223,9 @@ describe("the Assistant's scheduled task tools", () => {
     const deps = {
       sides: h.sides,
       sideSchedules: () => ({ list: () => list(h.client), refuse: () => undefined, ownerOf: () => undefined }),
-      list: async () => ({ projects: [], worktrees: {} }),
-      sessions: new Map([["a", { info: () => ({ permissionMode: "default" }) }]]),
+      sessions: fakeSessions(new Map([["a", { info: () => ({ permissionMode: "default" }) }]]), {
+        list: async () => ({ projects: [], worktrees: {} }),
+      }),
       real: (p: string) => p,
       sideOf: () => undefined,
       models: () => [],

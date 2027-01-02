@@ -1,4 +1,5 @@
 // What the Assistant may give a session or a Scheduled task: Engine, model and Permission mode, never above its own.
+import type { Sessions } from "../sessions.ts";
 import type { Engine, PermissionMode } from "@claude-ui/protocol";
 import { AGENT_COMMAND_REFUSAL, matchAutoModeCommand } from "../auto-mode-commands.ts";
 import { ToolError } from "../daemon-mcp.ts";
@@ -8,7 +9,7 @@ import type { AssistantDeps } from "./deps.ts";
 export const MODES = ["default", "acceptEdits", "plan", "auto"] as const;
 export const ENGINE_NAMES: Record<Engine, string> = { claude: "Claude", opencode: "OpenCode", codex: "Codex" };
 
-export function runSettings(deps: Pick<AssistantDeps, "sessions" | "models"> & { catalogues: Pick<AssistantDeps["catalogues"], "byName"> }, ownMode?: (id: string) => PermissionMode) {
+export function runSettings(deps: Pick<AssistantDeps, "models"> & { sessions: Pick<Sessions, "get">; catalogues: Pick<AssistantDeps["catalogues"], "byName"> }, ownMode?: (id: string) => PermissionMode) {
   const assistantMode = (id: string): PermissionMode => deps.sessions.get(id)?.info().permissionMode ?? "default";
   const modelRow = (m = "default") => deps.models().find((r) => r.value === m || r.resolvedModel === m);
   const unknownModel = (m?: string) => m !== undefined && deps.models().length > 0 && !modelRow(m);

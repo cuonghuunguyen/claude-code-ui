@@ -10,6 +10,7 @@ import { ToolError, type DaemonToolCtx } from "../src/daemon-mcp.ts";
 import type { AccessLevel } from "../src/assistant/access.ts";
 import type { AssistantDeps } from "../src/assistant/deps.ts";
 import { observeTools } from "../src/assistant/observe.ts";
+import { fakeSessions } from "./fake-sessions.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "observe-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -61,13 +62,14 @@ function setup(o: { sessions?: SessionListItem[]; levels?: Record<string, Access
     ({ sessions, projects: [FULL, STATUS, NONE], worktrees: { [FULL]: [{ path: FULL, main: true, branch: "main" }, { path: WT, main: false, branch: "feature" }] }, recentProjects: [], permissionModes: [] }) as unknown as ListResult;
   const deps = {
     assistantDir: join(root, "assistant"),
-    list,
-    sessions: liveMap,
-    find: async (id: string) => liveMap.get(id),
-    locate: async (id: string) => {
-      const s = sessions.find((x) => x.id === id);
-      return s && { cwd: s.cwd };
-    },
+    sessions: fakeSessions(liveMap, {
+      find: async (id: string) => liveMap.get(id),
+      locate: async (id: string) => {
+        const s = sessions.find((x) => x.id === id);
+        return s && { cwd: s.cwd };
+      },
+      list,
+    }),
     links: { get: (id: string) => o.links?.[id] },
     allowed: (p: unknown) => (typeof p === "string" ? p : undefined),
     real: (p: string) => p,
