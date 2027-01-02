@@ -1,10 +1,10 @@
 // @module-tag user-visible
-// The permission and Auto mode flow of both OpenCode adapters (GH-1526), without a process: a scripted server whose permission replies finish when the test says so.
+// How both OpenCode adapters wire the permission gate (GH-1526; the gate's own cases: opencode-permission-gate.test.ts), without a process: a scripted server whose permission replies finish when the test says so.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Part, PermissionMode } from "@claude-ui/protocol";
+import type { Part } from "@claude-ui/protocol";
 import type { EngineSession, Reply } from "../src/engine.ts";
 import type { OpenCodeServer } from "../src/opencode-server.ts";
 import type { OneShotRequest } from "../src/opencode-oneshot.ts";
@@ -26,14 +26,12 @@ beforeEach(() => void vi.stubEnv("XDG_CONFIG_HOME", mkdtempSync(join(tmpdir(), "
 afterEach(() => vi.unstubAllEnvs());
 
 function rig(version: 1 | 2) {
-  /** The permission replies OpenCode got, in order. `slow`: a reply to these asks finishes at `finish(id)`; `gone`: OpenCode answers 404. */
+  /** The permission replies OpenCode got, in order. `slow`: a reply to these asks finishes at `finish(id)`.. */
   const replies: string[] = [];
   const slow = new Map<string, () => void>();
-  const gone = new Set<string>();
   const slowIds = new Set<string>();
   const reply = async (id: string, decision: string) => {
     replies.push(`${id} ${decision}`);
-    if (gone.has(id)) throw new Error("permission request not found");
     if (slowIds.has(id)) await new Promise<void>((r) => slow.set(id, r));
   };
   /** The asks OpenCode lists at a resync. */
@@ -96,7 +94,7 @@ function rig(version: 1 | 2) {
       : { id, sessionID: ID, action: "shell", resources: [`echo ${id}`], save: ["echo *"], source: { type: "tool", id: `call_${id}` } };
   const emit = (type: string, properties: Json) => handlers.forEach((h) => h.event("/p", { type, properties }));
   return {
-    run, replies, runs, gone, slowIds,
+    run, replies, runs, slowIds,
     finish: (id: string) => slow.get(id)!(),
     /** OpenCode asks; the classifier runs for each. */
     ask: async (...ids: string[]) => {
@@ -108,7 +106,6 @@ function rig(version: 1 | 2) {
       await vi.waitFor(() => expect(ids.every((id) => runs.has(id))).toBe(true));
     },
     verdict: async (id: string, v: string) => (runs.get(id)!.answer(v), tick()),
-    user: async (id: string, r: Reply) => (open.get(id)!.reply(r), open.delete(id), tick()),
     cards: () => [...open.keys()],
     /** The event stream reconnected; OpenCode lists these asks. Ends once the daemon applied the read. */
     resync: async (...ids: string[]) => {
@@ -117,8 +114,6 @@ function rig(version: 1 | 2) {
       await (run as unknown as { resync: () => Promise<void> }).resync(); // the read in flight
       await tick();
     },
-    mode: (m: PermissionMode) => run.setPermissionMode(m),
-    failures: () => emitted.filter((p) => p.type === "notice" && p.id.includes("answer_failed")),
     denial: (id: string) => emitted.filter((p): p is Extract<Part, { type: "tool_call" }> => p.type === "tool_call" && p.toolUseId === `call_${id}`).at(-1)?.denial,
   };
 }
@@ -136,30 +131,7 @@ describe.each([1, 2] as const)("OpenCode %i permission flow", (version) => {
     expect(r.replies).toEqual(["per_1 once", "per_2 reject"]);
   });
 
-  it("the user's reject of a sibling settles every held block of the session without a failure notice", async () => {
-    const r = rig(version);
-    await r.ask("per_1", "per_2", "per_3");
-    await r.verdict("per_2", BLOCK);
-    await r.verdict("per_3", BLOCK);
-    await r.verdict("per_1", UNSURE);
-    (r.gone.add("per_2"), r.gone.add("per_3")); // OpenCode's cascade
-    await r.user("per_1", { kind: "deny", message: "no" });
-    expect(r.replies).toEqual(["per_1 reject", "per_2 reject", "per_3 reject"]);
-    expect(r.denial("per_2")).toMatchObject({ by: "classifier", reason: "[Secrets]" });
-    expect(r.failures()).toEqual([]);
-  });
-
-  it("Stop drops the running classifier and the held block: no reply, no note, no card", async () => {
-    const r = rig(version);
-    await r.ask("per_1", "per_2");
-    await r.verdict("per_2", BLOCK);
-    await r.run.interrupt();
-    expect(r.runs.get("per_1")!.signal.aborted).toBe(true);
-    await r.verdict("per_1", UNSURE);
-    expect([r.replies, r.cards(), r.denial("per_2")]).toEqual([[], [], undefined]);
-  });
-
-  it.each([["the block first", "per_1", "per_2"]])("a resync that no longer lists the asks drops the running classifier and the held block (%s)", async (_n, block, other) => {
+  it.each([["the block first", "per_1", "per_2"], ["the block last", "per_2", "per_1"]])("a resync that no longer lists the asks drops the running classifier and the held block (%s)", { tags: ["regression"] }, async (_n, block, other) => {
     const r = rig(version);
     await r.ask("per_1", "per_2");
     await r.verdict(block, BLOCK);
@@ -167,33 +139,5 @@ describe.each([1, 2] as const)("OpenCode %i permission flow", (version) => {
     expect(r.runs.get(other)!.signal.aborted).toBe(true);
     await r.verdict(other, UNSURE);
     expect([r.replies, r.cards(), r.denial(block)]).toEqual([[], [], undefined]);
-  });
-
-  it("a resync that lists the asks keeps them: the block still goes after its sibling", async () => {
-    const r = rig(version);
-    await r.ask("per_1", "per_2");
-    await r.verdict("per_2", BLOCK);
-    await r.resync("per_1", "per_2");
-    await r.verdict("per_1", ALLOW);
-    expect(r.replies).toEqual(["per_1 once", "per_2 reject"]);
-  });
-
-  it("leaving Auto mode during the classifier run shows the card, whatever the verdict", async () => {
-    const r = rig(version);
-    await r.ask("per_1");
-    await r.mode("default");
-    await r.verdict("per_1", BLOCK);
-    expect([r.replies, r.cards()]).toEqual([[], ["per_1"]]);
-  });
-
-  it("leaving Auto mode while a block is held shows its card once its sibling is answered", async () => {
-    const r = rig(version);
-    await r.ask("per_1", "per_2");
-    await r.verdict("per_2", BLOCK);
-    await r.verdict("per_1", UNSURE);
-    await r.mode("default");
-    expect(r.cards()).toEqual(["per_1"]);
-    await r.user("per_1", { kind: "allow", decision: "allow" });
-    expect([r.replies, r.cards(), r.denial("per_2")]).toEqual([["per_1 once"], ["per_2"], undefined]);
   });
 });
