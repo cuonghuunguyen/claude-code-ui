@@ -14,6 +14,7 @@
   import QuestionMarker from "../composer/question-question-marker.svelte";
   import AccessRequestCard from "./access-request-card.svelte";
   import ImageStrip from "./images.svelte";
+  import PeerSend from "./peer-send.svelte";
   import QuickCompactCard from "./quick-compact-card.svelte";
   import RawPart from "./raw-part.svelte";
   import ForkCard from "./run-card-fork-card.svelte";
@@ -72,7 +73,9 @@
 {:else if part.type === "thinking"}
   <ThinkingBlock {part} />
 {:else if part.type === "tool_call"}
-  {#if inlineTaskTool(part.tool)}
+  {#if part.tool === "mcp__orchestration__peer_send" && !awaitingPermission(view).has(part.toolUseId)}
+    <PeerSend call={part} result={resultOf(view, part)} />
+  {:else if inlineTaskTool(part.tool)}
     <!-- GH-734: the inline task's steps are the child parts of its call. -->
     {@const items = timeline(view, part.toolUseId, { thinking: thinkingShown.current })}
     <!-- The card shows the result text once: not also as the last assistant text step. -->

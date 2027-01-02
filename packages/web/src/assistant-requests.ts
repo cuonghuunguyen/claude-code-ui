@@ -1,13 +1,18 @@
 // Assistant origin (docs/spec.md "Assistant: origin"): the "from Assistant" prompt marker and the requests of watched sessions.
-import { ASSISTANT_ORIGIN, scheduledPromptOf, type SessionListItem, type SessionState } from "@claude-ui/protocol";
+import { ASSISTANT_ORIGIN, peerMessageOf, scheduledPromptOf, type SessionListItem, type SessionState } from "@claude-ui/protocol";
 import type { Waiting } from "./focus.ts";
+import { t } from "./i18n.ts";
 import { summarizePasted } from "./pasted-text.ts";
 
 /** The prompt text without the Assistant marker, or undefined when the prompt does not come from an Assistant. */
 export const fromAssistant = (text: string): string | undefined => (text.startsWith(ASSISTANT_ORIGIN) ? text.slice(ASSISTANT_ORIGIN.length) : undefined);
 
-/** A user prompt as a one-line preview (Focus recent context, sticky label, rewind list, Back mark): the Assistant marker dropped, pasted text summarized. */
-export const promptPreview = (text: string): string => summarizePasted(fromAssistant(text) ?? scheduledPromptOf(text)?.text ?? text);
+/** A user prompt as a one-line preview (Focus recent context, sticky label, rewind list, Back mark): the Assistant marker dropped, pasted text summarized, a Peer message named by its sender. */
+export const promptPreview = (text: string): string => {
+  const peer = peerMessageOf(text);
+  if (peer) return `${t("app.peer.from", { name: peer.name })}: ${summarizePasted(peer.text)}`;
+  return summarizePasted(fromAssistant(text) ?? scheduledPromptOf(text)?.text ?? text);
+};
 
 /** The requests (Focus order kept) of the sessions this Assistant session watches: the user answers them in the Assistant chat. */
 export function watchedRequests(list: SessionListItem[], waiting: Waiting[], assistantId: string): Waiting[] {

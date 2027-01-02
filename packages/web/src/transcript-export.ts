@@ -1,4 +1,5 @@
 // `/export` and `/copy` (GH-1310): the transcript as Markdown. Thinking, notices and tool results are left out.
+import { PEER_LINK, peerMessageOf } from "@claude-ui/protocol";
 import type { TimelineItem } from "./store.ts";
 import { toolSummary } from "./tools.ts";
 
@@ -19,7 +20,10 @@ export function transcriptMarkdown(title: string, items: TimelineItem[]): string
     const p = it.part;
     if (p.type === "user_text") {
       reply = false;
-      out.push(`## You\n\n${[p.text, ...p.images.map(() => "[image]")].filter(Boolean).join("\n\n")}`);
+      const peer = peerMessageOf(p.text);
+      if (peer) out.push(`## Message from worker ${peer.name}\n\n${peer.text}`);
+      else if (p.text.startsWith(PEER_LINK)) out.push(`## Peer link\n\n${p.text.slice(PEER_LINK.length).trim()}`);
+      else out.push(`## You\n\n${[p.text, ...p.images.map(() => "[image]")].filter(Boolean).join("\n\n")}`);
     } else if (p.type === "assistant_text") {
       out.push(reply ? p.text : `## Assistant\n\n${p.text}`);
       reply = true;

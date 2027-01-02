@@ -64,7 +64,8 @@ export function signalItems(items: TimelineItem[], awaiting: (call: ToolCall) =>
   const quiet = (c: ToolCall) => c.status !== "error" && c.status !== "denied" && !awaiting(c);
   const callsOf = (item: TimelineItem): ToolCall[] | undefined => {
     if (item.kind === "context") return item.calls.every(quiet) ? item.calls : undefined;
-    return item.part.type === "tool_call" && quiet(item.part) ? [item.part] : undefined;
+    // A sent Peer message is its own row, never folded.
+    return item.part.type === "tool_call" && item.part.tool !== "mcp__orchestration__peer_send" && quiet(item.part) ? [item.part] : undefined;
   };
   const out: SignalItem[] = [];
   for (const item of items) {

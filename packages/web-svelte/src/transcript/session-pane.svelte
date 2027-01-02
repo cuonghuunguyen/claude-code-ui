@@ -53,7 +53,7 @@
   import SessionSyncing from "./session-syncing.svelte";
   import SessionPaneRow from "./session-pane-row.svelte";
   import { escapeStops, openRun, revealEffects } from "./session-pane.svelte.ts";
-  import { modesOf, noticeMarker } from "./session-pane.ts";
+  import { modesOf, noticeMarker, peerText } from "./session-pane.ts";
   import type { BackRequest } from "./session-pane.types.ts";
   import Timeline from "./timeline.svelte";
   import PendingMessage from "./timeline-pending-message.svelte";
@@ -578,7 +578,7 @@
         itemKey={timelineKey}
         {reveal}
         sticky={(item) => {
-          if (item.kind !== "part" || item.part.type !== "user_text" || foldedTag(item.part.text) || (coordinator && noticeMarker(item.part.text))) return;
+          if (item.kind !== "part" || item.part.type !== "user_text" || foldedTag(item.part.text) || peerText(item.part.text) || (coordinator && noticeMarker(item.part.text))) return;
           const { text } = splitUploads(promptPreview(item.part.text));
           const n = item.part.images.length;
           const label = text || `${n} image${n === 1 ? "" : "s"}`;
