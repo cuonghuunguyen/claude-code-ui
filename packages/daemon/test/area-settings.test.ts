@@ -1,28 +1,33 @@
 // @module-tag user-visible
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ServerMessage } from "@claude-ui/protocol";
 import { createSettingsArea, type SettingsAreaContext } from "../src/area-settings.ts";
+import { createClaudeAccounts } from "../src/claude-accounts.ts";
+import { setClaudeToken } from "../src/claude-env.ts";
 import { fakeSessions } from "./fake-sessions.ts";
+import { fakePlanUsage } from "./fake-query.ts";
 import type { Respond } from "../src/dispatch.ts";
 import { createSecrets } from "../src/secrets.ts";
 import { createSettings } from "../src/settings.ts";
 
 // The settings area with a fake context: no port, no socket, no config dir.
+afterEach(() => setClaudeToken(undefined));
+
 const setup = (sameHost: boolean) => {
   const appSettings = createSettings();
   const secrets = createSecrets();
   const sent: ServerMessage[] = [];
-  const claudeLoginChanged = vi.fn();
+  const onGlobalChanged = vi.fn();
+  // Plan reads answer at once: an unanswered one blocks the process-wide throwaway queue.
+  const query = (() => ({ usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => fakePlanUsage, close: () => {} })) as never;
+  const claudeAccounts = createClaudeAccounts({ settings: appSettings, secrets, sessions: fakeSessions(new Map()), broadcast: () => {}, onGlobalChanged, query });
   const ctx: SettingsAreaContext = {
     appSettings,
     secrets,
     jira: {} as never,
     settingsReply: (settings = appSettings.get()) => ({ settings, claudeAccounts: secrets.claudeAccounts() }),
     broadcastSettings: (settings = appSettings.get()) => void sent.push({ type: "settings_changed", settings, claudeAccounts: secrets.claudeAccounts() } as ServerMessage),
-    testAccount: vi.fn(),
-    applyAccountToken: vi.fn(),
-    claudeLoginChanged,
-    projectAccountsChanged: vi.fn(),
+    claudeAccounts,
     warmCommit: { prewarm: vi.fn(), stop: vi.fn() } as never,
     catalogues: { all: [] } as never,
     autoContinue: { clear: vi.fn() } as never,
@@ -44,7 +49,7 @@ const setup = (sameHost: boolean) => {
     await (area.handlers[type] as (m: never, r: Respond) => unknown)({ type, reqId: "1", ...msg } as never, r);
     return out as ServerMessage;
   };
-  return { ctx, call, sent, claudeLoginChanged };
+  return { ctx, call, sent, onGlobalChanged };
 };
 
 describe("settings area", () => {
@@ -61,16 +66,16 @@ describe("settings area", () => {
   });
 
   it("removing the active Claude account falls back to the default login", async () => {
-    const { ctx, call, sent, claudeLoginChanged } = setup(true);
+    const { ctx, call, sent, onGlobalChanged } = setup(true);
     await call("claude.account.add", { name: "work", token: "sk-ant-oat01-abc" });
     const id = ctx.secrets.claudeAccounts()[0]!.id;
     await call("settings.set", { patch: { claude: { account: id } } });
     expect(ctx.appSettings.get().claude.account).toBe(id);
-    claudeLoginChanged.mockClear();
+    onGlobalChanged.mockClear();
     sent.length = 0;
     const reply = await call("claude.account.remove", { id });
     expect(reply).toMatchObject({ type: "reply", result: { settings: { claude: { account: "" } }, claudeAccounts: [] } });
-    expect(claudeLoginChanged).toHaveBeenCalledTimes(1);
+    expect(onGlobalChanged).toHaveBeenCalledTimes(1);
     expect(sent.some((m) => m.type === "settings_changed")).toBe(true);
   });
 

@@ -2,13 +2,11 @@
 // The handlers keep no per-connection state; they read the daemon only through the context.
 import type { SettingsTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
-import { claudeEnv } from "./claude-env.ts";
 import { warmWanted } from "./commit-message.ts";
 import { ConfigError } from "./config.ts";
 import type { AddonsRequest } from "./addons.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
 import { JiraError, jiraOrigin } from "./jira.ts";
-import { usesOauthToken } from "./plan-usage.ts";
 import { VOICE_LANGS, type ProjectRef, type Settings, type SettingsPatch } from "@claude-ui/protocol";
 import { jiraOriginsInUse, jiraSettings, ownJiraUrl } from "./project-overrides.ts";
 import { overrideAccounts, withoutOverrideAccount } from "./settings.ts";
@@ -29,10 +27,7 @@ export type SettingsAreaContext = Pick<
   | "jira"
   | "settingsReply"
   | "broadcastSettings"
-  | "testAccount"
-  | "applyAccountToken"
-  | "claudeLoginChanged"
-  | "projectAccountsChanged"
+  | "claudeAccounts"
   | "warmCommit"
   | "catalogues"
   | "autoContinue"
@@ -55,15 +50,12 @@ export function writeSettings(ctx: SettingsAreaContext, conn: Pick<Connection, "
   // The command runs on the daemon machine's desktop: a remote browser must not plant it for the local user's next click.
   if (patch?.editor !== undefined && !conn.sameHost) return { code: "not_local", message: "Only a browser on the daemon machine can change the editor command" };
   try {
-    const picked = patch?.claude?.account;
-    if (picked !== undefined && picked !== "" && picked !== "cli" && !secrets.claudeAccounts().some((a) => a.id === picked)) return { code: "bad_settings", message: "Claude account: unknown account" };
-    const unknown = overrideAccounts(patch?.projects?.overrides ?? {}).find((a) => a !== "" && a !== "cli" && !secrets.claudeAccounts().some((x) => x.id === a));
-    if (unknown !== undefined) return { code: "bad_settings", message: "Claude account: unknown account" };
+    const named = [patch?.claude?.account, ...overrideAccounts(patch?.projects?.overrides ?? {})];
+    if (named.some((a) => a !== undefined && !ctx.claudeAccounts.known(a))) return { code: "bad_settings", message: "Claude account: unknown account" };
     for (const c of ctx.catalogues.all) {
       const no = patch && c.refuseSettings?.(patch);
       if (no) return no;
     }
-    const before = appSettings.get().claude.account;
     const settingsBefore = appSettings.get();
     const settings = write();
     // GH-984: a new global model or engine restarts the ready process (or ends it: the engine is OpenCode).
@@ -73,8 +65,7 @@ export function writeSettings(ctx: SettingsAreaContext, conn: Pick<Connection, "
       if (warmWanted(settings)) ctx.warmCommit.prewarm();
     }
     for (const c of ctx.catalogues.all) c.settingsChanged?.(settingsBefore, settings);
-    if (settings.claude.account !== before) (ctx.applyAccountToken(), ctx.claudeLoginChanged());
-    else ctx.projectAccountsChanged(settingsBefore);
+    ctx.claudeAccounts.changed(settingsBefore);
     const origin = jiraOrigin(settings.jira.url);
     const urlPatched = patch?.jira?.url !== undefined;
     // GH-487: a token saved without URL takes the first URL set here, in one write: only when the URL before was empty, so never a URL a hand edit
@@ -140,9 +131,7 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
       // One write: the global account and every Project that named it are Default again.
       const cleaned = withoutOverrideAccount(appSettings.get().projects.overrides, msg.id);
       if (active || cleaned) appSettings.set({ ...(active && { claude: { account: "" } }), ...(cleaned && { projects: { overrides: cleaned } }) });
-      ctx.applyAccountToken();
-      if (active) ctx.claudeLoginChanged();
-      else ctx.projectAccountsChanged(before);
+      ctx.claudeAccounts.changed(before);
     } catch (err) {
       return fail("bad_settings", (err as Error).message);
     }
@@ -151,17 +140,8 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
   };
 
   const accountTest = async (msg: Msg<"claude.account.test">, { reply, fail }: Respond) => {
-    const token = typeof msg.id === "string" ? secrets.claudeToken(msg.id) : undefined;
-    if (!token) return fail("bad_settings", "Claude account: unknown account");
-    const env = { ...claudeEnv(process.env, token), CLAUDE_CODE_MAX_RETRIES: "0" };
-    if (!usesOauthToken(env)) return fail("bad_settings", "a cloud provider (Bedrock, Vertex, Foundry) is on in the daemon environment: token accounts are not used");
-    try {
-      const o = await ctx.testAccount(msg.id, token, env);
-      return o.ok ? reply({}) : fail(o.code, o.message);
-    } catch (e) {
-      if (e instanceof ConfigError) return fail("claude_test_failed", e.message.replaceAll(token, "***"));
-      throw e;
-    }
+    const o = await ctx.claudeAccounts.test(typeof msg.id === "string" ? msg.id : "");
+    return o.ok ? reply({}) : fail(o.code, o.message);
   };
 
   const jiraRun = async (msg: Msg<"jira.test" | "jira.search">, { reply, fail }: Respond) => {

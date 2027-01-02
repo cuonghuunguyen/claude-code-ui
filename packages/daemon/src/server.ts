@@ -1,7 +1,7 @@
 // HTTP server for the built web app plus the WebSocket endpoint at /ws.
 import { planDirs } from "./plan-dirs.ts";
 import { localSettingsFiles } from "./local-settings.ts";
-import { closeSync, createReadStream, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unwatchFile, watchFile, type Stats } from "node:fs";
+import { closeSync, createReadStream, existsSync, fstatSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, unwatchFile, watchFile, type Stats } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir, hostname as osHostname, tmpdir } from "node:os";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -46,10 +46,9 @@ import { createCodexCatalogue, isCodexId } from "./codex-catalogue.ts";
 import { createCodexServer } from "./codex-server.ts";
 import type { ToolKey } from "./codex-tools.ts";
 import { createProjects, type Projects } from "./projects.ts";
-import { claudeEnv, setClaudeToken } from "./claude-env.ts";
+import { createClaudeAccounts } from "./claude-accounts.ts";
 import { historySettings, inlineTaskSettings, jiraSettings, projectFolderOf, projectOverrides } from "./project-overrides.ts";
-import { TEST_ARGS, TEST_TIMEOUT_MS, testOutcome } from "./claude-test.ts";
-import { createPlanTrackers, RESET_GRACE_MS, usesOauthToken } from "./plan-usage.ts";
+import { RESET_GRACE_MS, usesOauthToken } from "./plan-usage.ts";
 import { createPromptQueue } from "./prompt-queue.ts";
 import { briefPrompt, find as findMark } from "./back-marks.ts";
 import { announceText, changedSinceSent, includable, outcomePrompt, updateText } from "./discussions.ts";
@@ -138,8 +137,6 @@ export const IDLE_CLOSE_MS = 10 * 60_000;
 const UPLOAD_SWEEP_MS = 6 * 3600_000;
 const IDLE_CHECK_MS = 60_000;
 
-/** A new connection gets a fresh plan usage read when the last one is older (reset times pass without a turn). */
-const PLAN_STALE_MS = 5 * 60_000;
 const PING_MS = 15_000;
 /** A socket without a pong for this many ticks is dropped even while it takes data or sends messages (a slow drip must not keep it forever). */
 const PING_MAX_SILENT_TICKS = 8;
@@ -403,17 +400,6 @@ export function createDaemon(opts: {
       return ok;
     },
   };
-  // Account-wide, so not a session event: every connection gets each change. One tracker per Claude account in use (GH-900): the global account and every
-  // account a Project overrides it with. `account_usage` carries each; `plan_usage` stays the global account's (an older page shows only that).
-  const plans = createPlanTrackers({
-    onChange: (key, usage) => {
-      broadcast({ type: "account_usage", key, usage });
-      if (key === globalAccount()) broadcast({ type: "plan_usage", usage });
-    },
-    read: (key, refresh) => queuedQuery(refresh, opts.query, { env: claudeEnvOf(key) }),
-    oauthToken: (key) => (key === globalAccount() ? opts.oauthToken : undefined) ?? usesOauthToken(claudeEnvOf(key)),
-    name: (key) => accountNameOf(key),
-  });
   /** Options of every session: settings changes are saved under its ID. */
   // Local settings files per cwd. `Session.snapshot()` is synchronous, so `planDirs` reads this cache; async paths refresh or warm it.
   const localFilesCache = new Map<string, string[]>();
@@ -437,7 +423,7 @@ export function createDaemon(opts: {
   const sessionOpts = (initial: Partial<SessionSettings>) => ({
     ...initial,
     holder: opts.holder,
-    plan: (cwd: string) => plans.ensure(accountKeyOf(cwd)),
+    plan: (cwd: string) => claudeAccounts.plan(cwd),
     promptSuggestions: () => appSettings.get().focus.nextForYou,
     chrome: () => appSettings.get().chrome.enabled,
     fork: () => appSettings.get().fork.enabled,
@@ -683,63 +669,24 @@ export function createDaemon(opts: {
   };
   const settingsReply = (stored = appSettings.get()) => ({ settings: withSideRecords(stored), daemon: daemonInfo(), jiraToken: !!secrets.jiraToken(jiraOrigin(stored.jira.url)), jiraTokens: secrets.jiraOrigins(), projectPatch: true as const, claudeAccounts: secrets.claudeAccounts(), ...(secrets.jiraTokenReset() && { jiraTokenReset: true as const }) });
   /** The Claude account of the settings as the CLI env takes it: undefined = Default, null = CLI login, a token; an unknown id (removed, hand edit) is Default. */
-  const accountToken = () => {
-    const a = appSettings.get().claude.account;
-    return a === "cli" ? null : a ? secrets.claudeToken(a) : undefined;
-  };
-  /** The CLI env of a session in `cwd`: its Project's Claude account when it overrides one (`""` = Default, `"cli"`, an account id; an unknown id is Default, as for the global setting), else the daemon's. */
-  const claudeEnvFor = (cwd: string) => {
-    const a = projectOverrides(appSettings.get(), cwd).account;
-    return a === undefined ? claudeEnv() : claudeEnv(process.env, a === "cli" ? null : a ? secrets.claudeToken(a) : undefined);
-  };
-  /** An account setting as the CLI env takes it: `""` Default, `"cli"`, a token account id; an unknown id (removed, hand edit) is Default. */
-  const accountKey = (a: string) => (a === "" || a === "cli" || secrets.claudeAccounts().some((x) => x.id === a) ? a : "");
-  /** The Claude account key of the daemon's own setting. */
-  const globalAccount = () => accountKey(appSettings.get().claude.account);
-  /** The Claude account key a CLI started for `cwd` runs on: its Project's override, else the global one (`claudeEnvFor` is its env). */
-  const accountKeyOf = (cwd: string) => accountKey(projectOverrides(appSettings.get(), cwd).account ?? appSettings.get().claude.account);
-  const claudeEnvOf = (key: string) => claudeEnv(process.env, key === "cli" ? null : key ? secrets.claudeToken(key) : undefined);
-  const accountNameOf = (key: string) => (key === "cli" ? "CLI login" : key ? secrets.claudeAccounts().find((x) => x.id === key)?.name : undefined);
-  /** Account keys the settings name: the global one and every Project override. */
-  const accountKeysOf = (settings: Settings) => [accountKey(settings.claude.account), ...Object.values(Object.hasOwn(settings.projects.overrides, "local") ? settings.projects.overrides.local! : {}).flatMap((o) => (o.account === undefined ? [] : [accountKey(o.account)]))];
-  let lastGlobalAccount: string | undefined;
-  /** Settings changed: one tracker per account in use. */
-  const syncAccounts = () => {
-    plans.sync(accountKeysOf(appSettings.get()));
-    lastGlobalAccount = globalAccount();
-  };
-  /**
-   * An override account changed (global change: `claudeLoginChanged`): the live CLI of each local Claude Session whose account differs from
-   * `before`'s is replaced, idle now, busy at the end of its turn (the popover switcher is the way out of a usage limit).
-   */
-  const projectAccountsChanged = (before: Settings) => {
-    syncAccounts();
-    const after = appSettings.get();
-    // The raw setting, not the key: a removed account (unknown id now) differs from Default, and its Sessions still run on its token.
-    const raw = (settings: Settings, cwd: string) => projectOverrides(settings, cwd).account ?? settings.claude.account;
-    for (const s of sessions.values()) {
-      if (s.info().engine !== "claude" || !s.live() || raw(before, s.cwd) === raw(after, s.cwd)) continue;
-      if (!s.releaseQuery()) s.staleLogin = true;
-      else console.log(`session ${s.id}: Project Claude account changed, CLI closed`);
-    }
-  };
-  setClaudeToken(accountToken());
-  syncAccounts();
-  /** `claude.account.test` in flight by account id: a second request awaits the same CLI run. */
-  const accountTests = new Map<string, Promise<ReturnType<typeof testOutcome>>>();
-  const testAccount = (id: string, token: string, env: NodeJS.ProcessEnv) => {
-    let p = accountTests.get(id);
-    if (!p) {
-      // Throwaway CLI config: the test touches neither ~/.claude nor the keychain login (the env token wins).
-      const dir = mkdtempSync(join(tmpdir(), "claude-ui-test-"));
-      p = (async () => testOutcome(await (opts.cli ?? runCli)(TEST_ARGS, dir, "", TEST_TIMEOUT_MS, { ...env, CLAUDE_CONFIG_DIR: dir }), token))().finally(() => {
-        rmSync(dir, { recursive: true, force: true });
-        accountTests.delete(id);
-      });
-      accountTests.set(id, p);
-    }
-    return p;
-  };
+  /** The Claude accounts (claude-accounts.ts): which one a folder uses, their plan usage, and what a change replaces. */
+  const claudeAccounts = createClaudeAccounts({
+    settings: appSettings,
+    secrets,
+    sessions,
+    broadcast: (m) => broadcast(m),
+    query: opts.query,
+    cli: opts.cli,
+    oauthToken: opts.oauthToken,
+    // The model lists and the ready commit message process (GH-668: the old token is in its env) belong to the old login.
+    onGlobalChanged: () => {
+      modelCaches.clear();
+      warmCommit.stop();
+      if (warmWanted(appSettings.get())) warmCommit.prewarm();
+      broadcast({ type: "config.changed", kind: "models", cwd: "" });
+    },
+  });
+  const claudeEnvFor = (cwd: string) => claudeAccounts.of(cwd).env;
   const broadcastSettings = (settings = appSettings.get()) => {
     const r = settingsReply(settings);
     broadcast({ type: "settings_changed", settings: r.settings, jiraToken: r.jiraToken, jiraTokens: r.jiraTokens, claudeAccounts: r.claudeAccounts });
@@ -821,41 +768,22 @@ export function createDaemon(opts: {
   });
   const addons = opts.addonsDir ? createAddons({ dir: opts.addonsDir, file: join(opts.addonsDir, "addons.json"), onChanged: () => broadcast({ type: "config.changed", kind: "addons", cwd: "" }), appVersion: opts.buildInfo?.version }) : undefined;
   const root = resolve(opts.webRoot);
-  // Model list per Claude account key (its subscription decides which models and auto mode it offers), cached until the login or an account changes (claudeLoginChanged).
+  // Model list per Claude account key (its subscription decides which models and auto mode it offers), cached until the login or an account changes (`onGlobalChanged`).
   const modelCaches = new Map<string, { list?: ReturnType<typeof listModels>; known: ModelInfo[]; loaded?: true }>();
-  /** The account key of a model list request: the folder's Project account, the global one without a folder. */
-  const modelKey = (cwd?: string) => (cwd === undefined ? globalAccount() : accountKeyOf(cwd));
   // Sync copy for SessionInfo.permissionModes: every path that builds a SessionInfo for a folder awaits modelList(cwd) first.
   const knownModels = (cwd?: string) => {
-    const own = modelCaches.get(modelKey(cwd));
+    const own = modelCaches.get(claudeAccounts.of(cwd).key);
     // Not read yet for this account: the global list stands in until it is.
-    return own?.loaded ? own.known : (modelCaches.get(globalAccount())?.known ?? []);
+    return own?.loaded ? own.known : (modelCaches.get(claudeAccounts.of().key)?.known ?? []);
   };
   const modelList = (cwd?: string) => {
-    const key = modelKey(cwd);
+    const account = claudeAccounts.of(cwd);
+    const key = account.key;
     const entry = modelCaches.get(key) ?? (modelCaches.set(key, { known: [] }), modelCaches.get(key)!);
-    return (entry.list ??= listModels(opts.query, claudeEnvOf(key)).then((l) => ((entry.known = l), (entry.loaded = true), l))).catch((e) => {
+    return (entry.list ??= listModels(opts.query, account.env).then((l) => ((entry.known = l), (entry.loaded = true), l))).catch((e) => {
       if (modelCaches.get(key) === entry) entry.list = undefined;
       throw e;
     });
-  };
-  /** The Claude login or account changed: models, plan usage and live CLIs are read again. */
-  const claudeLoginChanged = () => {
-    modelCaches.clear();
-    for (const s of sessions.values()) {
-      if (s.info().engine !== "claude") continue;
-      if (!s.releaseQuery()) s.staleLogin = true;
-      else console.log(`session ${s.id}: Claude login changed, CLI closed`);
-    }
-    // The meter of the old global account stays until the new one answers: an empty one now (never null: it hides the meter).
-    const hadUsage = lastGlobalAccount !== undefined && plans.get(lastGlobalAccount)?.current() !== undefined;
-    syncAccounts();
-    if (hadUsage && plans.get(globalAccount())?.current() === undefined) broadcast({ type: "plan_usage", usage: { plan: null, windows: [], status: "allowed" } });
-    void plans.reset();
-    // GH-668: the ready Haiku process holds the old login (token in its env).
-    warmCommit.stop();
-    if (warmWanted(appSettings.get())) warmCommit.prewarm();
-    broadcast({ type: "config.changed", kind: "models", cwd: "" });
   };
   const supportsAuto = (model: string, cwd?: string) => knownModels(cwd).some((m) => m.value === model && m.supportsAutoMode);
   const roots = opts.roots.map(real).filter((r) => r !== undefined);
@@ -1195,7 +1123,7 @@ export function createDaemon(opts: {
   const commandCache = new Map<string, { at: number; list: Promise<SlashCommand[]> }>();
   const commandsOf = (cwd: string) => {
     // Per folder and Project account: the list the CLI of that account reads.
-    const cacheKey = `${cwd}\0${accountKeyOf(cwd)}`;
+    const cacheKey = `${cwd}\0${claudeAccounts.of(cwd).key}`;
     const hit = commandCache.get(cacheKey);
     if (hit && Date.now() - hit.at < 60_000) return hit.list;
     const list = queuedQuery((q) => q.supportedCommands(), opts.query, { cwd, persistSession: false, env: claudeEnvFor(cwd) }).then(
@@ -1886,8 +1814,8 @@ export function createDaemon(opts: {
     broadcast,
     clients: () => connections.size,
     claudeAccount: () => {
-      const key = accountKeyOf(assistantDir);
-      return { kind: key === "cli" ? "cli" : key ? "token" : "default", ...(key && key !== "cli" && { name: accountNameOf(key) }), envToken: usesOauthToken(process.env), cliLogin: cliLoggedIn() };
+      const { key, name } = claudeAccounts.of(assistantDir);
+      return { kind: key === "cli" ? "cli" : key ? "token" : "default", ...(key && key !== "cli" && { name }), envToken: usesOauthToken(process.env), cliLogin: cliLoggedIn() };
     },
     cancelContinue: (id) => autoContinue.cancel(id),
     models: () => knownModels(),
@@ -1910,7 +1838,7 @@ export function createDaemon(opts: {
     plugins,
     config,
     sides: opts.sides,
-    plans: (cwd) => plans.ensure(accountKeyOf(cwd)),
+    plans: (cwd) => claudeAccounts.plan(cwd),
     buildInfo: opts.buildInfo,
     transcripts,
     transcriptFileOf: (id, cwd) => transcriptFile(projectsDir, transcriptCwd(id, cwd), id),
@@ -2599,11 +2527,7 @@ export function createDaemon(opts: {
     jira,
     settingsReply,
     broadcastSettings,
-    testAccount,
-    applyAccountToken: () => setClaudeToken(accountToken()),
-    claudeLoginChanged,
-    projectAccountsChanged,
-    accountOf: (cwd: string) => ({ env: claudeEnvFor(cwd), global: accountKeyOf(cwd) === globalAccount() }),
+    claudeAccounts,
     warmCommit,
     catalogues,
     autoContinue,
@@ -2647,15 +2571,7 @@ export function createDaemon(opts: {
     ws.on("message", () => (stat.recvMsgs++, (stat.lastRecvAt = Date.now())));
     // First: the page reads the daemon's identity and epoch before anything else (GH-771).
     send(ws, { type: "daemon_hello", daemonId, logEpoch, caps: DAEMON_CAPS });
-    syncAccounts();
-    const global = plans.get(globalAccount())?.current();
-    if (global !== undefined) send(ws, { type: "plan_usage", usage: global });
-    for (const key of plans.keys()) {
-      const t = plans.get(key)!;
-      const usage = t.current();
-      if (usage !== undefined) send(ws, { type: "account_usage", key, usage });
-      if (t.age() > PLAN_STALE_MS) void t.reread();
-    }
+    claudeAccounts.sendUsage((m) => send(ws, m));
     // Also null: a page that was connected before a restart can hold the limits of another login.
     for (const c of catalogues.all) if (c.usage) send(ws, { type: "engine_usage", engine: c.engine.name, usage: c.usage() });
     updater?.messages().forEach((m) => send(ws, m));

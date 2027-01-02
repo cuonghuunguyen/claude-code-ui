@@ -18,7 +18,7 @@ import type { createCompactArchive } from "./compact-archive.ts";
 import type { PerfMonitor } from "./perf.ts";
 import type { createAddons } from "./addons.ts";
 import type { Updater } from "./update.ts";
-import type { testOutcome } from "./claude-test.ts";
+import type { ClaudeAccounts } from "./claude-accounts.ts";
 import type { GitRequestContext } from "./git-request.ts";
 import type { CreateWorktreeOptions, gitEscapes, gitStatus, limiter, listRepos } from "./git.ts";
 import type { createLocalHistory } from "./local-history.ts";
@@ -113,16 +113,8 @@ export type DaemonContext = {
   /** The `settings.get` reply: the settings, the daemon, which Jira origins have a saved token (never a token). */
   settingsReply(settings?: Settings): object;
   broadcastSettings(settings?: Settings): void;
-  /** `claude.account.test`: one CLI run per account at a time. */
-  testAccount(id: string, token: string, env: NodeJS.ProcessEnv): Promise<ReturnType<typeof testOutcome>>;
-  /** The CLI env takes the token of the settings' Claude account (`setClaudeToken(accountToken())`). */
-  applyAccountToken(): void;
-  /** The Claude login or account changed: models, plan usage and live CLIs are read again. */
-  claudeLoginChanged(): void;
-  /** An account a Project overrides changed (not the global one): trackers follow, the live CLI of each Session whose account changed is replaced. `before`: the settings before the change. */
-  projectAccountsChanged(before: Settings): void;
-  /** The Claude account of the CLI processes started for `cwd`: their env, and whether it is the global account. */
-  accountOf(cwd: string): { env: NodeJS.ProcessEnv; global: boolean };
+  /** Which Claude account a folder uses, and what a change of it does (claude-accounts.ts). */
+  claudeAccounts: ClaudeAccounts;
   warmCommit: ReturnType<typeof createWarmCommitMessage>;
   catalogues: Catalogues;
   autoContinue: ReturnType<typeof createAutoContinue>;
